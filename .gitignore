@@ -1,0 +1,15 @@
+credentials.env
+config/smartapi_tokens.json
+data/live_ticks.jsonl
+data/stream_status.json
+data/stream.pid
+data/*.sqlite-wal
+data/*.sqlite-shm
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+data/*.sqlite
+data/import/
+data/live/

@@ -1,0 +1,9 @@
+{
+  "session_timezone": "Asia/Kolkata",
+  "session_open": "09:15",
+  "session_close": "15:30",
+  "session_holidays_file": "config/nse_fo_holidays_2026.json",
+  "underlying_map_file": "config/underlying_map.example.json",
+  "classification_mode": "AUTO_RULES_RETROSPECTIVE",
+  "threshold_profile": "STARTER_DEFAULTS_REVIEW_REQUIRED"
+}

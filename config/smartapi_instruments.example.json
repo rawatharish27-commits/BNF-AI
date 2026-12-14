@@ -1,0 +1,21 @@
+{
+  "NFO:REPLACE_WITH_REAL_TOKEN": {
+    "instrument": "BANKNIFTY-FUT-YYYYMMDD",
+    "asset_class": "FUTURES",
+    "underlying": "BANKNIFTY",
+    "expiry": "YYYY-MM-DD"
+  },
+  "NSE:REPLACE_WITH_REAL_SPOT_TOKEN": {
+    "instrument": "BANKNIFTY-SPOT",
+    "asset_class": "SPOT",
+    "underlying": "BANKNIFTY"
+  },
+  "NFO:REPLACE_WITH_REAL_OPTION_TOKEN": {
+    "instrument": "BANKNIFTY-STRIKE-CE-YYYYMMDD",
+    "asset_class": "OPTIONS",
+    "underlying": "BANKNIFTY",
+    "expiry": "YYYY-MM-DD",
+    "strike": 0,
+    "option_type": "CE"
+  }
+}

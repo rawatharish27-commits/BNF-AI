@@ -1,0 +1,69 @@
+# Angel One SmartAPI WebSocket 2.0 — read-only collector
+
+Official contract reference: https://smartapi.angelone.in/docs/MarketData
+
+The collector implements the documented `wss://smartapisocket.angelone.in/smart-stream`
+endpoint, request headers, subscribe request, heartbeat and binary packet layouts:
+LTP=51 bytes, Quote=123 bytes, Snap Quote=379 bytes. It parses best-five buy/sell
+levels and provider-supplied OI. The provider explicitly labels OI change percent as
+dummy/garbage; the application intentionally discards it.
+
+## Credentials
+Copy `credentials.env.example` to `credentials.env` and fill values locally.
+The file must contain shell-compatible `KEY=value` lines only. The startup launcher
+loads it and sets file permissions to owner-only where supported. Never upload it,
+commit it, or paste it into chat. The real `credentials.env` is not packaged.
+
+Required WebSocket values:
+ANGEL_API_KEY, ANGEL_JWT_TOKEN, ANGEL_CLIENT_CODE, ANGEL_FEED_TOKEN.
+REST FULL Quote also needs ANGEL_CLIENT_LOCAL_IP, ANGEL_CLIENT_PUBLIC_IP,
+ANGEL_MAC_ADDRESS.
+
+## Token subscription
+Create `config/smartapi_tokens.json` using the documented exchangeType values and verified
+symbol tokens from the official instrument master. Do not guess tokens. The official
+subscription quota is 1000 token-mode subscriptions per WebSocket session; one token in
+three modes counts as three subscriptions. The collector defaults to Snap Quote mode 3.
+
+## Storage and health
+Every decoded packet is appended to `data/live_ticks.jsonl` and to the `live_ticks`
+SQLite table. Connection state is written to `data/stream_status.json` and exposed at
+`/stream`. Reconnect uses bounded backoff. Session expiry or network loss is visible in
+the status file/log; credentials are never printed.
+
+## Run
+`bash ONE-CLICK.sh` loads `credentials.env`, starts local dashboard, and starts the
+read-only collector only when all required credentials and a non-empty token list exist.
+Press Ctrl+C in the stream process only if started manually; the launcher starts it in
+the background. Stop the background collector with `kill "$(cat data/stream.pid)"`.
+
+No order placement, modification, cancellation or automated execution endpoint exists.
+No trade-entry or directional recommendation is emitted.
+
+## Live REST + WebSocket connection (auto login)
+Add to `credentials.env` (local only): `ANGEL_API_KEY`, `ANGEL_CLIENT_CODE`, `ANGEL_PIN`,
+`ANGEL_TOTP_SECRET`. The app then logs in by itself (REST `loginByPassword`), caches the session in
+`data/smartapi_session.json` (owner-only), and reuses/refreshes/re-logs-in on expiry, including on
+every WebSocket reconnect. Pasting `ANGEL_JWT_TOKEN` + `ANGEL_FEED_TOKEN` manually still works.
+`ANGEL_CLIENT_LOCAL_IP` / `ANGEL_MAC_ADDRESS` are auto-detected if blank; `ANGEL_CLIENT_PUBLIC_IP`
+falls back to the local IP, so set it explicitly if Angel One rejects the request.
+
+Commands:
+- `python -m bnf_agent.cli smartapi-login`    login and cache session
+- `python -m bnf_agent.cli smartapi-connect`  login, REST profile + FULL quote, WebSocket handshake/tick (exit 0 = ready)
+- `bash ONE-CLICK.sh` runs the check, then starts the collector; result in `logs/smartapi-connect.json`.
+
+## LIVE mode (stream -> engines -> dashboard)
+1. `python -m bnf_agent.cli sync-instrument-master`
+2. `python -m bnf_agent.cli smartapi-setup` — builds `config/smartapi_tokens.json` and
+   `config/smartapi_instruments.json` from the official master: BANKNIFTY index (Spot, LTP mode),
+   nearest future, and nearest-expiry CE/PE for 10 strikes either side of ATM (ATM from a REST quote;
+   or pass `--atm 55000`). Re-run when the expiry rolls.
+3. `bash ONE-CLICK.sh` (starts `live-run` automatically when the instrument map exists), or manually
+   `python -m bnf_agent.cli live-run`.
+
+Ticks are collapsed into 10-second OHLC rows (volume = increment of day volume), saved to
+`data/live/rows-<date>.csv`, run through all engines every 60 s on a rolling window, and stored in the
+database / `exports/latest` / `data/engine_status.json`. Status: `GET /live`, `GET /stream`,
+`data/live/live_status.json`. No ticks arrive outside NSE hours (Mon-Fri 09:15-15:30 IST); status then shows
+`WAITING_FOR_TICKS` with a hint. Market data only: no order endpoints exist.
