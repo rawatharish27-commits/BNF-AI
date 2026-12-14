@@ -1,6 +1,6 @@
 from collections import defaultdict
 from datetime import datetime,timedelta
-def build_bars(rows,timeframes=(1,5,15)):
+def build_bars(rows,timeframes=(1,3,5,15)):
     result=[]
     for tf in timeframes:
         groups=defaultdict(list)

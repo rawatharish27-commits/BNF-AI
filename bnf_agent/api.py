@@ -8,9 +8,10 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, HTTPException, Request
 from bnf_agent.storage.sqlite_store import Store
 from bnf_agent.app.config import load
-from bnf_agent.system_status import build_engine_report
+from bnf_agent.system_status import auction_readiness, build_engine_report
 from bnf_agent.dashboard import connection as dashboard_connection
 from bnf_agent.dashboard import history as dashboard_history
+from bnf_agent.dashboard import risk_settings as dashboard_risk
 
 app = FastAPI(title="BNF Agent Research API", version="2.3.3")
 ROOT = Path(__file__).resolve().parents[1]
@@ -73,6 +74,33 @@ def engines():
         except (OSError, json.JSONDecodeError):
             pass
     return build_engine_report()
+
+
+@app.get("/risk-settings")
+def risk_settings():
+    try:
+        return dashboard_risk.load()
+    except ValueError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.post("/risk-settings")
+async def update_risk_settings(request: Request):
+    _require_same_origin(request)
+    try:
+        body = await request.body()
+        if len(body) > 4096:
+            raise HTTPException(status_code=413, detail="Risk settings are too large.")
+        payload = json.loads(body)
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid risk settings.") from exc
+    try:
+        return dashboard_risk.save(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail="Unable to save device-local risk settings.") from exc
+
 
 @app.get("/summary")
 def summary():
@@ -239,12 +267,34 @@ def historical_engines():
     if not path.is_file():
         return build_engine_report()
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        report = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise HTTPException(
             status_code=500,
             detail="Unable to read historical engine status.",
         ) from exc
+    if not isinstance(report, dict):
+        raise HTTPException(status_code=500, detail="Historical engine status has an invalid format.")
+    auction_path = dashboard_history.EXPORT_DIR / "auction.json"
+    if auction_path.is_file():
+        try:
+            auction = json.loads(auction_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise HTTPException(
+                status_code=500,
+                detail="Unable to read historical auction coverage.",
+            ) from exc
+        if not isinstance(auction, dict):
+            raise HTTPException(status_code=500, detail="Historical auction coverage has an invalid format.")
+        status, detail = auction_readiness(auction)
+        engine = next((item for item in report.get("engines", []) if item.get("id") == "E10"), None)
+        if engine is not None and engine.get("status") != status:
+            counts = report.get("counts", {})
+            previous = engine["status"]
+            counts[previous] = max(0, counts.get(previous, 0) - 1)
+            counts[status] = counts.get(status, 0) + 1
+            engine.update(status=status, detail=detail)
+    return report
 
 
 def _require_same_origin(request: Request) -> None:

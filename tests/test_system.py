@@ -13,6 +13,7 @@ def test_asset_streams_isolated():
     bars=build_bars([row(t),row(t,"FUTURES","FUT",volume=9)])
     assert {b["asset_class"] for b in bars}=={"SPOT","FUTURES"}
     assert next(b for b in bars if b["asset_class"]=="SPOT")["volume"] is None
+    assert {b["timeframe"] for b in bars}=={"1m","3m","5m","15m"}
 def test_invalid_ohlc_flagged():
     t=datetime.now(timezone.utc)
     assert any(x["code"]=="INVALID_OHLC" for x in validate([row(t,o=100,h=99)]))

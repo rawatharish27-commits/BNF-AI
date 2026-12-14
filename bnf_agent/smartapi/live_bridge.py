@@ -28,7 +28,7 @@ def market_state(now=None, holidays=()):
     if n.date().isoformat() in holidays: return "CLOSED_HOLIDAY"
     t = n.time()
     if t < datetime.strptime("09:15", "%H:%M").time(): return "PRE_OPEN"
-    if t > datetime.strptime("15:30", "%H:%M").time(): return "CLOSED_AFTER_HOURS"
+    if t >= datetime.strptime("15:30", "%H:%M").time(): return "CLOSED_AFTER_HOURS"
     return "OPEN"
 
 
@@ -164,6 +164,22 @@ class LiveEngine:
         self.cfg_path = self._write_config(config)
         self.day = None; self.day_rows = []; self.start_idx = 0
         self.runs = 0; self.last = {}; self.last_error = None
+        self.signal_attempts_file = self.out / "signal_alert_attempts.json"
+        if self.signal_attempts_file.is_file():
+            saved_attempts = json.loads(self.signal_attempts_file.read_text(encoding="utf-8"))
+            if not isinstance(saved_attempts, list) or any(not isinstance(x, str) for x in saved_attempts):
+                raise ValueError("signal alert attempt ledger has an invalid format")
+            self.signal_attempts = set(saved_attempts)
+        else:
+            self.signal_attempts = set()
+        self.active_signals_file = self.out / "active_futures_signals.json"
+        if self.active_signals_file.is_file():
+            saved_signals = json.loads(self.active_signals_file.read_text(encoding="utf-8"))
+            if not isinstance(saved_signals, list) or any(not isinstance(x, dict) for x in saved_signals):
+                raise ValueError("active futures signal ledger has an invalid format")
+            self.active_signals = saved_signals
+        else:
+            self.active_signals = []
         self.holidays = tuple(json.loads(Path("config/nse_fo_holidays_2026.json").read_text())) if Path("config/nse_fo_holidays_2026.json").exists() else ()
 
     def _write_config(self, base):
@@ -226,6 +242,106 @@ class LiveEngine:
         from bnf_agent.system_status import save_engine_report
         data, _ = run(str(wcsv), self.cfg_path, str(wdepth) if wdepth else None, None, None)
         report = save_engine_report(data)
+        trade_alert_status = "MARKET_CLOSED"
+        trade_alert_candidates = 0
+        last_trade_signal_id = None
+        trade_update_count = 0
+        from bnf_agent.alerts.telegram_signal import (
+            TelegramTradeTransport,
+            format_trade_update,
+        )
+        from bnf_agent.dashboard.connection import _atomic_private_write
+        from bnf_agent.smc_signals import update_active_futures_signals
+
+        signal_now = _now_utc().astimezone(IST)
+        self.active_signals, updates = update_active_futures_signals(
+            self.active_signals, data["bars"], signal_now
+        )
+        if updates:
+            _atomic_private_write(
+                self.active_signals_file,
+                json.dumps(self.active_signals, separators=(",", ":")),
+            )
+        trade_transport = TelegramTradeTransport()
+        for update in updates:
+            delivery = trade_transport.send(
+                format_trade_update(
+                    update["signal"], update["event"], update.get("price")
+                )
+            )
+            trade_update_count += delivery["status"] == "SENT"
+        if market_state(holidays=self.holidays) == "OPEN":
+            from bnf_agent.alerts.telegram_signal import TelegramFuturesSignal, format_futures_alert
+            from bnf_agent.smc_signals import (
+                evaluate_futures_setups,
+                futures_signal_readiness,
+            )
+
+            last_tick = self.sampler.snapshot_stats().get("last_tick_at")
+            if not last_tick or (signal_now - datetime.fromisoformat(last_tick)).total_seconds() > 120:
+                signals = []
+                trade_alert_status = "STALE_MARKET_DATA"
+            else:
+                trade_alert_status = futures_signal_readiness(data, self.imap, signal_now)
+                signals = (
+                    evaluate_futures_setups(data, self.imap, signal_now)
+                    if trade_alert_status == "READY"
+                    else []
+                )
+            from bnf_agent.dashboard import risk_settings
+
+            risk = risk_settings.load()
+            if trade_alert_status == "READY":
+                trade_alert_status = "NO_VALID_SETUP"
+            trade_alert_candidates = len(signals)
+            for signal in signals:
+                signal_id = signal["signal_id"]
+                if signal_id in self.signal_attempts:
+                    continue
+                sizing = risk_settings.size_futures_lots(
+                    risk, signal["entry"], signal["stop_loss"], signal["lot_size"]
+                )
+                quantity_status = (
+                    f'{sizing["lots"]} lot(s)' if sizing["status"] == "SIZED" else sizing["status"]
+                )
+                alert = TelegramFuturesSignal(
+                    direction=signal["direction"],
+                    instrument=signal["instrument"],
+                    expiry=signal["expiry"] or "UNKNOWN",
+                    signal_time=signal["signal_time"],
+                    entry=signal["entry"],
+                    stop_loss=signal["stop_loss"],
+                    futures_targets=tuple(signal["targets"]),
+                    zone=signal["zone"],
+                    depth_status=signal["depth_status"],
+                    depth_imbalance=signal["depth_imbalance"],
+                    quantity_status=quantity_status,
+                )
+                from bnf_agent.dashboard.connection import _atomic_private_write
+
+                message = format_futures_alert(alert)
+                if not trade_transport.token or not trade_transport.chat_id:
+                    trade_alert_status = "NOT_CONFIGURED"
+                    continue
+                self.signal_attempts.add(signal_id)
+                _atomic_private_write(
+                    self.signal_attempts_file,
+                    json.dumps(sorted(self.signal_attempts), separators=(",", ":")),
+                )
+                delivery = trade_transport.send(message)
+                trade_alert_status = delivery["status"]
+                last_trade_signal_id = signal_id
+                if delivery["status"] == "SENT":
+                    self.active_signals.append({
+                        **signal,
+                        "state": "ACTIVE",
+                        "last_target": 0,
+                    })
+                    _atomic_private_write(
+                        self.active_signals_file,
+                        json.dumps(self.active_signals, separators=(",", ":")),
+                    )
+                    break
         st = Store(self.db)
         # Raw ledger keeps one row per instrument per minute (full detail stays in rows-<date>.csv).
         st.append_raw([self._raw(r) for r in rows if str(r["timestamp"])[17:19] == "00"])
@@ -240,6 +356,11 @@ class LiveEngine:
         self.runs += 1
         self.last = {"rows_today": len(self.day_rows), "window_rows": len(win), "bars": len(data["bars"]),
                      "events": len(data["events"]), "engine_counts": report["counts"],
+                     "trade_alert_status": trade_alert_status,
+                     "trade_alert_candidates": trade_alert_candidates,
+                     "trade_update_count": trade_update_count,
+                     "options_alert_status": "MODEL_SL_UNAVAILABLE",
+                     "last_trade_signal_id": last_trade_signal_id,
                      "last_analysis_at": _now_utc().isoformat(), "analysis_seconds": round(time.time() - t0, 2)}
         self._set_status("LIVE_ANALYSING")
         return True

@@ -33,3 +33,24 @@ def test_missing_quotes_and_oi_are_not_pass():
     assert statuses["E16"] == "PARTIAL"
     assert statuses["E17"] == "PARTIAL"
     assert statuses["E21"] == "NOT_CONFIGURED"
+
+
+def test_zero_volume_auction_is_partial_but_positive_volume_is_usable():
+    zero_volume = build_engine_report({
+        "auction": {
+            "status": "OK",
+            "profiles": [{"total_volume": 0}],
+        },
+    })
+    zero_status = next(x for x in zero_volume["engines"] if x["id"] == "E10")
+    assert zero_status["status"] == "PARTIAL"
+    assert "volume is zero" in zero_status["detail"]
+
+    positive_volume = build_engine_report({
+        "auction": {
+            "status": "OK",
+            "profiles": [{"total_volume": 12}],
+        },
+    })
+    positive_status = next(x for x in positive_volume["engines"] if x["id"] == "E10")
+    assert positive_status["status"] == "PASS"

@@ -47,6 +47,7 @@ main{max-width:1520px;margin:0 auto;padding:27px 30px 38px}.hero{display:flex;ju
   <a href="#strategy"><span class="nav-icon">◈</span>Strategy research</a>
   <a href="#context"><span class="nav-icon">▦</span>Market context</a>
   <a href="#engines"><span class="nav-icon">⌘</span>System health</a>
+  <a href="#risk-settings"><span class="nav-icon">٪</span>Risk settings</a>
   <a href="#activity"><span class="nav-icon">≋</span>Research log</a>
  </nav>
  <div class="sidebar-bottom"><strong>Market-data terminal</strong>Local · read-only · no orders</div>
@@ -75,6 +76,7 @@ main{max-width:1520px;margin:0 auto;padding:27px 30px 38px}.hero{display:flex;ju
   <h2 class="snapshot-title">Instrument snapshot</h2>
   <div class="snapshot-state" id="history-status-panel">Historical data is not loaded.</div>
   <div class="snapshot-grid"><div class="snapshot-value"><small>Session high</small><strong id="history-session-high">—</strong></div><div class="snapshot-value"><small>Session low</small><strong id="history-session-low">—</strong></div><div class="snapshot-value"><small>Session open</small><strong id="history-session-open">—</strong></div><div class="snapshot-value"><small>Candles</small><strong id="history-total">—</strong></div></div>
+  <div class="coverage" id="history-coverage"></div>
   <div class="snapshot-note" id="history-note">Historical data is fetched from Angel One only after you request it. Live stream status is shown separately; closed markets do not stop historical downloads.</div>
  </aside>
 </section>
@@ -83,7 +85,7 @@ main{max-width:1520px;margin:0 auto;padding:27px 30px 38px}.hero{display:flex;ju
  <article class="card metric"><div class="metric-label">Angel One feed</div><div class="metric-value" id="metric-feed">—</div><div class="metric-note" id="metric-feed-note">Read-only market data</div></article>
  <article class="card metric"><div class="metric-label">Source records</div><div class="metric-value" id="metric-records">—</div><div class="metric-note" id="metric-records-note">Stored by the research pipeline</div></article>
  <article class="card metric"><div class="metric-label">Research events</div><div class="metric-value" id="metric-events">—</div><div class="metric-note">Append-only event ledger</div></article>
- <article class="card metric"><div class="metric-label">Engines passing</div><div class="metric-value" id="metric-engines">—</div><div class="metric-note" id="metric-engine-note">27 registered engine slots</div></article>
+ <article class="card metric"><div class="metric-label">Engines assessed</div><div class="metric-value" id="metric-engines">—</div><div class="metric-note" id="metric-engine-note">27 registered engine slots</div></article>
 </section>
 <section class="section" id="strategy">
  <div class="section-head"><h2 class="section-title">Core strategy flow</h2><span class="section-subtitle" id="research-state">Loading persisted pipeline outputs…</span></div>
@@ -115,8 +117,21 @@ main{max-width:1520px;margin:0 auto;padding:27px 30px 38px}.hero{display:flex;ju
  <div class="section-head"><h2 class="section-title">Latest research events</h2><span class="section-subtitle">Source-linked, descriptive observations</span></div>
  <article class="card"><div class="rows" id="event-rows"><div class="empty">Loading event ledger…</div></div></article>
 </section>
+<section class="section" id="risk-settings">
+ <div class="section-head"><h2 class="section-title">Local risk settings</h2><span class="section-subtitle">Stored on this device only · never included in Telegram</span></div>
+ <article class="card">
+  <form id="risk-form">
+   <div class="grid three">
+    <label class="field">Trading capital (₹)<input id="risk-capital" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="Not configured"></label>
+    <label class="field">Estimated total costs per lot (₹)<input id="risk-costs" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Required for sizing"></label>
+    <label class="field">Slippage allowance per unit (points)<input id="risk-slippage" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Required for sizing"></label>
+   </div>
+   <div class="form-actions"><span class="form-state" id="risk-state" role="status" aria-live="polite">Risk cap: 0.5% · Quantity sizing disabled until all values are configured.</span><button class="button connect-button" id="save-risk" type="submit">Save locally</button></div>
+  </form>
+ </article>
+</section>
 <section class="section"><div class="section-head"><h2 class="section-title">Input coverage</h2><span class="section-subtitle">Coverage reflects supplied records, not inferred fields.</span></div><div class="coverage" id="coverage"><span class="empty">Loading…</span></div></section>
-<div class="footnote">Descriptive and historical research only. No buy/sell signals, profitability claims, participant identity inference, or broker order execution. Missing inputs remain unknown.</div>
+<div class="footnote">SMC alerts require the defined live-data conditions and are not profitability claims. Missing inputs remain unknown; options alerts are blocked without trusted IV. The dashboard never places broker orders.</div>
 </main></div></div>
 <dialog class="connection-dialog" id="connection-dialog" aria-labelledby="connection-title">
  <form class="dialog-inner" id="connection-form">
@@ -219,6 +234,7 @@ function renderHistory(history){
   ?"Broker-sourced historical OHLC. Historical bars are kept separate from live tick status; closed markets still have prior-session data."
   :history.credentials_configured?"Select Sync History to download the last 30 calendar days and run the existing research engines.":"Connect Angel One and save local credentials before requesting historical data.";
  if(!available){
+  document.getElementById("history-coverage").innerHTML="";
   document.getElementById("history-empty").textContent=message;
   document.getElementById("history-last-price").textContent="—";
   document.getElementById("history-price-meta").textContent="No broker candles loaded";
@@ -228,6 +244,14 @@ function renderHistory(history){
   drawHistoryChart();return;
  }
  const last=historicalCandles[historicalCandles.length-1],day=indiaDay(last.timestamp);
+ const reportedVolumes=historicalCandles.filter(c=>c.volume!==null&&c.volume!==undefined&&Number.isFinite(Number(c.volume)));
+ const positiveVolumes=reportedVolumes.filter(c=>Number(c.volume)>0);
+ document.getElementById("history-coverage").innerHTML=
+  '<span class="tag good">'+numberFormat.format(historicalCandles.length)+' Spot OHLC bars</span>'+
+  '<span class="tag '+(positiveVolumes.length?"good":"warn")+'">Positive volume '+numberFormat.format(positiveVolumes.length)+'/'+numberFormat.format(reportedVolumes.length)+'</span>'+
+  '<span class="tag warn">Futures / options / depth not loaded</span>';
+ document.getElementById("history-note").textContent=
+  "Angel One BANKNIFTY Spot · "+(history.interval||"5-minute")+" · "+numberFormat.format(historicalCandles.length)+" candles. Volume reported for "+numberFormat.format(reportedVolumes.length)+", positive in "+numberFormat.format(positiveVolumes.length)+". No futures, options, open interest, quotes, or depth are present; volume-based auction context is unusable and dependent engines are marked PARTIAL.";
  const session=historicalCandles.filter(c=>indiaDay(c.timestamp)===day);
  const previous=[...historicalCandles].reverse().find(c=>indiaDay(c.timestamp)!==day);
  const fmt=value=>numberFormat.format(Number(value));
@@ -312,7 +336,9 @@ function renderAuction(auction){
  const p=profiles.length?profiles[profiles.length-1]:null;
  const target=document.getElementById("auction-panel");
  if(!p||!Array.isArray(p.volume_by_close_bin)){target.innerHTML='<div class="empty">No volume profile. Supplied bar volume is required.</div>';return}
- const values=p.volume_by_close_bin.map(Number),max=Math.max(...values,1);
+ const values=p.volume_by_close_bin.map(Number);
+ if(!values.some(v=>Number.isFinite(v)&&v>0)){target.innerHTML='<div class="empty">Not usable: all supplied bar volume is zero. BANKNIFTY Spot candles alone do not provide a meaningful volume-at-price profile.</div>';return}
+ const max=Math.max(...values,1);
  const bars=values.map((v,i)=>'<span class="profile-bar'+(i===p.poc_bin?' poc':'')+'" style="height:'+Math.max(3,Math.round(v/max*100))+'%" title="Bin '+(i+1)+': '+esc(numberFormat.format(v))+'" aria-label="Auction volume bin '+(i+1)+'"></span>').join("");
  target.innerHTML='<div class="auction-meta"><span>'+esc(p.instrument||p.asset_class)+' · '+esc(p.date||"")+'</span><span>POC bin '+esc(p.poc_bin??"—")+'</span></div><div class="profile" role="img" aria-label="Bar-close volume allocation profile">'+bars+'</div><div class="profile-foot"><span>Low '+esc(safeNumber(p.low))+'</span><span>High '+esc(safeNumber(p.high))+'</span></div><div class="note">'+esc(p.evidence||"PROXY")+' · '+esc(p.limitation||p.method||"Bar-close allocation; not tick-level volume-at-price.")+'</div>';
 }
@@ -330,15 +356,42 @@ function renderQuality(quality){
 function renderEngines(data){
  engineData=data.engines||[];
  const counts=data.counts||{};
- document.getElementById("engine-total").textContent=(data.engine_count??0)+" registered · status is evidence-based, not a performance claim";
- document.getElementById("metric-engines").textContent=numberFormat.format(counts.PASS||0);
- document.getElementById("metric-engine-note").textContent=(counts.PARTIAL||0)+" partial · "+((counts.NOT_CONFIGURED||0)+(counts.NOT_RUN||0))+" not configured/not run";
+ const total=data.engine_count??0;
+ const notRun=counts.NOT_RUN||0,failed=counts.FAILED||0;
+ const assessed=Math.max(0,total-notRun-failed);
+ document.getElementById("engine-total").textContent=total+" registered · "+assessed+" assessed · "+notRun+" not run · PARTIAL means input/configuration gaps, not skipped engines";
+ document.getElementById("metric-engines").textContent=numberFormat.format(assessed)+"/"+numberFormat.format(total);
+ document.getElementById("metric-engine-note").textContent=(counts.PASS||0)+" PASS · "+(counts.PARTIAL||0)+" PARTIAL · "+(counts.NOT_CONFIGURED||0)+" NOT CONFIGURED · "+notRun+" NOT RUN";
  document.getElementById("engine-counts").innerHTML=Object.entries(counts).filter(([,n])=>n>0).map(([name,count])=>'<article class="card metric"><div class="metric-label">'+esc(name.replaceAll("_"," "))+'</div><div class="metric-value '+statusClass(name)+'">'+numberFormat.format(count)+'</div></article>').join("");
  renderEngineTable();
  const sources=data.source_coverage||{},assets=data.data_coverage||{};
  const pills=Object.entries(sources).map(([name,n])=>'<span class="tag">'+esc(name.replaceAll("_"," "))+' · '+numberFormat.format(n)+'</span>');
  for(const [name,value] of Object.entries(assets))pills.push('<span class="tag">'+esc(name)+' · '+numberFormat.format(value?.records??value)+'</span>');
  document.getElementById("coverage").innerHTML=pills.join("")||'<span class="empty">No engine coverage reported.</span>';
+}
+function renderRiskSettings(settings){
+ document.getElementById("risk-capital").value=settings.capital??"";
+ document.getElementById("risk-costs").value=settings.estimated_cost_per_lot??"";
+ document.getElementById("risk-slippage").value=settings.slippage_per_unit??"";
+ document.getElementById("risk-state").textContent=settings.quantity_sizing==="ENABLED"
+  ?"Risk cap: 0.5% · Quantity sizing enabled · values remain local to this device."
+  :"Risk cap: 0.5% · Quantity sizing disabled until capital, costs, and slippage are configured.";
+}
+async function saveRiskSettings(event){
+ event.preventDefault();
+ const button=document.getElementById("save-risk"),state=document.getElementById("risk-state");
+ button.disabled=true;state.textContent="Saving local risk settings…";
+ try{
+  const response=await fetch("/risk-settings",{method:"POST",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({
+   capital:document.getElementById("risk-capital").value||null,
+   estimated_cost_per_lot:document.getElementById("risk-costs").value||null,
+   slippage_per_unit:document.getElementById("risk-slippage").value||null
+  })});
+  const result=await response.json();
+  if(!response.ok)throw Error(result.detail||"Unable to save risk settings.");
+  renderRiskSettings(result);state.textContent+=" Telegram never receives the capital amount.";
+ }catch(error){state.textContent=error.message}
+ finally{button.disabled=false}
 }
 function renderEngineTable(){
  const filter=document.getElementById("engine-filter").value;
@@ -380,6 +433,9 @@ function renderConnection(stream,live,setup){
   count===undefined?null:"ticks received: "+numberFormat.format(count),
   lastTick?"last tick: "+shortTime(lastTick):null,
   live.market?"market: "+live.market:null,
+  live.trade_alert_status?"trade alerts: "+live.trade_alert_status:null,
+  live.trade_alert_candidates===undefined?null:"candidate setups: "+numberFormat.format(live.trade_alert_candidates),
+  live.options_alert_status?"options alerts: "+live.options_alert_status:null,
   live.hint||null,
   !connected&&!configuring&&!failed&&setupState!=="NOT_STARTED"?setup.message:null
  ].filter(Boolean).join(" · ");
@@ -408,8 +464,8 @@ async function syncHistory(){
 async function refresh(){
  const button=document.getElementById("refresh");button.disabled=true;
  try{
-  const [health,summary,quality,instruments,events,stream,live,connection,history,market]=await Promise.all([
-   get("/health"),get("/summary"),get("/quality"),get("/instruments"),get("/events"),get("/stream"),get("/live"),get("/connection"),get("/history"),get("/market")
+  const [health,summary,quality,instruments,events,stream,live,connection,history,market,riskSettings]=await Promise.all([
+   get("/health"),get("/summary"),get("/quality"),get("/instruments"),get("/events"),get("/stream"),get("/live"),get("/connection"),get("/history"),get("/market"),get("/risk-settings")
   ]);
   const tickAt=Date.parse(live.ticks?.last_tick_at||stream.last_tick||"");
   const hasFreshLiveData=stream.state==="CONNECTED"&&Number.isFinite(tickAt)&&Date.now()-tickAt>=0&&Date.now()-tickAt<120000;
@@ -418,7 +474,7 @@ async function refresh(){
    get(historicalMode?"/history/research":"/research"),
    get(historicalMode?"/history/engines":"/engines")
   ]);
-  renderConnection(stream,live,connection);renderHistory(history);renderStrategy(research);renderEngines(engines);renderEvents(events);renderQuality(quality);
+  renderConnection(stream,live,connection);renderHistory(history);renderStrategy(research);renderEngines(engines);renderEvents(events);renderQuality(quality);renderRiskSettings(riskSettings);
   if(historicalMode)document.getElementById("research-state").textContent="Angel One historical candles · BANKNIFTY Spot · 5-minute";
   const marketState=document.getElementById("tape-market-state");
   marketState.textContent=market.state==="OPEN"?"MARKET OPEN":market.state.replaceAll("_"," ");
@@ -436,6 +492,7 @@ async function refresh(){
  }finally{button.disabled=false}
 }
 document.getElementById("refresh").addEventListener("click",refresh);
+document.getElementById("risk-form").addEventListener("submit",saveRiskSettings);
 document.getElementById("history-sync").addEventListener("click",syncHistory);
 document.getElementById("chart-sync").addEventListener("click",syncHistory);
 document.querySelectorAll(".range-button").forEach(button=>button.addEventListener("click",()=>{

@@ -32,8 +32,10 @@ configured.
 
 A modular, local-first **market-data research and event-intelligence** application.
 It implements the 27-engine architecture as independent, testable modules and a
-shared offline pipeline. It does not connect to a broker, place orders, or emit
-forward-looking buy/sell instructions.
+shared research pipeline. An optional Angel One connection supplies read-only
+market data; a separate rule-based SMC evaluator can send conditional futures
+alerts. It never places broker orders, and options alerts remain blocked without
+a trusted volatility/model input.
 
 ## Core invariants
 - Spot, Futures and Options have distinct instrument identities and data streams.
@@ -43,7 +45,8 @@ forward-looking buy/sell instructions.
 - Missing source fields stay unknown; no synthetic market values are generated.
 - Events are append-only and reproducible against a config/code version.
 - Participant identity or intent is never asserted from price/volume patterns.
-- All analytics are descriptive/historical research annotations.
+- Research analytics are descriptive/historical; SMC alerts are conditional rule
+  outputs, not guarantees or broker instructions.
 
 ## Install
 Python 3.10+:
@@ -166,7 +169,12 @@ The launcher preserves `data/research.sqlite`, `data/import/`, `config/research.
 
 The `/engines` endpoint reports all 27 architecture slots as `PASS`, `PARTIAL`, `NOT_CONFIGURED`, `NOT_RUN`, or `FAILED`. `PASS` means the corresponding code path/module ran or is available; it does not imply profitable predictions or institutional participant identification. Depth, options, Spot/Futures basis, and futures order-flow require their actual source fields/streams. Classification remains `NOT_CONFIGURED`. The bundled starter thresholds in `config/research.json` are explicit provisional defaults and should be calibrated against the user's data before relying on research outputs.
 
-This is a local descriptive research and dashboard system. It does not connect to a broker, place orders, or provide trade recommendations. The auction profile is a bar-close proxy, not tick-level volume-at-price; displayed depth cannot reveal hidden liquidity; participant identity/intent is not inferred.
+This is a local research and dashboard system with an optional read-only broker
+market-data connection. It can send conditional futures alerts but never places
+orders; options model alerts stay blocked until trusted IV data is available.
+The auction profile is a bar-close proxy, not tick-level volume-at-price;
+displayed depth cannot reveal hidden liquidity; participant identity/intent is
+not inferred.
 
 
 ## Safe in-place update and one-click startup
@@ -196,8 +204,8 @@ partial/not configured.
 - Starter liquidity/structure/auction settings are review-required, not calibrated.
 - Classification currently archives manually supplied labels; automated
   classification is not implemented.
-- The application is offline research only; it does not connect to a broker or
-  place orders.
+- Broker integration is read-only market data. Conditional futures alerts are
+  not broker orders; the application does not place, modify, or cancel orders.
 
 ## Angel One SmartAPI (read-only market-data connector)
 

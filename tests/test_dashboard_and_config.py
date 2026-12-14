@@ -20,6 +20,9 @@ def test_dashboard_renders_engine_table():
     assert 'id="history-chart"' in body
     assert 'id="history-sync"' in body
     assert 'get("/history")' in body
+    assert "Engines assessed" in body
+    assert "Positive volume" in body
+    assert "all supplied bar volume is zero" in body
 
 
 def test_research_endpoint_reads_existing_pipeline_exports(tmp_path, monkeypatch):
@@ -60,6 +63,32 @@ def test_research_endpoint_surfaces_invalid_export(tmp_path, monkeypatch):
         assert "liquidity.json" in error.detail
     else:
         raise AssertionError("invalid research exports must be reported")
+
+
+def test_historical_engine_endpoint_reconciles_zero_volume_auction(tmp_path, monkeypatch):
+    from bnf_agent import api
+
+    report_path = tmp_path / "engine_status.json"
+    export_dir = tmp_path / "exports"
+    export_dir.mkdir()
+    report_path.write_text(json.dumps({
+        "engine_count": 27,
+        "counts": {"PASS": 1, "PARTIAL": 0},
+        "engines": [{"id": "E10", "status": "PASS", "detail": "Old persisted status"}],
+    }))
+    (export_dir / "auction.json").write_text(json.dumps({
+        "status": "OK",
+        "profiles": [{"total_volume": 0}],
+    }))
+    monkeypatch.setattr(api.dashboard_history, "ENGINE_STATUS_FILE", report_path)
+    monkeypatch.setattr(api.dashboard_history, "EXPORT_DIR", export_dir)
+
+    result = api.historical_engines()
+
+    assert result["counts"] == {"PASS": 0, "PARTIAL": 1}
+    assert result["engines"][0]["status"] == "PARTIAL"
+    assert "volume is zero" in result["engines"][0]["detail"]
+
 
 def test_starter_config_merge_preserves_existing_values(tmp_path, monkeypatch):
     import runpy

@@ -12,7 +12,7 @@
 | E07 | Market structure | Confirmed pivots, HH/HL/LH/LL, retrospective close-through-pivot observations |
 | E08 | FVG/OB/zone lifecycle | Configurable FVG and last-opposite-candle OB heuristic; test/mitigation states |
 | E09 | Displacement/price response | Configurable rolling range expansion |
-| E10 | Auction context | Bar-close volume allocation proxy; not true tick-level volume-at-price |
+| E10 | Auction context | Bar-close volume allocation proxy; not true tick-level volume-at-price; zero-volume-only input is marked PARTIAL |
 | E11 | Futures orderflow/execution | Supplied trade price/size and source-provided side only |
 | E12 | Microstructure | Futures spread, midpoint, displayed size imbalance |
 | E13 | Market impact | Fixed-window descriptive excursions; causality not established |

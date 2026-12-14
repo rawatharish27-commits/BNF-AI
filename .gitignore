@@ -1,8 +1,13 @@
 credentials.env
 config/smartapi_tokens.json
+config/smartapi_instruments.json
 data/live_ticks.jsonl
 data/stream_status.json
 data/stream.pid
+data/OpenAPIScripMaster.json
+data/connection_status.json
+data/smartapi_session.json
+data/engine_status.json
 data/*.sqlite-wal
 data/*.sqlite-shm
 .venv/
@@ -14,4 +19,7 @@ data/*.sqlite
 data/import/
 data/live/
 data/history/
+data/risk_settings.json
 exports/history/
+exports/latest/
+logs/*.log

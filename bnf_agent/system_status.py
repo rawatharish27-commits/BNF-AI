@@ -53,7 +53,8 @@ def _status(code,d):
     if code=="E04" and d.get("liquidity",{}).get("status")!="OK": return "NOT_CONFIGURED","Liquidity reference thresholds are not configured."
     if code=="E07" and d.get("structure",{}).get("status")!="OK": return "NOT_CONFIGURED","Structure lookback is not configured."
     if code=="E08" and (d.get("fvg",{}).get("status")!="OK" or d.get("order_blocks",{}).get("status")!="OK"): return "PARTIAL","FVG/order-block configuration is incomplete."
-    if code=="E10" and d.get("auction",{}).get("status")!="OK": return "NOT_CONFIGURED","Auction profile bin configuration is missing."
+    if code=="E10":
+        return auction_readiness(d.get("auction",{}))
     if code=="E14" and not d.get("volatility"): return "PARTIAL","Insufficient completed bars for volatility window."
     if code=="E13" and not d.get("market_impact"): return "PARTIAL","No descriptive price-response observations were produced."
     if code=="E19":
@@ -76,6 +77,18 @@ def _status(code,d):
     if code=="E23" and not d.get("attribution"): return "PARTIAL","No event attribution generated."
     if code=="E25" and not d.get("events"): return "PARTIAL","No research events available for replay."
     return "PASS","Pipeline output present; inspect source coverage and engine limitations."
+
+
+def auction_readiness(auction):
+    if auction.get("status")!="OK":
+        return "NOT_CONFIGURED","Auction profile bin configuration is missing."
+    profiles=auction.get("profiles",[])
+    if not profiles:
+        return "PARTIAL","No usable volume profiles were produced."
+    if not any(isinstance(x.get("total_volume"),(int,float)) and x["total_volume"]>0 for x in profiles):
+        return "PARTIAL","All supplied auction-profile volume is zero; volume-based auction context is unusable."
+    return "PASS","Positive supplied volume supports a bar-close allocation proxy; not tick-level volume-at-price."
+
 
 def build_engine_report(data=None,project_root="."):
     d=data or {}; out=[]

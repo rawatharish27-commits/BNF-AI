@@ -57,16 +57,17 @@ def test_fast_attribute_matches_original():
 
 def test_setup_builds_from_official_master_shape():
     m = [{"token": "99926009", "symbol": "Nifty Bank", "name": "BANKNIFTY", "expiry": "", "strike": "-1", "instrumenttype": "AMXIDX", "exch_seg": "NSE"},
-         {"token": "1", "symbol": "BANKNIFTY30DEC2026FUT", "name": "BANKNIFTY", "expiry": "30DEC2026", "strike": "-1", "instrumenttype": "FUTIDX", "exch_seg": "NFO"},
-         {"token": "0", "symbol": "BANKNIFTY30NOV2026FUT", "name": "BANKNIFTY", "expiry": "30NOV2026", "strike": "-1", "instrumenttype": "FUTIDX", "exch_seg": "NFO"}]
+         {"token": "1", "symbol": "BANKNIFTY30DEC2026FUT", "name": "BANKNIFTY", "expiry": "30DEC2026", "strike": "-1", "instrumenttype": "FUTIDX", "exch_seg": "NFO", "tick_size": "5.000000", "lotsize": "15"},
+         {"token": "0", "symbol": "BANKNIFTY30NOV2026FUT", "name": "BANKNIFTY", "expiry": "30NOV2026", "strike": "-1", "instrumenttype": "FUTIDX", "exch_seg": "NFO", "tick_size": "5.000000", "lotsize": "15"}]
     n = 100
     for k in range(50000, 52000, 100):
         for ty in ("CE", "PE"):
-            n += 1; m.append({"token": str(n), "symbol": f"BANKNIFTY30DEC2026{k}{ty}", "name": "BANKNIFTY", "expiry": "30DEC2026", "strike": f"{k*100}.0", "instrumenttype": "OPTIDX", "exch_seg": "NFO"})
+            n += 1; m.append({"token": str(n), "symbol": f"BANKNIFTY30DEC2026{k}{ty}", "name": "BANKNIFTY", "expiry": "30DEC2026", "strike": f"{k*100}.0", "instrumenttype": "OPTIDX", "exch_seg": "NFO", "tick_size": "5.000000", "lotsize": "15"})
     tokens, imap, summ = build(m, 51000, 2, today=datetime(2026, 12, 14).date())
     assert summ["future"] == "BANKNIFTY30DEC2026FUT" and summ["option_contracts"] == 10   # 5 strikes x CE/PE
     assert imap["NSE:99926009"]["asset_class"] == "SPOT" and tokens[0]["mode"] == 1
     assert all(v["strike"] % 100 == 0 for v in imap.values() if v["asset_class"] == "OPTIONS")
+    assert imap["NFO:1"]["tick_size"] == 0.05 and imap["NFO:1"]["lot_size"] == 15
 
 def test_split_by_mode_strips_mode_key():
     g = [{"exchangeType": 1, "tokens": ["a"], "mode": 1}, {"exchangeType": 2, "tokens": ["b"]}]
@@ -75,4 +76,5 @@ def test_split_by_mode_strips_mode_key():
 
 def test_market_state_after_hours():
     assert lb.market_state(datetime(2026, 12, 14, 10, 38, tzinfo=timezone.utc)) == "CLOSED_AFTER_HOURS"   # 16:08 IST
+    assert lb.market_state(datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc)) == "CLOSED_AFTER_HOURS"    # 15:30 IST
     assert lb.market_state(datetime(2026, 12, 14, 5, 0, tzinfo=timezone.utc)) == "OPEN"

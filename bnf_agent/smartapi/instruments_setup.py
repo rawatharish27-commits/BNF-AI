@@ -20,6 +20,14 @@ def _strike(x):
     try: return float(x["strike"]) / 100.0  # master stores strike x100
     except Exception: return None
 
+def _tick_size(x):
+    try: return float(x["tick_size"]) / 100.0
+    except (KeyError, TypeError, ValueError): return None
+
+def _lot_size(x):
+    try: return int(x["lotsize"])
+    except (KeyError, TypeError, ValueError): return None
+
 def build(master, atm, strikes_each_side=10, today=None, underlying=NAME):
     """Return (tokens_groups, instrument_map, summary). master = parsed OpenAPIScripMaster list."""
     today = today or datetime.now(ZoneInfo("Asia/Kolkata")).date()
@@ -44,7 +52,8 @@ def build(master, atm, strikes_each_side=10, today=None, underlying=NAME):
     imap[f"NSE:{s['token']}"] = {"instrument": f"{underlying}-SPOT", "asset_class": "SPOT", "underlying": underlying}
     fe = _expiry(fut)
     imap[f"NFO:{fut['token']}"] = {"instrument": f"{underlying}-FUT-{fe:%Y%m%d}", "asset_class": "FUTURES",
-                                   "underlying": underlying, "expiry": fe.isoformat()}
+                                   "underlying": underlying, "expiry": fe.isoformat(),
+                                   "tick_size": _tick_size(fut), "lot_size": _lot_size(fut)}
     for x in chain:
         k = _strike(x)
         if k not in chosen: continue
@@ -53,7 +62,8 @@ def build(master, atm, strikes_each_side=10, today=None, underlying=NAME):
         nfo.append(x["token"])
         imap[f"NFO:{x['token']}"] = {"instrument": f"{underlying}-{int(k)}-{typ}-{oexp:%Y%m%d}",
                                      "asset_class": "OPTIONS", "underlying": underlying,
-                                     "expiry": oexp.isoformat(), "strike": k, "option_type": typ}
+                                     "expiry": oexp.isoformat(), "strike": k, "option_type": typ,
+                                     "tick_size": _tick_size(x), "lot_size": _lot_size(x)}
     tokens = [{"exchangeType": 1, "tokens": [s["token"]], "mode": 1},
               {"exchangeType": 2, "tokens": nfo}]
     summary = {"spot_token": s["token"], "future": fut["symbol"], "future_expiry": fe.isoformat(),
