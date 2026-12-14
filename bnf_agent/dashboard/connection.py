@@ -89,8 +89,9 @@ def _atomic_private_write(path: Path, content: str) -> None:
 def save_credentials(credentials: dict[str, str]) -> None:
     values = _read_local_env()
     values.update(credentials)
-    values["ANGEL_JWT_TOKEN"] = ""
-    values["ANGEL_FEED_TOKEN"] = ""
+    if values.get("ANGEL_PIN") and values.get("ANGEL_TOTP_SECRET"):
+        values["ANGEL_JWT_TOKEN"] = ""
+        values["ANGEL_FEED_TOKEN"] = ""
     content = (
         "# Local Angel One settings; excluded from Git.\n"
         + "".join(f"{key}={shlex.quote(values.get(key, ''))}\n" for key in ENV_KEYS)
@@ -113,17 +114,34 @@ def _write_status(state: str, message: str, **details) -> None:
 
 def get_status() -> dict:
     if not CONNECTION_STATUS_FILE.is_file():
-        return {"state": "NOT_STARTED", "message": "No dashboard connection attempt yet."}
-    try:
-        status = json.loads(CONNECTION_STATUS_FILE.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {"state": "STATUS_READ_ERROR", "message": "Connection status could not be read."}
-    if not isinstance(status, dict):
-        return {"state": "STATUS_READ_ERROR", "message": "Connection status has an invalid format."}
+        status = {"state": "NOT_STARTED", "message": "No dashboard connection attempt yet."}
+    else:
+        try:
+            status = json.loads(CONNECTION_STATUS_FILE.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            status = {"state": "STATUS_READ_ERROR", "message": "Connection status could not be read."}
+        if not isinstance(status, dict):
+            status = {"state": "STATUS_READ_ERROR", "message": "Connection status has an invalid format."}
+    credentials = _read_local_env()
+    has_broker_identity = bool(
+        credentials.get("ANGEL_API_KEY") and credentials.get("ANGEL_CLIENT_CODE")
+    )
+    has_automatic_login = bool(
+        credentials.get("ANGEL_PIN") and credentials.get("ANGEL_TOTP_SECRET")
+    )
+    has_manual_session = bool(
+        credentials.get("ANGEL_JWT_TOKEN") and credentials.get("ANGEL_FEED_TOKEN")
+    )
     return {
         key: status[key]
         for key in ("state", "message", "updated_at", "stage", "checks", "subscriptions", "pid")
         if key in status
+    } | {
+        "credentials_configured": has_broker_identity and (has_automatic_login or has_manual_session),
+        "telegram_configured": bool(
+            credentials.get("BNF_TELEGRAM_BOT_TOKEN") and credentials.get("BNF_TELEGRAM_CHAT_ID")
+        ),
+        "worker_running": _active_collector_pid() is not None,
     }
 
 
@@ -310,10 +328,12 @@ def _run_connection(
         BROKER_OPERATION_LOCK.release()
 
 
-def start_connection(
+def _begin_connection(
     credentials: dict[str, str],
     atm: float | None,
     strikes_each_side: int,
+    *,
+    persist: bool,
 ) -> dict:
     global _WORKER
     with _LOCK:
@@ -325,7 +345,8 @@ def start_connection(
             running_pid = _active_collector_pid()
             if running_pid is not None:
                 raise RuntimeError("A market-data collector already appears to be running.")
-            save_credentials(credentials)
+            if persist:
+                save_credentials(credentials)
             _write_status(
                 "PREPARING",
                 "Credentials saved locally. Starting Angel One verification.",
@@ -342,3 +363,27 @@ def start_connection(
             BROKER_OPERATION_LOCK.release()
             raise
     return {"state": "PREPARING", "message": "Setup started; follow progress in the dashboard."}
+
+
+def start_connection(
+    credentials: dict[str, str],
+    atm: float | None,
+    strikes_each_side: int,
+) -> dict:
+    return _begin_connection(credentials, atm, strikes_each_side, persist=True)
+
+
+def start_saved_connection() -> dict:
+    credentials = _read_local_env()
+    has_broker_identity = bool(
+        credentials.get("ANGEL_API_KEY") and credentials.get("ANGEL_CLIENT_CODE")
+    )
+    has_automatic_login = bool(
+        credentials.get("ANGEL_PIN") and credentials.get("ANGEL_TOTP_SECRET")
+    )
+    has_manual_session = bool(
+        credentials.get("ANGEL_JWT_TOKEN") and credentials.get("ANGEL_FEED_TOKEN")
+    )
+    if not has_broker_identity or not (has_automatic_login or has_manual_session):
+        raise ValueError("Save Angel One credentials before starting services.")
+    return _begin_connection(credentials, None, 10, persist=False)

@@ -79,49 +79,94 @@ bnf-agent verify --db data/research.sqlite
 ```bash
 uvicorn bnf_agent.api:app --host 127.0.0.1 --port 8765
 ```
-Endpoints: `/health`, `/summary`, `/events`, `/instruments`, `/quality`, `/research`,
-`/stream`, `/live`, `/market`, `/connection`, `/history`, `/history/research`,
-and `/history/engines`.
+Endpoints: `/health`, `/summary`, `/events`, `/signals`, `/instruments`, `/quality`,
+`/research`, `/stream`, `/live`, `/market`, `/connection`, `/history`,
+`/history/research`, `/history/engines`, and the same-origin
+`POST /services/start` action.
 The responsive dashboard is served at `/`. It reads engine outputs produced by the
 existing research pipeline; the UI/API do not recalculate strategy logic.
 
-## Desktop and phone dashboard
+## Desktop and mobile live workflow
 
-The same Python web app runs on Windows, macOS, Linux, and Android through Termux.
-On a computer, install and start it from the project folder:
+The responsive terminal runs locally on Windows, macOS, Linux, and Android/Termux.
+Install the project once, start the local dashboard, then use its **Start all services**
+button to verify Angel One, refresh the BANKNIFTY instrument map, start WebSocket
+market-data collection and the research engines, and enable Telegram delivery when
+both Telegram settings are present.
+
+### Windows
+
+Run these commands from the project folder:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\deployment\windows\install.ps1
+powershell -ExecutionPolicy Bypass -File .\deployment\windows\run.ps1
+```
+
+### macOS or Linux
 
 ```bash
 python -m venv .venv
-# Windows PowerShell: .\.venv\Scripts\Activate.ps1
-# macOS/Linux: source .venv/bin/activate
-pip install -e ".[api,test]"
+source .venv/bin/activate
+python -m pip install -e ".[api,test]"
 python -m uvicorn bnf_agent.api:app --host 127.0.0.1 --port 8765
 ```
 
-Open `http://127.0.0.1:8765` in a desktop or mobile browser. On Android, use the
-Termux one-click launcher above and open the same local URL on the phone. The
-dashboard adapts to narrow and wide screens and refreshes its read-only status
-automatically. To populate research panels, process your own normalized market CSV
-with `bnf-agent run path/to/data.csv`; no synthetic market data is created.
-The server binds to loopback by default so the dashboard is not exposed to the
-local network unless you deliberately change the bind address.
+### Android phone or tablet
 
-Use **Connect Angel One** in the dashboard to enter SmartAPI key, client code, PIN,
-and TOTP seed. After explicit consent, the app stores these only in the local
-`credentials.env` file with owner-only permissions (excluded from Git), downloads
-Angel One's official instrument master, and verifies the read-only REST/WebSocket
-connection before starting the existing live research pipeline. The selected ATM
-and option strike range are applied when subscriptions are generated. Use rotated
-credentials; never paste credentials into chat or commit them. The form requires
-the `api` extra, which includes WebSocket support.
+Install Termux and its optional Termux:API add-on, keep the project in one stable
+folder, then run:
 
-The Angel One banner reflects the local WebSocket and live-analysis status files.
-Live collection also requires the user's local credentials, token subscriptions, and
-explicit instrument metadata; the dashboard does not log in or invent these values.
-When the market is closed, use **Sync history** to fetch 30 calendar days of official
-BANKNIFTY Spot five-minute candles. The candles are processed by the existing research
-pipeline and displayed separately from live ticks.
-See `docs/SMARTAPI_WEBSOCKET_STREAM.md` for the local setup and connection check.
+```bash
+bash ONE-CLICK.sh
+```
+
+The launcher installs the declared dependencies, checks the database, starts the
+local dashboard, and starts the read-only collector when local Angel One settings
+and instrument files are ready. If Termux:API is available it opens the dashboard;
+otherwise browse to `http://127.0.0.1:8765` on that same device.
+
+### Start services and configure alerts
+
+1. Open `http://127.0.0.1:8765` on the same computer or phone running the app.
+2. Select **Connect & start all**. On first setup, enter the SmartAPI key and client
+   code, then choose either **PIN + TOTP** or a current **JWT + feed-token** pair.
+3. Optionally enter both the Telegram bot token and chat ID. The dashboard stores
+   settings locally in `credentials.env` with owner-only permissions; secrets are
+   never returned by its status API. Alternatively, copy
+   `credentials.env.example` to `credentials.env` and fill it locally before using
+   a launcher. Never commit or share the populated file.
+4. Accept the local-storage/connection consent. The app validates Angel One access,
+   downloads its official instrument master, creates the BANKNIFTY subscription
+   map, checks REST/WebSocket access, and starts the live research worker.
+5. After setup, **Start all services** reuses the saved local settings. The service
+   desk shows Angel One, market/stream, SMC, and Telegram readiness. **Settings**
+   opens the credential form for updates.
+6. During exchange hours the live worker evaluates the configured completed-candle
+   SMC sequence. Telegram messages are sent only for a valid setup and only when
+   Telegram is configured. No setup means no signal. Options alerts remain blocked
+   until trusted IV/model-stop inputs are available; no broker orders are placed.
+7. When the market is closed, **Sync history** fetches official BANKNIFTY Spot
+   candles for research. Historical Spot candles do not replace live Futures,
+   Options, depth, OI, or quote data.
+
+The futures alert sequence is strict: 15-minute CHoCH after a liquidity sweep,
+5-minute directional displacement, then a 3-minute order-block/FVG retest,
+rejection, and breakout. Stops use the sweep extreme plus the configured 3-minute
+ATR buffer and official tick size; structural targets must pass the reward/risk
+checks. Alerts are suppressed for stale/missing data, invalid targets, duplicate
+setups, or a closed market. Depth is only a displayed-book proxy. Local risk
+settings cap planned risk at 0.5%; quantity sizing stays disabled until capital,
+cost, slippage, and official lot-size inputs are available. Telegram delivery
+requires both Telegram settings and a valid qualifying signal.
+
+The API binds to loopback (`127.0.0.1`) by default, so data and credentials stay on
+the device. Install and configure separately on each device; settings are local and
+are not synchronized. Live operation depends on working network access, valid Angel
+One credentials/subscriptions, an open exchange session, and Telegram credentials.
+The dashboard reports outages and missing inputs instead of inventing prices or
+promising uninterrupted service. See `docs/SMARTAPI_WEBSOCKET_STREAM.md` for
+connector details.
 
 ## Deployment
 - Windows: `deployment/windows/install.ps1`, then `run.ps1`, `status.ps1`, `backup.ps1`.

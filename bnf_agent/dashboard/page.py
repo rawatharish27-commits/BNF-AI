@@ -16,6 +16,22 @@ a{color:inherit;text-decoration:none}button,select{font:inherit;color:inherit}.a
 .live-chip{display:inline-flex;align-items:center;gap:8px;border:1px solid #554630;border-radius:999px;background:#282116;padding:6px 10px;color:var(--gold);font-size:11px;font-weight:700;letter-spacing:.03em;white-space:nowrap}.live-chip.connected{border-color:#285343;background:#14291f;color:var(--mint)}.live-chip.error{border-color:#62373a;background:#2d1b20;color:var(--red)}.led{width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 10px currentColor}
 .button{border:1px solid #34455a;background:#172331;border-radius:9px;padding:7px 12px;font-size:11px;font-weight:650;cursor:pointer}.button:hover{background:#203148}.button:disabled{opacity:.55;cursor:wait}
 .connect-button{border-color:#2a6654;background:#153329;color:#a8e7d0}.connect-button:hover{background:#1b4537}
+.service-desk{margin:0 0 16px;padding:15px;border:1px solid #2b3b4e;border-radius:14px;background:linear-gradient(115deg,#121f2b,#101720 70%);box-shadow:0 10px 28px #00000020}
+.service-head{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;margin-bottom:12px}
+.service-head h2{margin:3px 0;font-size:14px;font-weight:720;letter-spacing:-.02em}
+.service-head p{margin:0;color:var(--muted);font-size:10px}
+.service-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.service-item{min-width:0;padding:10px;border:1px solid #263648;border-radius:9px;background:#0d151e}
+.service-item small{display:block;color:var(--subtle);font-size:8px;font-weight:750;letter-spacing:.1em;text-transform:uppercase}
+.service-item strong{display:block;margin-top:4px;color:#dce7f1;font-size:11px;font-weight:700;overflow-wrap:anywhere}
+.service-message{margin-top:10px;color:var(--muted);font-size:10px}
+.service-actions{display:flex;align-items:center;gap:7px;flex-shrink:0}
+.service-actions #start-services{font-size:10px;padding:8px 12px}
+.service-desk .feed-banner{margin:12px 0 0;padding:9px 11px;font-size:10px}
+.service-desk .feed-banner p{font-size:9px}
+@media(max-width:1050px){.service-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:700px){.service-desk{padding:11px}.service-head{display:block}.service-actions{margin-top:10px}.service-grid{gap:6px}.service-item{padding:8px}.service-item strong{font-size:10px}.service-message{font-size:9px}}
+@media(max-width:700px){.topbar .crumb{display:none}.top-actions{width:100%;justify-content:space-between}.top-actions #start-services{white-space:nowrap}}
 dialog.connection-dialog{width:min(620px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;border:1px solid #33465b;border-radius:16px;background:#101923;color:var(--text);padding:0;box-shadow:0 24px 80px #000b}
 dialog.connection-dialog::backdrop{background:#05080dcc;backdrop-filter:blur(4px)}.dialog-inner{padding:20px}.dialog-head{display:flex;justify-content:space-between;align-items:flex-start;gap:14px}.dialog-head h2{margin:0;font-size:18px}.dialog-head p{margin:5px 0 0;color:var(--muted);font-size:11px}.close-button{border:0;background:transparent;color:var(--muted);font-size:22px;cursor:pointer}.connection-fields{grid-template-columns:repeat(2,minmax(0,1fr));margin:16px 0 12px}.field{display:grid;gap:5px;color:#c5d0dc;font-size:10px;font-weight:650}.field input{width:100%;min-width:0;border:1px solid #304156;border-radius:8px;background:#0b121a;color:var(--text);padding:9px 10px;font:inherit;font-weight:450;outline:none}.field input:focus{border-color:#58b79b;box-shadow:0 0 0 2px #58b79b22}.field small{color:var(--subtle);font-size:9px;font-weight:450}.advanced{margin:10px 0;color:var(--muted);font-size:10px}.advanced summary{cursor:pointer;color:#afbdd0;font-weight:650}.advanced .connection-fields{margin:10px 0}.consent{display:flex;align-items:flex-start;gap:8px;margin:14px 0 10px;color:#becbd8;font-size:10px}.consent input{margin-top:2px;accent-color:#58b79b}.dialog-warning{padding:9px 11px;border:1px solid #51432d;border-radius:9px;background:#211d16;color:#d5c293;font-size:10px}.form-state{min-height:20px;margin:9px 0;color:var(--muted);font-size:10px}.form-actions{display:flex;justify-content:flex-end;gap:8px}
 main{max-width:1520px;margin:0 auto;padding:27px 30px 38px}.hero{display:flex;justify-content:space-between;align-items:flex-end;gap:22px;margin-bottom:20px}.eyebrow{color:var(--mint);font-size:10px;font-weight:750;letter-spacing:.15em;text-transform:uppercase}.hero h1{margin:6px 0;font-size:clamp(26px,3vw,34px);line-height:1.13;letter-spacing:-.045em}.hero p{max-width:690px;margin:0;color:var(--muted);font-size:12px}.hero-meta{text-align:right;color:var(--muted);font-size:11px;white-space:nowrap}
@@ -43,6 +59,8 @@ main{max-width:1520px;margin:0 auto;padding:27px 30px 38px}.hero{display:flex;ju
  <div class="nav-label">Markets</div>
  <nav class="nav" aria-label="Dashboard sections">
   <a class="active" href="#overview"><span class="nav-icon">⌂</span>Market overview</a>
+  <a href="#services"><span class="nav-icon">●</span>Live services</a>
+  <a href="#signals"><span class="nav-icon">↗</span>Signal blotter</a>
   <a href="#chart"><span class="nav-icon">▥</span>Price chart</a>
   <a href="#strategy"><span class="nav-icon">◈</span>Strategy research</a>
   <a href="#context"><span class="nav-icon">▦</span>Market context</a>
@@ -53,7 +71,7 @@ main{max-width:1520px;margin:0 auto;padding:27px 30px 38px}.hero{display:flex;ju
  <div class="sidebar-bottom"><strong>Market-data terminal</strong>Local · read-only · no orders</div>
 </aside>
 <div class="workspace">
-<header class="topbar"><div class="crumb">BNF / <strong>Market terminal</strong></div><div class="top-actions"><span class="live-chip" id="live-chip"><span class="led"></span><span id="live-label">Checking Angel One</span></span><button class="button" id="history-sync" type="button">Sync history</button><button class="button connect-button" id="open-connection" type="button">Connect Angel One</button><button class="button" id="refresh" type="button">Refresh</button></div></header>
+<header class="topbar"><div class="crumb">BNF / <strong>Market terminal</strong></div><div class="top-actions"><span class="live-chip" id="live-chip"><span class="led"></span><span id="live-label">Checking Angel One</span></span><button class="button" id="history-sync" type="button">Sync history</button><button class="button connect-button" id="start-services" type="button">Connect &amp; start all</button><button class="button" id="open-connection" type="button">Settings</button><button class="button" id="refresh" type="button">Refresh</button></div></header>
 <main>
 <section class="hero" id="overview">
  <div><div class="eyebrow">NSE · Equity index · Read-only market data</div><h1>Bank Nifty terminal</h1><p>Broker-style price view backed by Angel One candles, with the project's core liquidity, sweep, structure and volatility research below.</p></div>
@@ -63,6 +81,21 @@ main{max-width:1520px;margin:0 auto;padding:27px 30px 38px}.hero{display:flex;ju
  <div class="tape-main"><span class="tape-mark">BN</span><div><div class="tape-label">NSE · BANKNIFTY</div><strong class="tape-price" id="tape-price">—</strong><span class="tape-change" id="tape-change">Historical close</span></div></div>
  <div class="tape-stats"><div class="tape-stat"><small>Last candle</small><strong id="tape-last-time">—</strong></div><div class="tape-stat"><small>History</small><strong id="tape-candle-count">Not loaded</strong></div><div class="tape-stat"><small>Source</small><strong>Angel One · 5m</strong></div></div>
  <span class="market-state" id="tape-market-state">CHECKING</span>
+</section>
+<section class="service-desk" id="services" aria-label="Live service control center">
+ <div class="service-head"><div><div class="eyebrow">Operational control</div><h2>Live service desk</h2><p>Start Angel One validation, market-data streaming, research engines, and Telegram delivery when configured.</p></div><div class="service-actions"><span class="tag" id="service-overall">CHECKING</span></div></div>
+ <div class="service-grid">
+  <div class="service-item"><small>Angel One setup</small><strong id="service-angel">Checking</strong></div>
+  <div class="service-item"><small>Market / stream</small><strong id="service-stream">Checking</strong></div>
+  <div class="service-item"><small>SMC signal engine</small><strong id="service-strategy">Checking</strong></div>
+  <div class="service-item"><small>Telegram delivery</small><strong id="service-telegram">Checking</strong></div>
+ </div>
+ <div class="service-message" id="service-message" role="status" aria-live="polite">The start control uses locally saved settings. It never submits broker orders.</div>
+ <div class="feed-banner" id="feed-banner" role="status"><span class="banner-led"></span><div class="banner-copy"><strong id="feed-title">Checking market-data connection</strong><p id="feed-detail">Angel One stream and analysis status will appear here.</p></div></div>
+</section>
+<section class="section" id="signals">
+ <div class="section-head"><div><h2 class="section-title">Signal blotter</h2><span class="section-subtitle">Active Telegram-delivered futures alerts · advisory only · no broker positions</span></div><span class="tag" id="signal-count">0 active</span></div>
+ <div class="scroll"><table><thead><tr><th>Direction</th><th>Instrument / expiry</th><th>Signal time</th><th>Entry</th><th>Structural stop</th><th>Targets</th><th>Setup</th><th>State</th></tr></thead><tbody id="signal-rows"><tr><td colspan="8">No active Telegram-delivered signals.</td></tr></tbody></table></div>
 </section>
 <section class="terminal-grid" id="chart" aria-label="BANKNIFTY price chart">
  <article class="card chart-card">
@@ -80,7 +113,6 @@ main{max-width:1520px;margin:0 auto;padding:27px 30px 38px}.hero{display:flex;ju
   <div class="snapshot-note" id="history-note">Historical data is fetched from Angel One only after you request it. Live stream status is shown separately; closed markets do not stop historical downloads.</div>
  </aside>
 </section>
-<div class="feed-banner" id="feed-banner" role="status"><span class="banner-led"></span><div class="banner-copy"><strong id="feed-title">Checking market-data connection</strong><p id="feed-detail">Angel One stream and analysis status will appear here.</p></div></div>
 <section class="grid metrics" aria-label="Workspace overview">
  <article class="card metric"><div class="metric-label">Angel One feed</div><div class="metric-value" id="metric-feed">—</div><div class="metric-note" id="metric-feed-note">Read-only market data</div></article>
  <article class="card metric"><div class="metric-label">Source records</div><div class="metric-value" id="metric-records">—</div><div class="metric-note" id="metric-records-note">Stored by the research pipeline</div></article>
@@ -135,26 +167,38 @@ main{max-width:1520px;margin:0 auto;padding:27px 30px 38px}.hero{display:flex;ju
 </main></div></div>
 <dialog class="connection-dialog" id="connection-dialog" aria-labelledby="connection-title">
  <form class="dialog-inner" id="connection-form">
-  <div class="dialog-head"><div><h2 id="connection-title">Connect Angel One</h2><p>Read-only market data → BANKNIFTY research engines. No order APIs.</p></div><button class="close-button" id="close-connection" type="button" aria-label="Close setup">&times;</button></div>
+  <div class="dialog-head"><div><h2 id="connection-title">Connect &amp; start all services</h2><p>Angel One market data → SMC research → optional Telegram alerts. No order APIs.</p></div><button class="close-button" id="close-connection" type="button" aria-label="Close setup">&times;</button></div>
   <div class="grid connection-fields">
    <label class="field">SmartAPI key<input id="angel-api-key" name="api_key" type="password" autocomplete="off" required maxlength="256"></label>
    <label class="field">Client code<input id="angel-client-code" name="client_code" type="password" autocomplete="off" required maxlength="64"></label>
-   <label class="field">PIN<input id="angel-pin" name="pin" type="password" autocomplete="new-password" required maxlength="64"></label>
-   <label class="field">TOTP seed<input id="angel-totp" name="totp_secret" type="password" autocomplete="new-password" required maxlength="128"></label>
+  </div>
+  <div class="panel-head"><h3 class="panel-title">Angel One login</h3><span class="panel-kicker">Choose one method</span></div>
+  <div class="grid connection-fields">
+   <label class="field">PIN<input id="angel-pin" name="pin" type="password" autocomplete="new-password" maxlength="64"></label>
+   <label class="field">TOTP seed<input id="angel-totp" name="totp_secret" type="password" autocomplete="new-password" maxlength="128"></label>
+  </div>
+  <div class="grid connection-fields">
+   <label class="field">Existing JWT token<input id="angel-jwt" name="jwt_token" type="password" autocomplete="off" maxlength="4096"></label>
+   <label class="field">Existing feed token<input id="angel-feed-token" name="feed_token" type="password" autocomplete="off" maxlength="4096"></label>
   </div>
   <div class="grid connection-fields">
    <label class="field">ATM level <small>Leave blank to read the index LTP from Angel One</small><input id="connection-atm" name="atm" type="number" min="1" step="0.05" inputmode="decimal"></label>
    <label class="field">Option strikes each side <small>Default 10; range 1–25</small><input id="connection-strikes" name="strikes_each_side" type="number" min="1" max="25" value="10" required></label>
+  </div>
+  <div class="panel-head"><h3 class="panel-title">Telegram signal delivery</h3><span class="panel-kicker">Optional · local only</span></div>
+  <div class="grid connection-fields">
+   <label class="field">Bot token<input id="telegram-bot-token" name="telegram_bot_token" type="password" autocomplete="off" maxlength="256"></label>
+   <label class="field">Chat ID<input id="telegram-chat-id" name="telegram_chat_id" type="password" autocomplete="off" maxlength="128"></label>
   </div>
   <details class="advanced"><summary>Optional network metadata</summary><div class="grid connection-fields">
    <label class="field">Client local IP<input id="angel-local-ip" type="text" autocomplete="off"></label>
    <label class="field">Client public IP<input id="angel-public-ip" type="text" autocomplete="off"></label>
    <label class="field">MAC address<input id="angel-mac" type="text" autocomplete="off"></label>
   </div></details>
-  <div class="dialog-warning">Use rotated credentials. They are saved only in this device's <code>credentials.env</code> (owner-only permissions, excluded from Git). This button contacts Angel One, downloads its official instrument master and starts the read-only live feed.</div>
-  <label class="consent"><input id="save-consent" type="checkbox" required><span>I consent to save these credentials locally and start the Angel One market-data connection.</span></label>
+  <div class="dialog-warning">Use either both PIN/TOTP or both existing JWT/feed token. Settings are saved only in this device's <code>credentials.env</code>. Telegram requires both a bot token and chat ID. Signals are conditional; no broker orders are placed.</div>
+  <label class="consent"><input id="save-consent" type="checkbox" required><span>I consent to save these settings locally, connect to Angel One, and send eligible alerts to the configured Telegram chat.</span></label>
   <div class="form-state" id="connection-form-state" role="status" aria-live="polite"></div>
-  <div class="form-actions"><button class="button" id="cancel-connection" type="button">Cancel</button><button class="button connect-button" id="submit-connection" type="submit">Save &amp; connect</button></div>
+  <div class="form-actions"><button class="button" id="cancel-connection" type="button">Cancel</button><button class="button connect-button" id="submit-connection" type="submit">Save &amp; start services</button></div>
  </form>
 </dialog>
 <script>
@@ -162,6 +206,8 @@ const numberFormat=new Intl.NumberFormat();
 let engineData=[];
 let historicalCandles=[];
 let activeHistoryRange=5;
+let connectionStatus={};
+let serviceStartPending=false;
 function esc(value){return String(value??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
 function rowsFor(value,key){if(Array.isArray(value))return value;if(value&&Array.isArray(value[key]))return value[key];return []}
 function latest(items,limit=6){return items.slice(-limit).reverse()}
@@ -409,12 +455,33 @@ function renderEvents(events){
   return row(e.event_type||"Research event",[d.instrument,d.evidence].filter(Boolean).join(" · "),shortTime(d.time||d.bar_start),e.payload?.section||"");
  },"No research events are stored yet.");
 }
-function renderConnection(stream,live,setup){
+function renderSignals(book){
+ const active=Array.isArray(book.active_signals)?book.active_signals:[];
+ document.getElementById("signal-count").textContent=active.length+" active";
+ document.getElementById("signal-rows").innerHTML=active.length?active.map(signal=>{
+  const targets=Array.isArray(signal.targets)?signal.targets.map(value=>safeNumber(value)).join(" / "):"—";
+  const bullish=signal.direction==="BULLISH";
+  return '<tr><td class="status-text '+(bullish?"pass":"partial")+'">'+(bullish?"BUY FUTURES":"SELL FUTURES")+'</td>'+
+   '<td>'+esc(signal.instrument||"—")+(signal.expiry?"<br>"+esc(signal.expiry):"")+'</td>'+
+   '<td>'+esc(shortTime(signal.signal_time))+'</td>'+
+   '<td>'+esc(safeNumber(signal.entry))+'</td>'+
+   '<td>'+esc(safeNumber(signal.stop_loss))+'</td>'+
+   '<td>'+esc(targets)+'</td>'+
+   '<td>'+esc(signal.zone||"—")+'</td>'+
+   '<td>'+esc(signal.state||"ACTIVE")+'</td></tr>';
+ }).join(""):'<tr><td colspan="8">No active Telegram-delivered signals. New rows appear only after a validated alert is delivered.</td></tr>';
+}
+function renderConnection(stream,live,setup,market){
+ connectionStatus=setup;
  const streamState=stream.state||"UNKNOWN",liveState=live.state||"NOT_STARTED";
  const connected=streamState==="CONNECTED"||["LIVE_ANALYSING","CONNECTED_LIVE"].includes(liveState);
  const setupState=setup.state||"NOT_STARTED";
  const configuring=["PREPARING","AUTHENTICATING","SYNCING_INSTRUMENTS","VERIFYING","STARTING_LIVE"].includes(setupState);
  const failed=["ERROR","STATUS_READ_ERROR","PACKET_ERROR"].includes(streamState)||liveState==="FAILED"||setupState==="CONNECTION_FAILED";
+ const credentialsConfigured=setup.credentials_configured===true;
+ const telegramConfigured=setup.telegram_configured===true;
+ const workerRunning=setup.worker_running===true;
+ const marketState=market.state||live.market||"UNKNOWN";
  const chip=document.getElementById("live-chip"),banner=document.getElementById("feed-banner");
  chip.className="live-chip"+(connected?" connected":failed?" error":"");
  banner.className="feed-banner"+(connected?" connected":failed?" error":"");
@@ -443,8 +510,38 @@ function renderConnection(stream,live,setup){
  document.getElementById("feed-detail").textContent=detail;
  document.getElementById("metric-feed").textContent=receiving?"Receiving":connected?"Connected":configuring?"Setting up":failed?"Error":"Not configured";
  document.getElementById("metric-feed-note").textContent=lastTick?"Last tick "+shortTime(lastTick):"No live tick has been confirmed";
+ document.getElementById("service-angel").textContent=workerRunning?"Worker running":credentialsConfigured?"Credentials saved locally":"Setup required";
+ document.getElementById("service-stream").textContent=marketState.replaceAll("_"," ")+" · "+streamState.replaceAll("_"," ");
+ document.getElementById("service-strategy").textContent=live.trade_alert_status||"WAITING_FOR_DATA";
+ document.getElementById("service-telegram").textContent=!telegramConfigured?"Not configured":live.trade_alert_status==="SENT"?"Last alert sent":marketState==="OPEN"?"Configured · waiting for setup":"Configured · market closed";
+ const overall=document.getElementById("service-overall");
+ overall.textContent=failed?"CHECK CONNECTION":workerRunning?"SERVICES RUNNING":configuring||serviceStartPending?"STARTING":credentialsConfigured?"READY TO START":"SETUP REQUIRED";
+ overall.className="tag "+(failed?"bad":workerRunning?"good":"warn");
+ const message=document.getElementById("service-message");
+ message.textContent=workerRunning
+  ?marketState==="OPEN"?"Live worker is running. Telegram sends only when the full SMC setup is confirmed.":"Worker is running; the exchange is closed, so live signals are paused."
+  :credentialsConfigured?"Saved settings are ready. Start all services to verify Angel One, refresh instruments, and launch the live research worker."
+  :"Connect Angel One once to securely save local settings. The same start button runs the full service workflow afterward.";
+ if(!telegramConfigured)message.textContent+=" Telegram alerts will remain disabled until both bot token and chat ID are configured.";
+ const startButton=document.getElementById("start-services");
+ startButton.disabled=workerRunning||configuring||serviceStartPending;
+ startButton.textContent=workerRunning?"Services running":configuring||serviceStartPending?"Starting services…":credentialsConfigured?"Start all services":"Connect & start all";
 }
 async function get(path){const response=await fetch(path,{headers:{Accept:"application/json"}});if(!response.ok)throw Error(path+" returned "+response.status);return response.json()}
+async function startAllServices(){
+ if(!connectionStatus.credentials_configured){connectionDialog.showModal();return}
+ serviceStartPending=true;
+ const button=document.getElementById("start-services"),message=document.getElementById("service-message");
+ button.disabled=true;button.textContent="Starting services…";
+ message.textContent="Validating saved local credentials and preparing the Angel One feed…";
+ try{
+  const response=await fetch("/services/start",{method:"POST",headers:{Accept:"application/json"}});
+  const result=await response.json();
+  if(!response.ok)throw Error(result.detail||"Unable to start services.");
+  message.textContent=result.message||"Service startup requested; following live checks.";
+ }catch(error){message.textContent=error.message}
+ finally{serviceStartPending=false;await refresh()}
+}
 async function syncHistory(){
  const buttons=[document.getElementById("history-sync"),document.getElementById("chart-sync")];
  buttons.forEach(button=>button.disabled=true);
@@ -464,8 +561,8 @@ async function syncHistory(){
 async function refresh(){
  const button=document.getElementById("refresh");button.disabled=true;
  try{
-  const [health,summary,quality,instruments,events,stream,live,connection,history,market,riskSettings]=await Promise.all([
-   get("/health"),get("/summary"),get("/quality"),get("/instruments"),get("/events"),get("/stream"),get("/live"),get("/connection"),get("/history"),get("/market"),get("/risk-settings")
+  const [health,summary,quality,instruments,events,stream,live,connection,history,market,riskSettings,signals]=await Promise.all([
+   get("/health"),get("/summary"),get("/quality"),get("/instruments"),get("/events"),get("/stream"),get("/live"),get("/connection"),get("/history"),get("/market"),get("/risk-settings"),get("/signals")
   ]);
   const tickAt=Date.parse(live.ticks?.last_tick_at||stream.last_tick||"");
   const hasFreshLiveData=stream.state==="CONNECTED"&&Number.isFinite(tickAt)&&Date.now()-tickAt>=0&&Date.now()-tickAt<120000;
@@ -474,7 +571,7 @@ async function refresh(){
    get(historicalMode?"/history/research":"/research"),
    get(historicalMode?"/history/engines":"/engines")
   ]);
-  renderConnection(stream,live,connection);renderHistory(history);renderStrategy(research);renderEngines(engines);renderEvents(events);renderQuality(quality);renderRiskSettings(riskSettings);
+  renderConnection(stream,live,connection,market);renderHistory(history);renderStrategy(research);renderEngines(engines);renderEvents(events);renderSignals(signals);renderQuality(quality);renderRiskSettings(riskSettings);
   if(historicalMode)document.getElementById("research-state").textContent="Angel One historical candles · BANKNIFTY Spot · 5-minute";
   const marketState=document.getElementById("tape-market-state");
   marketState.textContent=market.state==="OPEN"?"MARKET OPEN":market.state.replaceAll("_"," ");
@@ -492,6 +589,7 @@ async function refresh(){
  }finally{button.disabled=false}
 }
 document.getElementById("refresh").addEventListener("click",refresh);
+document.getElementById("start-services").addEventListener("click",startAllServices);
 document.getElementById("risk-form").addEventListener("submit",saveRiskSettings);
 document.getElementById("history-sync").addEventListener("click",syncHistory);
 document.getElementById("chart-sync").addEventListener("click",syncHistory);
@@ -515,6 +613,10 @@ document.getElementById("connection-form").addEventListener("submit",async event
   client_code:document.getElementById("angel-client-code").value,
   pin:document.getElementById("angel-pin").value,
   totp_secret:document.getElementById("angel-totp").value,
+  jwt_token:document.getElementById("angel-jwt").value,
+  feed_token:document.getElementById("angel-feed-token").value,
+  telegram_bot_token:document.getElementById("telegram-bot-token").value,
+  telegram_chat_id:document.getElementById("telegram-chat-id").value,
   atm:atmValue?Number(atmValue):null,
   strikes_each_side:Number(document.getElementById("connection-strikes").value),
   client_local_ip:document.getElementById("angel-local-ip").value,
@@ -527,10 +629,10 @@ document.getElementById("connection-form").addEventListener("submit",async event
   const response=await fetch("/connection/start",{method:"POST",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify(payload)});
   const result=await response.json();
   if(!response.ok)throw Error(result.detail||"Connection setup failed.");
-  state.textContent=result.message||"Connection setup started; watch the feed status.";
+  state.textContent=result.message||"Service startup requested; follow the live service desk.";
   document.getElementById("connection-form").reset();
   document.getElementById("connection-strikes").value="10";
-  for(const key of ["api_key","client_code","pin","totp_secret"])payload[key]="";
+  for(const key of ["api_key","client_code","pin","totp_secret","jwt_token","feed_token","telegram_bot_token","telegram_chat_id"])payload[key]="";
   await refresh();
  }catch(error){state.textContent=error.message}
  finally{submit.disabled=false}

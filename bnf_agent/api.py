@@ -19,6 +19,7 @@ DB = Path(os.environ.get("BNF_DB", str(ROOT / "data/research.sqlite")))
 CONFIG = Path(os.environ.get("BNF_CONFIG", str(ROOT / "config/research.json")))
 STATUS = Path(os.environ.get("BNF_ENGINE_STATUS", str(ROOT / "data/engine_status.json")))
 EXPORTS = ROOT / "exports/latest"
+ACTIVE_SIGNALS = ROOT / "data/live/active_futures_signals.json"
 RESEARCH_SECTIONS = (
     "opening_range",
     "liquidity",
@@ -118,6 +119,29 @@ def events():
         return store.get("research_events")[-1000:]
     finally:
         store.close()
+
+
+@app.get("/signals")
+def signals():
+    if not ACTIVE_SIGNALS.is_file():
+        return {"active_signals": []}
+    try:
+        rows = json.loads(ACTIVE_SIGNALS.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=500, detail="Unable to read the active signal book.") from exc
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise HTTPException(status_code=500, detail="Active signal book has an invalid format.")
+    fields = (
+        "signal_id", "instrument", "expiry", "direction", "signal_time", "entry",
+        "stop_loss", "targets", "zone", "depth_status", "state",
+    )
+    return {
+        "active_signals": [
+            {key: row[key] for key in fields if key in row}
+            for row in rows
+            if row.get("state") == "ACTIVE"
+        ]
+    }
 
 
 @app.get("/research")
@@ -228,7 +252,13 @@ def market_status():
 
 @app.get("/connection")
 def connection_status():
-    return dashboard_connection.get_status()
+    try:
+        return dashboard_connection.get_status()
+    except (OSError, ValueError) as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Local connection settings are unreadable or malformed.",
+        ) from exc
 
 
 @app.get("/history")
@@ -335,8 +365,6 @@ def _connection_form_values(payload):
     fields = {
         "ANGEL_API_KEY": ("api_key", 256),
         "ANGEL_CLIENT_CODE": ("client_code", 64),
-        "ANGEL_PIN": ("pin", 64),
-        "ANGEL_TOTP_SECRET": ("totp_secret", 128),
     }
     credentials = {}
     for key, (field, limit) in fields.items():
@@ -347,12 +375,42 @@ def _connection_form_values(payload):
         if not value or len(value) > limit or any(c in value for c in "\r\n\x00"):
             raise HTTPException(status_code=400, detail=f"{field} is empty or invalid.")
         credentials[key] = value
-    credentials.update(
-        {
-            "ANGEL_JWT_TOKEN": "",
-            "ANGEL_FEED_TOKEN": "",
-        }
-    )
+    authentication_fields = {
+        "ANGEL_PIN": ("pin", 64),
+        "ANGEL_TOTP_SECRET": ("totp_secret", 128),
+        "ANGEL_JWT_TOKEN": ("jwt_token", 4096),
+        "ANGEL_FEED_TOKEN": ("feed_token", 4096),
+    }
+    authentication = {}
+    for key, (field, limit) in authentication_fields.items():
+        value = payload.get(field, "")
+        if not isinstance(value, str):
+            raise HTTPException(status_code=400, detail=f"{field} must be text.")
+        value = value.strip()
+        if len(value) > limit or any(c in value for c in "\r\n\x00"):
+            raise HTTPException(status_code=400, detail=f"{field} is invalid.")
+        authentication[key] = value
+    automatic_login = bool(authentication["ANGEL_PIN"] and authentication["ANGEL_TOTP_SECRET"])
+    manual_session = bool(authentication["ANGEL_JWT_TOKEN"] and authentication["ANGEL_FEED_TOKEN"])
+    partial_auth = any(authentication.values()) and not (automatic_login or manual_session)
+    if partial_auth or automatic_login == manual_session:
+        raise HTTPException(
+            status_code=400,
+            detail="Provide either both PIN/TOTP or both JWT/feed token; do not mix login methods.",
+        )
+    credentials.update(authentication)
+    for key, field, limit in (
+        ("BNF_TELEGRAM_BOT_TOKEN", "telegram_bot_token", 256),
+        ("BNF_TELEGRAM_CHAT_ID", "telegram_chat_id", 128),
+    ):
+        value = payload.get(field, "")
+        if not isinstance(value, str):
+            raise HTTPException(status_code=400, detail=f"{field} must be text.")
+        value = value.strip()
+        if len(value) > limit or any(c in value for c in "\r\n\x00"):
+            raise HTTPException(status_code=400, detail=f"{field} is invalid.")
+        if value:
+            credentials[key] = value
     for key, field, limit in (
         ("ANGEL_CLIENT_LOCAL_IP", "client_local_ip", 64),
         ("ANGEL_CLIENT_PUBLIC_IP", "client_public_ip", 64),
@@ -412,3 +470,16 @@ async def start_connection(request: Request):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except OSError as exc:
         raise HTTPException(status_code=500, detail="Unable to save credentials securely on this device.") from exc
+
+
+@app.post("/services/start", status_code=202)
+async def start_all_services(request: Request):
+    _require_same_origin(request)
+    try:
+        return dashboard_connection.start_saved_connection()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail="Unable to read local service settings.") from exc

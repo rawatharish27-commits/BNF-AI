@@ -1,6 +1,8 @@
 # Telegram alerts
-Set `BNF_TELEGRAM_BOT_TOKEN` and `BNF_TELEGRAM_CHAT_ID` in the local environment.
-Never paste tokens into source files or chat.
+Set both `BNF_TELEGRAM_BOT_TOKEN` and `BNF_TELEGRAM_CHAT_ID` in the local
+`credentials.env` file or enter them in the dashboard's Connection Settings dialog.
+They are passed only to the local live worker. Never paste tokens into source files
+or chat.
 
 ## Operational notifications
 The health transport allow-lists only
@@ -10,10 +12,11 @@ classifications and market-direction messages. If variables are absent it return
 
 ## SMC trade alerts
 `TelegramTradeTransport` sends futures setup alerts produced by the live SMC
-pipeline. It does not place broker orders. Alerts require completed 15m structure,
-5m displacement, a 3m liquidity sweep/zone retest/rejection breakout, valid tick
-metadata, and structural targets meeting the configured reward/risk thresholds.
-Duplicate setup IDs are persisted locally before delivery attempts.
+pipeline. It does not place broker orders. Alerts require a completed 15m CHoCH
+after a liquidity sweep, 5m directional displacement, a 3m zone retest/rejection
+followed by a breakout, fresh data, valid tick metadata, and structural targets
+meeting the configured reward/risk thresholds. Duplicate setup IDs are persisted
+locally before delivery attempts.
 
 Displayed depth is reported only as a labelled proxy; it is not represented as
 executed order flow. The current SmartAPI stream does not provide option IV, so

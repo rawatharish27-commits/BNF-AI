@@ -90,6 +90,33 @@ def test_historical_engine_endpoint_reconciles_zero_volume_auction(tmp_path, mon
     assert "volume is zero" in result["engines"][0]["detail"]
 
 
+def test_signal_book_returns_active_alert_levels_without_unrelated_fields(tmp_path, monkeypatch):
+    from bnf_agent import api
+
+    active_file = tmp_path / "active_futures_signals.json"
+    active_file.write_text(json.dumps([
+        {
+            "signal_id": "signal-1",
+            "instrument": "BANKNIFTY-FUT",
+            "direction": "BULLISH",
+            "signal_time": "2026-12-14T10:00:00+05:30",
+            "entry": 55000,
+            "stop_loss": 54900,
+            "targets": [55200, 55400, 55600],
+            "state": "ACTIVE",
+            "capital": 500000,
+        },
+        {"signal_id": "closed", "state": "STOP_LOSS_HIT"},
+    ]))
+    monkeypatch.setattr(api, "ACTIVE_SIGNALS", active_file)
+
+    result = api.signals()
+
+    assert len(result["active_signals"]) == 1
+    assert result["active_signals"][0]["targets"] == [55200, 55400, 55600]
+    assert "capital" not in result["active_signals"][0]
+
+
 def test_starter_config_merge_preserves_existing_values(tmp_path, monkeypatch):
     import runpy
     import os
