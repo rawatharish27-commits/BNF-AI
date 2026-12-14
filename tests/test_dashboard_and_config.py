@@ -23,6 +23,17 @@ def test_dashboard_renders_engine_table():
     assert "Engines assessed" in body
     assert "Positive volume" in body
     assert "all supplied bar volume is zero" in body
+    assert 'id="data-lab"' in body
+    assert 'id="market-volume-chart"' in body
+    assert 'id="market-oi-chart"' in body
+    assert 'id="market-delta-chart"' in body
+    assert "Refresh Angel One Greeks" in body
+    assert 'get("/market-data")' in body
+    assert 'id="quality-coverage-rows"' in body
+    assert 'class="card quality-card"' in body
+    assert 'const receiving=connected&&!failed&&recentTick;' in body
+    assert "MARKET CLOSED · STALE DATA" in body
+    assert 'className="live-chip"+(visualState?" "+visualState:"")' in body
 
 
 def test_research_endpoint_reads_existing_pipeline_exports(tmp_path, monkeypatch):

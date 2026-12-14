@@ -80,11 +80,52 @@ bnf-agent verify --db data/research.sqlite
 uvicorn bnf_agent.api:app --host 127.0.0.1 --port 8765
 ```
 Endpoints: `/health`, `/summary`, `/events`, `/signals`, `/instruments`, `/quality`,
-`/research`, `/stream`, `/live`, `/market`, `/connection`, `/history`,
+`/research`, `/stream`, `/live`, `/market`, `/connection`, `/history`, `/market-data`,
+`/market-data/greeks`, and `POST /market-data/greeks/refresh`,
 `/history/research`, `/history/engines`, and the same-origin
 `POST /services/start` action.
 The responsive dashboard is served at `/`. It reads engine outputs produced by the
 existing research pipeline; the UI/API do not recalculate strategy logic.
+
+## BANKNIFTY data coverage and strategy dashboard
+
+The **Data lab** is source-labelled and shows sampled price/OHLC, derivative volume,
+OI, displayed bid/ask depth, price momentum and Angel One option Delta. Values are
+never copied between asset classes:
+
+| Stream | Configured coverage | Fields available | Important limitation |
+|---|---|---|---|
+| Spot | BANKNIFTY index | LTP and sampled OHLC; 30-day 5-minute history on request | Index feed is LTP-only: no Spot volume, OI, bid/ask or order-book depth |
+| Futures | Nearest listed expiry | Sampled OHLC, cumulative-volume increments, OI, best bid/ask and five displayed depth levels | Live sample history is stored locally; no historical depth is provided by candle history |
+| Options | Nearest expiry, CE/PE over the configured ATM strike range (default 10 strikes each side) | Per-contract premium OHLC, volume increments, OI, best bid/ask and five displayed depth levels | Only configured contracts are streamed; derivative historical candles are not currently synced |
+| Option Greeks | Nearest configured expiry, on explicit dashboard request | Angel One supplied Delta, Gamma, Theta, Vega and IV when returned | A current broker snapshot only; no local model is used, and this does not enable option alerts |
+
+The default 10-strike range subscribes to 1 Spot + 1 Future + up to 42 Options
+(44 instruments total). The collector writes 10-second sampled OHLC rows and
+derivative depth snapshots to `data/live/rows-<date>.csv` and
+`data/live/depth-<date>.jsonl`. The dashboard keeps the latest bounded sample window
+per contract and labels sample age; old rows remain viewable but are marked stale.
+Historical Spot candles are a separate source/timeframe and are never blended with
+live tick samples.
+
+Volume is the sampled difference in the broker's cumulative daily volume; the first
+sample's day baseline may be absent. OI is the broker-reported snapshot; OI change is
+not inferred from Angel One's documented dummy WebSocket percentage field. Five-level
+derivative depth is displayed-book data, not executed order flow, hidden liquidity,
+or a guarantee of available size. Spot charts intentionally show volume/OI/depth as
+unavailable. The 3-minute live (5-minute historical) price-change chart is a derived
+descriptive indicator, not a trade signal. Delta is displayed only from Angel One's
+Option Greeks API after **Refresh Angel One Greeks**; it is not fabricated from
+option premiums. If a feed, subscription, data field, or historical source is absent,
+the dashboard shows an unavailable state rather than a proxy value.
+
+The core futures setup remains: 15-minute structure/CHoCH after a liquidity sweep,
+5-minute directional displacement, then a 3-minute zone retest/rejection/breakout.
+It requires fresh Futures bars, actual Futures tick-size metadata and structural
+targets. Spot is a distinct context stream; Options premium, OI, depth and broker
+Greeks are separate analysis inputs and do not silently substitute for Futures
+structure. Existing options alerts remain blocked unless the strategy's model-stop
+and volatility requirements are independently satisfied.
 
 ## Desktop and mobile live workflow
 
@@ -254,7 +295,7 @@ partial/not configured.
 
 ## Angel One SmartAPI (read-only market-data connector)
 
-This build includes a read-only SmartAPI FULL-quote snapshot client. It can collect LTP/OHLC, volume, OI and the returned best-five depth snapshot for configured exchange tokens. It does not implement order placement, modification or cancellation. FULL quote supports up to 50 tokens per request; keep polling within the broker's published rate limits. For continuous low-latency streaming, use the official WebSocket Streaming 2.0 contract; this snapshot client is not a WebSocket substitute.
+This build includes a read-only SmartAPI WebSocket Streaming 2.0 collector and a REST FULL-quote snapshot client. The live configuration streams the Spot index in LTP mode and derivatives in Snap Quote mode, including provider-supplied OI and five-level depth. An explicit, on-demand REST Option Greeks request supplies the dashboard Delta chart. No order placement, modification or cancellation endpoints are implemented.
 
 Configure token metadata in a private copy of `config/smartapi_instruments.example.json`. Keys use `EXCHANGE:TOKEN`; metadata must explicitly declare `asset_class`, `underlying`, and derivative `expiry`/option fields. Do not infer instrument type from a symbol name. Set credentials/network metadata as environment variables (never commit them): `ANGEL_API_KEY`, `ANGEL_JWT_TOKEN`, `ANGEL_CLIENT_LOCAL_IP`, `ANGEL_CLIENT_PUBLIC_IP`, `ANGEL_MAC_ADDRESS`. The client does not request or store passwords, PINs, TOTP seeds or API secrets in config files.
 
@@ -266,12 +307,15 @@ The pipeline supports `underlying_map_file` for explicit Spot/Futures mapping an
 ## Android home-screen shortcut and SmartAPI read-only setup
 See `docs/TERMUX_WIDGET_AND_SMARTAPI_SETUP.md`. The one-click launcher registers a
 Termux:Widget shortcut when possible. Live broker data requires the user's local
-SmartAPI session credentials and verified exchange-token mapping. The current
-SmartAPI connector is REST FULL Quote snapshots; it is not continuous WebSocket
-streaming. No order execution endpoints are implemented.
+SmartAPI session credentials and verified exchange-token mapping. The connector uses
+WebSocket Streaming 2.0 for the configured live feeds, REST historical candles for
+Spot, and an explicit on-demand REST Greeks request. No order execution endpoints
+are implemented.
 
 
-Final scope: see `docs/FINAL_SCOPE_AND_SETUP.md`. Telegram is restricted to operational health notifications only. No market-direction alerts or broker order execution are included.
+Final scope: see `docs/FINAL_SCOPE_AND_SETUP.md`. Telegram can deliver conditional
+futures alerts when the configured SMC sequence is confirmed; it does not place
+broker orders.
 
 
 For the consolidated v2.5.0 scope, read `docs/FINAL_SCOPE_AND_SETUP.md` and `docs/SMARTAPI_WEBSOCKET_STREAM.md`.

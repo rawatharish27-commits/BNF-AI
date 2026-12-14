@@ -94,11 +94,13 @@ class TickSampler:
             if cls == "OPTIONS": row["strike"], row["option_type"] = m.get("strike"), m.get("option_type")
             if cls == "FUTURES" and (tk.get("last_traded_quantity") or 0) > 0:
                 row["trade_price"], row["trade_size"] = tk["last_price"], tk["last_traded_quantity"]
-            if cls == "FUTURES":
+            if cls in {"FUTURES", "OPTIONS"}:
                 bids = [{"price": x["price"], "quantity": float(x["quantity"]), "orders": x.get("orders")} for x in buys if x.get("price", 0) > 0]
                 asks = [{"price": x["price"], "quantity": float(x["quantity"]), "orders": x.get("orders")} for x in sells if x.get("price", 0) > 0]
                 if bids and asks:
                     self.depth.append({"timestamp": row["timestamp"], "receive_time": c["recv"], "instrument": name,
+                                       "asset_class": cls, "expiry": m.get("expiry"),
+                                       "strike": m.get("strike"), "option_type": m.get("option_type"),
                                        "bids": bids, "asks": asks})
         self.rows.append(row)
 

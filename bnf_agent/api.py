@@ -11,6 +11,7 @@ from bnf_agent.app.config import load
 from bnf_agent.system_status import auction_readiness, build_engine_report
 from bnf_agent.dashboard import connection as dashboard_connection
 from bnf_agent.dashboard import history as dashboard_history
+from bnf_agent.dashboard import market_data as dashboard_market_data
 from bnf_agent.dashboard import risk_settings as dashboard_risk
 
 app = FastAPI(title="BNF Agent Research API", version="2.3.3")
@@ -259,6 +260,80 @@ def connection_status():
             status_code=500,
             detail="Local connection settings are unreadable or malformed.",
         ) from exc
+
+
+@app.get("/market-data")
+def market_data():
+    try:
+        return dashboard_market_data.get_live_market_data()
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.get("/market-data/greeks")
+def option_greeks_status():
+    try:
+        return dashboard_market_data.read_greeks_snapshot()
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.post("/market-data/greeks/refresh")
+def refresh_option_greeks(request: Request):
+    _require_same_origin(request)
+    if not dashboard_connection.BROKER_OPERATION_LOCK.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="Another Angel One request is in progress.")
+    try:
+        if not dashboard_market_data.INSTRUMENT_MAP_FILE.is_file():
+            raise HTTPException(
+                status_code=409,
+                detail="Connect Angel One and load the BANKNIFTY options instrument map first.",
+            )
+        instrument_map = json.loads(
+            dashboard_market_data.INSTRUMENT_MAP_FILE.read_text(encoding="utf-8")
+        )
+        if not isinstance(instrument_map, dict) or any(
+            not isinstance(item, dict) for item in instrument_map.values()
+        ):
+            raise ValueError("BANKNIFTY instrument map has an invalid format.")
+        expiries = sorted({
+            item.get("expiry")
+            for item in instrument_map.values()
+            if item.get("asset_class") == "OPTIONS" and item.get("expiry")
+        })
+        if not expiries:
+            raise HTTPException(
+                status_code=409,
+                detail="Connect Angel One and load the BANKNIFTY options instrument map first.",
+            )
+        cached = dashboard_market_data.read_greeks_snapshot()
+        if cached.get("state") == "AVAILABLE" and cached.get("received_at"):
+            cached_at = datetime.fromisoformat(
+                cached["received_at"].replace("Z", "+00:00")
+            )
+            cache_age = (datetime.now(timezone.utc) - cached_at.astimezone(timezone.utc)).total_seconds()
+            if 0 <= cache_age < 60:
+                return cached
+        dashboard_history._saved_credentials()
+        from bnf_agent.smartapi.auth import ensure_session
+
+        ensure_session()
+        expiry = datetime.strptime(expiries[0], "%Y-%m-%d").strftime("%d%b%Y").upper()
+        snapshot = dashboard_market_data.fetch_option_greeks("BANKNIFTY", expiry)
+        dashboard_connection._atomic_private_write(
+            dashboard_market_data.GREEKS_FILE,
+            json.dumps(snapshot, separators=(",", ":")),
+        )
+        return {"state": "AVAILABLE", **snapshot}
+    except HTTPException:
+        raise
+    except (OSError, ValueError, dashboard_market_data.SmartAPIError) as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Angel One option Greeks refresh failed ({type(exc).__name__}).",
+        ) from exc
+    finally:
+        dashboard_connection.BROKER_OPERATION_LOCK.release()
 
 
 @app.get("/history")

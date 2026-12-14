@@ -1,5 +1,5 @@
 import json, struct
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from bnf_agent.smartapi import live_bridge as lb
 from bnf_agent.smartapi.instruments_setup import build
 from bnf_agent.smartapi.stream import split_by_mode
@@ -32,6 +32,30 @@ def test_sampler_builds_ohlc_rows_with_incremental_volume():
     spot = next(r for r in rows if r["asset_class"] == "SPOT")
     assert "volume" not in spot and "bid" not in spot            # index rows carry OHLC only
     assert len(depth) == 1 and s.stats["unmapped"] == 1
+
+
+def test_sampler_keeps_five_level_depth_for_option_contracts():
+    option_map = {
+        "NFO:1002": {
+            "instrument": "BANKNIFTY-52000-CE",
+            "asset_class": "OPTIONS",
+            "underlying": "BANKNIFTY",
+            "expiry": "2026-12-30",
+            "strike": 52000,
+            "option_type": "CE",
+        }
+    }
+    sampler = lb.TickSampler(option_map, 10)
+    at = datetime(2026, 12, 14, 4, 0, tzinfo=timezone.utc)
+    sampler.ingest(tick("1002", 2, at, 150, 1000))
+
+    _, depth = sampler.drain(now=at + timedelta(seconds=30))
+
+    assert len(depth) == 1
+    assert depth[0]["asset_class"] == "OPTIONS"
+    assert depth[0]["strike"] == 52000
+    assert len(depth[0]["bids"]) == 5
+
 
 def test_rows_flow_through_pipeline(tmp_path):
     import csv
