@@ -76,7 +76,9 @@ bnf-agent verify --db data/research.sqlite
 ```bash
 uvicorn bnf_agent.api:app --host 127.0.0.1 --port 8765
 ```
-Endpoints: `/health`, `/summary`, `/events`, `/instruments`, `/quality`, `/research`.
+Endpoints: `/health`, `/summary`, `/events`, `/instruments`, `/quality`, `/research`,
+`/stream`, `/live`, `/market`, `/connection`, `/history`, `/history/research`,
+and `/history/engines`.
 The responsive dashboard is served at `/`. It reads engine outputs produced by the
 existing research pipeline; the UI/API do not recalculate strategy logic.
 
@@ -101,9 +103,21 @@ with `bnf-agent run path/to/data.csv`; no synthetic market data is created.
 The server binds to loopback by default so the dashboard is not exposed to the
 local network unless you deliberately change the bind address.
 
+Use **Connect Angel One** in the dashboard to enter SmartAPI key, client code, PIN,
+and TOTP seed. After explicit consent, the app stores these only in the local
+`credentials.env` file with owner-only permissions (excluded from Git), downloads
+Angel One's official instrument master, and verifies the read-only REST/WebSocket
+connection before starting the existing live research pipeline. The selected ATM
+and option strike range are applied when subscriptions are generated. Use rotated
+credentials; never paste credentials into chat or commit them. The form requires
+the `api` extra, which includes WebSocket support.
+
 The Angel One banner reflects the local WebSocket and live-analysis status files.
 Live collection also requires the user's local credentials, token subscriptions, and
 explicit instrument metadata; the dashboard does not log in or invent these values.
+When the market is closed, use **Sync history** to fetch 30 calendar days of official
+BANKNIFTY Spot five-minute candles. The candles are processed by the existing research
+pipeline and displayed separately from live ticks.
 See `docs/SMARTAPI_WEBSOCKET_STREAM.md` for the local setup and connection check.
 
 ## Deployment

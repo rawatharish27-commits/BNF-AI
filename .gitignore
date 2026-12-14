@@ -13,3 +13,5 @@ __pycache__/
 data/*.sqlite
 data/import/
 data/live/
+data/history/
+exports/history/

@@ -7,13 +7,19 @@ def test_dashboard_renders_engine_table():
     body = response.body.decode()
     assert "Engine readiness" in body
     assert "Reason / limitation" in body
-    assert 'get("/engines")' in body
+    assert '"/history/engines":"/engines"' in body
     assert 'name="viewport"' in body
     assert "Core strategy flow" in body
     assert "Liquidity references" in body
     assert "Angel One" in body
     assert 'get("/live")' in body
-    assert 'get("/research")' in body
+    assert '"/history/research":"/research"' in body
+    assert 'id="open-connection"' in body
+    assert 'id="save-consent"' in body
+    assert 'fetch("/connection/start"' in body
+    assert 'id="history-chart"' in body
+    assert 'id="history-sync"' in body
+    assert 'get("/history")' in body
 
 
 def test_research_endpoint_reads_existing_pipeline_exports(tmp_path, monkeypatch):

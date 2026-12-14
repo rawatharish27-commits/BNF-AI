@@ -54,6 +54,18 @@ Commands:
 - `bash ONE-CLICK.sh` runs the check, then starts the collector; result in `logs/smartapi-connect.json`.
 
 ## LIVE mode (stream -> engines -> dashboard)
+The local dashboard also provides a **Connect Angel One** form. It can save
+SmartAPI credentials privately, generate BANKNIFTY subscriptions from the official
+instrument master using the selected ATM/range, verify read-only access, and start
+`live-run`. Install the `api` extra (`pip install -e ".[api]"`) for its HTTP,
+WebSocket, and dashboard dependencies.
+
+When the market is closed or no live ticks are arriving, use **Sync history** to fetch
+30 calendar days of official BANKNIFTY Spot five-minute candles through SmartAPI's
+read-only historical endpoint. The candles are saved locally, run through the same BNF
+research pipeline, and displayed with a historical-data label; this does not create live
+ticks or order activity.
+
 1. `python -m bnf_agent.cli sync-instrument-master`
 2. `python -m bnf_agent.cli smartapi-setup` — builds `config/smartapi_tokens.json` and
    `config/smartapi_instruments.json` from the official master: BANKNIFTY index (Spot, LTP mode),

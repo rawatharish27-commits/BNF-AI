@@ -1,11 +1,16 @@
 """Read-only local API for BNF Agent research data."""
 import json
+import math
 import os
+from datetime import datetime, timezone
 from pathlib import Path
-from fastapi import FastAPI, HTTPException
+from urllib.parse import urlsplit
+from fastapi import FastAPI, HTTPException, Request
 from bnf_agent.storage.sqlite_store import Store
 from bnf_agent.app.config import load
 from bnf_agent.system_status import build_engine_report
+from bnf_agent.dashboard import connection as dashboard_connection
+from bnf_agent.dashboard import history as dashboard_history
 
 app = FastAPI(title="BNF Agent Research API", version="2.3.3")
 ROOT = Path(__file__).resolve().parents[1]
@@ -168,3 +173,192 @@ def live_status():
         return json.loads(f.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return {"state": "STATUS_READ_ERROR"}
+
+
+@app.get("/market")
+def market_status():
+    from bnf_agent.smartapi.live_bridge import market_state
+
+    holidays_file = ROOT / "config/nse_fo_holidays_2026.json"
+    holidays = ()
+    if holidays_file.is_file():
+        try:
+            holidays = json.loads(holidays_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise HTTPException(
+                status_code=500,
+                detail="Unable to read the configured NSE holiday calendar.",
+            ) from exc
+        if not isinstance(holidays, list) or any(not isinstance(day, str) for day in holidays):
+            raise HTTPException(status_code=500, detail="NSE holiday calendar has an invalid format.")
+    return {
+        "state": market_state(holidays=holidays),
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "holiday_calendar_configured": holidays_file.is_file(),
+    }
+
+
+@app.get("/connection")
+def connection_status():
+    return dashboard_connection.get_status()
+
+
+@app.get("/history")
+def historical_status():
+    return dashboard_history.get_history()
+
+
+@app.get("/history/research")
+def historical_research():
+    sections = {}
+    missing = []
+    for name in RESEARCH_SECTIONS:
+        path = dashboard_history.EXPORT_DIR / f"{name}.json"
+        if not path.is_file():
+            missing.append(name)
+            continue
+        try:
+            sections[name] = _limit_research_rows(
+                json.loads(path.read_text(encoding="utf-8"))
+            )
+        except (OSError, json.JSONDecodeError) as exc:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Unable to read historical research export {name}.",
+            ) from exc
+    return {
+        "available": bool(sections),
+        "missing_sections": missing,
+        "sections": sections,
+    }
+
+
+@app.get("/history/engines")
+def historical_engines():
+    path = dashboard_history.ENGINE_STATUS_FILE
+    if not path.is_file():
+        return build_engine_report()
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to read historical engine status.",
+        ) from exc
+
+
+def _require_same_origin(request: Request) -> None:
+    origin = request.headers.get("origin")
+    host = request.headers.get("host")
+    parsed_origin = urlsplit(origin) if origin else None
+    if (
+        not parsed_origin
+        or parsed_origin.scheme not in {"http", "https"}
+        or not host
+        or parsed_origin.netloc.casefold() != host.casefold()
+    ):
+        raise HTTPException(status_code=403, detail="Request must be submitted from this dashboard.")
+    fetch_site = request.headers.get("sec-fetch-site")
+    if fetch_site and fetch_site != "same-origin":
+        raise HTTPException(status_code=403, detail="Cross-origin requests are not allowed.")
+
+
+@app.post("/history/sync", status_code=202)
+async def sync_historical_data(request: Request):
+    _require_same_origin(request)
+    try:
+        return dashboard_history.start_history_sync()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail="Unable to prepare local historical storage.") from exc
+
+
+def _connection_form_values(payload):
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Expected a connection settings object.")
+    if payload.get("save_locally") is not True:
+        raise HTTPException(status_code=400, detail="Confirm local credential storage to continue.")
+
+    fields = {
+        "ANGEL_API_KEY": ("api_key", 256),
+        "ANGEL_CLIENT_CODE": ("client_code", 64),
+        "ANGEL_PIN": ("pin", 64),
+        "ANGEL_TOTP_SECRET": ("totp_secret", 128),
+    }
+    credentials = {}
+    for key, (field, limit) in fields.items():
+        value = payload.get(field)
+        if not isinstance(value, str):
+            raise HTTPException(status_code=400, detail=f"{field} is required.")
+        value = value.strip()
+        if not value or len(value) > limit or any(c in value for c in "\r\n\x00"):
+            raise HTTPException(status_code=400, detail=f"{field} is empty or invalid.")
+        credentials[key] = value
+    credentials.update(
+        {
+            "ANGEL_JWT_TOKEN": "",
+            "ANGEL_FEED_TOKEN": "",
+        }
+    )
+    for key, field, limit in (
+        ("ANGEL_CLIENT_LOCAL_IP", "client_local_ip", 64),
+        ("ANGEL_CLIENT_PUBLIC_IP", "client_public_ip", 64),
+        ("ANGEL_MAC_ADDRESS", "mac_address", 64),
+    ):
+        value = payload.get(field, "")
+        if not isinstance(value, str):
+            raise HTTPException(status_code=400, detail=f"{field} must be text.")
+        value = value.strip()
+        if len(value) > limit or any(c in value for c in "\r\n\x00"):
+            raise HTTPException(status_code=400, detail=f"{field} is invalid.")
+        if value:
+            credentials[key] = value
+
+    atm_value = payload.get("atm")
+    if atm_value is None or atm_value == "":
+        atm = None
+    elif (
+        isinstance(atm_value, bool)
+        or not isinstance(atm_value, (int, float))
+        or not math.isfinite(atm_value)
+        or atm_value <= 0
+    ):
+        raise HTTPException(status_code=400, detail="ATM level must be a positive number.")
+    else:
+        atm = float(atm_value)
+
+    strikes = payload.get("strikes_each_side", 10)
+    if isinstance(strikes, bool) or not isinstance(strikes, int) or not 1 <= strikes <= 25:
+        raise HTTPException(status_code=400, detail="Strike range must be between 1 and 25.")
+    return credentials, atm, strikes
+
+
+@app.post("/connection/start", status_code=202)
+async def start_connection(request: Request):
+    _require_same_origin(request)
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > 16_384:
+                raise HTTPException(status_code=413, detail="Connection settings are too large.")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid connection settings.") from exc
+    try:
+        body = await request.body()
+        if len(body) > 16_384:
+            raise HTTPException(status_code=413, detail="Connection settings are too large.")
+        payload = json.loads(body)
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid connection settings.") from exc
+    credentials, atm, strikes = _connection_form_values(payload)
+    try:
+        return dashboard_connection.start_connection(credentials, atm, strikes)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail="Unable to save credentials securely on this device.") from exc

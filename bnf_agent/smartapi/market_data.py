@@ -1,9 +1,20 @@
 """Read-only SmartAPI FULL quote client. No order endpoints are implemented."""
 from __future__ import annotations
-import json, os, urllib.request, urllib.error
+import json, math, os, urllib.request, urllib.error
 from datetime import datetime, timezone
 
 QUOTE_URL = "https://apiconnect.angelone.in/rest/secure/angelbroking/market/v1/quote/"
+HISTORICAL_URL = "https://apiconnect.angelone.in/rest/secure/angelbroking/historical/v1/getCandleData"
+HISTORICAL_INTERVALS = {
+    "ONE_MINUTE",
+    "THREE_MINUTE",
+    "FIVE_MINUTE",
+    "TEN_MINUTE",
+    "FIFTEEN_MINUTE",
+    "THIRTY_MINUTE",
+    "ONE_HOUR",
+    "ONE_DAY",
+}
 
 class SmartAPIError(RuntimeError):
     pass
@@ -70,6 +81,100 @@ def fetch_full_quotes(exchange_tokens, *, timeout=20, opener=None):
           "exchange":q.get("exchange"),"symbol_token":q.get("symbolToken"),
           "average_price":q.get("avgPrice"),"source":"ANGEL_ONE_SMARTAPI_FULL","evidence":"BROKER_SNAPSHOT"})
     return {"records":records,"unfetched":unfetched,"requested":len(flat),"received":len(records),"received_at":now}
+
+
+def fetch_historical_candles(
+    exchange, symbol_token, interval, fromdate, todate, *, timeout=30, opener=None
+):
+    """Fetch official OHLCV candles from Angel One's read-only historical endpoint."""
+    exchange = str(exchange).upper()
+    symbol_token = str(symbol_token)
+    if exchange not in {"NSE", "NFO", "BSE", "BFO", "CDS", "MCX"}:
+        raise ValueError("Unsupported SmartAPI exchange.")
+    if not symbol_token.isdigit():
+        raise ValueError("Historical symbol token must contain digits only.")
+    if interval not in HISTORICAL_INTERVALS:
+        raise ValueError("Unsupported SmartAPI candle interval.")
+    body = {
+        "exchange": exchange,
+        "symboltoken": symbol_token,
+        "interval": interval,
+        "fromdate": fromdate,
+        "todate": todate,
+    }
+    headers = {
+        "Authorization": "Bearer " + _required_env("ANGEL_JWT_TOKEN"),
+        "X-PrivateKey": _required_env("ANGEL_API_KEY"),
+        "X-UserType": "USER",
+        "X-SourceID": "WEB",
+        "X-ClientLocalIP": _required_env("ANGEL_CLIENT_LOCAL_IP"),
+        "X-ClientPublicIP": _required_env("ANGEL_CLIENT_PUBLIC_IP"),
+        "X-MACAddress": _required_env("ANGEL_MAC_ADDRESS"),
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+    }
+    request = urllib.request.Request(
+        HISTORICAL_URL,
+        data=json.dumps(body).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    try:
+        response = (opener or urllib.request.urlopen)(request, timeout=timeout)
+        try:
+            result = json.loads(response.read().decode("utf-8"))
+        finally:
+            close = getattr(response, "close", None)
+            if close:
+                close()
+    except urllib.error.HTTPError as exc:
+        raise SmartAPIError(f"SmartAPI historical request returned HTTP {exc.code}.") from exc
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise SmartAPIError(
+            f"SmartAPI historical request failed ({type(exc).__name__})."
+        ) from exc
+    if not isinstance(result, dict) or result.get("status") is not True:
+        error_code = result.get("errorcode") if isinstance(result, dict) else None
+        raise SmartAPIError(f"SmartAPI historical request was rejected ({error_code or 'unknown error'}).")
+    values = result.get("data") or []
+    if not isinstance(values, list):
+        raise SmartAPIError("SmartAPI historical response has an invalid candle list.")
+
+    candles = []
+    for row_number, values_row in enumerate(values, start=1):
+        if not isinstance(values_row, list) or len(values_row) < 6:
+            raise SmartAPIError(f"Historical candle {row_number} has an invalid shape.")
+        try:
+            timestamp = datetime.fromisoformat(
+                str(values_row[0]).replace("Z", "+00:00")
+            ).isoformat()
+            ohlc = [float(value) for value in values_row[1:5]]
+            volume = None if values_row[5] in (None, "") else float(values_row[5])
+        except (TypeError, ValueError) as exc:
+            raise SmartAPIError(f"Historical candle {row_number} contains invalid values.") from exc
+        if not all(math.isfinite(value) for value in ohlc) or (
+            volume is not None and not math.isfinite(volume)
+        ):
+            raise SmartAPIError(f"Historical candle {row_number} contains non-finite values.")
+        open_price, high, low, close = ohlc
+        if low > min(open_price, close) or high < max(open_price, close) or low > high:
+            raise SmartAPIError(f"Historical candle {row_number} has invalid OHLC values.")
+        candles.append(
+            {
+                "timestamp": timestamp,
+                "open": open_price,
+                "high": high,
+                "low": low,
+                "close": close,
+                "volume": volume,
+            }
+        )
+    return {
+        "candles": candles,
+        "received": len(candles),
+        "requested": body,
+        "received_at": datetime.now(timezone.utc).isoformat(),
+    }
 
 
 def enrich_instrument_metadata(records, instrument_map):
