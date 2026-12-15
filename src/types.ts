@@ -245,3 +245,276 @@ export interface CompiledDecision {
   rationale: string;
   telegram_eligible: boolean;
 }
+
+// =====================================================================
+// Blueprint Extensions: Evidence Taxonomy, Lifecycle, E27-E36, Paper Sim
+// =====================================================================
+
+export type EvidenceLabel = "OBSERVED" | "DERIVED" | "PROXY" | "HYPOTHESIS" | "UNKNOWN";
+
+export type QualityState = "HEALTHY" | "DEGRADED" | "INVALID" | "UNKNOWN";
+
+export type FeedLifecycleState =
+  | "STARTING"
+  | "CONNECTED"
+  | "DEGRADED"
+  | "DISCONNECTED"
+  | "RECOVERING";
+
+export type LiquidityLifecycleState =
+  | "ACTIVE"
+  | "INTERACTED"
+  | "CONSUMED"
+  | "EXPIRED"
+  | "INVALID";
+
+export type SweepLifecycleState =
+  | "CANDIDATE"
+  | "BREACH_OBSERVED"
+  | "RECLAIM_OR_REJECTION"
+  | "RESOLVED"
+  | "FAILED"
+  | "EXPIRED"
+  | "UNRESOLVED";
+
+export type ZoneLifecycleState =
+  | "CREATED"
+  | "ACTIVE"
+  | "TESTED"
+  | "PARTIAL_MITIGATION"
+  | "FULL_MITIGATION"
+  | "INVALIDATED"
+  | "EXPIRED";
+
+export type ResearchCaseLifecycleState =
+  | "WATCH"
+  | "OBSERVED"
+  | "CONFIRMED-AS-RESEARCH"
+  | "INVALIDATED"
+  | "EXPIRED"
+  | "DATA_WARNING";
+
+export type AlertLifecycleState =
+  | "PENDING"
+  | "SENT"
+  | "FAILED"
+  | "RETRYING"
+  | "SUPPRESSED_DUPLICATE";
+
+export interface LifecycleTransitionRecord {
+  transition_id: string;
+  object_type: "FEED" | "QUALITY" | "LIQUIDITY" | "SWEEP" | "ZONE" | "RESEARCH_CASE" | "ALERT" | "SCENARIO";
+  object_id: string;
+  previous_state: string | null;
+  next_state: string;
+  reason: string;
+  event_time: string;
+  receive_time: string;
+  detection_time?: string;
+  recording_time?: string;
+  confirmation_time?: string | null;
+  evidence_ids: string[];
+  code_version: string;
+  config_version: string;
+}
+
+export interface EngineContractSpec {
+  id: string;
+  engine: string;
+  category: "CORE_E00_E26" | "PROPOSED_E27_E36";
+  implementation_priority: "P1" | "P2" | "P3" | "P4" | "P5" | "EXTENSION";
+  purpose: string;
+  inputs: string[];
+  outputs: string[];
+  dependencies: string[];
+  state_model: string;
+  failure_behaviour: string;
+  evidence_class: EvidenceLabel;
+}
+
+export type ScenarioFamilyCode =
+  | "TREND"
+  | "LIQUIDITY"
+  | "REVERSAL"
+  | "CONTINUATION"
+  | "RANGE_AUCTION"
+  | "DISPLACEMENT"
+  | "FLOW_POSITIONING"
+  | "OPTIONS_VOLATILITY"
+  | "INTERMARKET_SESSION"
+  | "FAILURE_SPECIAL";
+
+export interface ScenarioDefinition {
+  scenario_id: string;
+  semantic_version: string;
+  name: string;
+  family: ScenarioFamilyCode;
+  direction: "BULLISH" | "BEARISH" | "NEUTRAL" | "CONFLICT";
+  regime: string;
+  prerequisites: string[];
+  trigger_events: string[];
+  confirmation_events: string[];
+  contradiction_events: string[];
+  required_data: string[];
+  optional_data: string[];
+  timeframe_scope: string[];
+  instrument_scope: string[];
+  evidence_labels: EvidenceLabel[];
+  invalidation_conditions: string[];
+  expiry_rule: string;
+  outcome_window: string;
+  status: "APPROVED" | "PROVISIONAL" | "VISUAL_RESEARCH_OBSERVATION" | "PENDING_DEFINITION";
+  test_fixtures: string[];
+  source_refs: string[];
+  limitations: string[];
+}
+
+export interface EventRelationship {
+  rel_id: string;
+  from_event_id: string;
+  to_event_id: string;
+  from_type: string;
+  to_type: string;
+  dt_seconds: number;
+  bars_apart: number;
+  price_distance: number;
+  price_distance_pct: number;
+  timeframe: string;
+  instrument: string;
+  chronological_valid: boolean;
+}
+
+export interface ScenarioMatchCandidate {
+  case_id: string;
+  scenario_id: string;
+  semantic_version: string;
+  name: string;
+  family: ScenarioFamilyCode;
+  direction: "BULLISH" | "BEARISH" | "NEUTRAL" | "CONFLICT";
+  lifecycle_state: "WATCH" | "OBSERVED" | "CANDIDATE" | "CONFIRMED-AS-RESEARCH" | "UNRESOLVED" | "INVALIDATED" | "EXPIRED" | "DATA_WARNING";
+  supporting_evidence: Array<{ label: string; evidence_class: EvidenceLabel; event_id?: string; time?: string }>;
+  contradictory_evidence: Array<{ label: string; evidence_class: EvidenceLabel; reason: string }>;
+  missing_evidence: string[];
+  evidence_completeness: number;
+  confirmation_count: number;
+  probability_status: "CALIBRATED" | "UNKNOWN";
+  calibrated_probability: number | null;
+  invalidation_ref: number | null;
+  detected_at: string;
+  limitations: string[];
+}
+
+export interface ProvisionalDiscoveryCandidate {
+  candidate_id: string;
+  version: string;
+  pattern_fingerprint: string;
+  event_sequence: string[];
+  event_refs: string[];
+  sample_count: number;
+  review_status: "PROVISIONAL";
+  limitations: string[];
+  first_seen: string;
+  last_seen: string;
+}
+
+export interface RegimeTransitionRecord {
+  transition_id: string;
+  dimension: "TREND" | "RANGE" | "VOLATILITY" | "SESSION";
+  from_regime: string | null;
+  to_regime: string;
+  timestamp: string;
+  timeframe: string;
+  evidence_class: EvidenceLabel;
+  reason: string;
+}
+
+export interface OutcomeAttributionRecord {
+  attribution_id: string;
+  case_id: string;
+  scenario_id: string;
+  signal_time: string;
+  outcome_window_bars: number;
+  resolved_at: string;
+  max_favorable_excursion: number;
+  max_adverse_excursion: number;
+  forward_return_pts: number;
+  outcome_label: "FAVORABLE" | "ADVERSE" | "FLAT" | "UNRESOLVED";
+  evidence_class: "DERIVED";
+}
+
+export interface ProbabilityCalibrationSummary {
+  scenario_id: string;
+  sample_size: number;
+  min_required_samples: number;
+  probability_status: "CALIBRATED" | "UNKNOWN";
+  empirical_frequency: number | null;
+  uncertainty_interval_95: [number, number] | null;
+  calibration_error: number | null;
+  regime_coverage: string[];
+  note: string;
+}
+
+export interface NoLookaheadAuditResult {
+  passed: boolean;
+  checked_at: string;
+  checks: Array<{
+    check: string;
+    passed: boolean;
+    detail: string;
+  }>;
+  violations: string[];
+}
+
+export type ResearchExecutionVariant = "CLOSE_CONFIRMATION" | "RETEST_ZONE" | "ZONE_RESPONSE";
+
+export interface PaperSimulationTrade {
+  trade_id: string;
+  underlying: UnderlyingSymbol;
+  direction: "BULLISH" | "BEARISH";
+  variant: ResearchExecutionVariant;
+  signal_time: string;
+  fill_time: string;
+  exit_time: string;
+  signal_price: number;
+  reference_entry_price: number;
+  simulated_fill_price: number;
+  invalidation_ref: number;
+  target_ref: number;
+  exit_price: number;
+  spread_cost: number;
+  fee_cost: number;
+  slippage_cost: number;
+  gross_points: number;
+  net_points: number;
+  outcome: "TARGET" | "INVALIDATED" | "HORIZON_CLOSE";
+  split: "TRAIN" | "VALIDATION" | "TEST";
+}
+
+export interface PaperSimulationReport {
+  generated_at: string;
+  underlying: UnderlyingSymbol;
+  timeframe: TimeframeKey;
+  variant: ResearchExecutionVariant;
+  assumptions: {
+    spread_points: number;
+    fee_points_roundtrip: number;
+    slippage_points: number;
+    latency_bars: number;
+    horizon_bars: number;
+    no_backfill_enforced: boolean;
+  };
+  splits: {
+    train: { trades: number; expectancy_pts: number; win_rate_pct: number | null; max_drawdown_pts: number };
+    validation: { trades: number; expectancy_pts: number; win_rate_pct: number | null; max_drawdown_pts: number };
+    test: { trades: number; expectancy_pts: number; win_rate_pct: number | null; max_drawdown_pts: number };
+  };
+  sample_size: number;
+  expectancy_pts: number;
+  false_positives: number;
+  max_drawdown_pts: number;
+  calibration_status: "CALIBRATED" | "UNKNOWN";
+  coverage_pct: number;
+  trades: PaperSimulationTrade[];
+  limitations: string[];
+}
+

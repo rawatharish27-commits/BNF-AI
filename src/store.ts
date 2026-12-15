@@ -2,6 +2,27 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { db } from "./db.js";
+import {
+  ALL_ENGINE_CONTRACTS,
+  buildTransitionId,
+  CODE_VERSION,
+  evaluateFourFamilies,
+  evaluateQualityGate,
+  evaluateSweepLifecycle,
+  evaluateZoneLifecycles,
+  runDeterministicReplayCheck,
+} from "./engines_core.js";
+import { getRecentLogs, logEvent } from "./logger.js";
+import { runChronologicalPaperSimulation } from "./paper_sim.js";
+import {
+  attributeCaseOutcome,
+  buildEventRelationships,
+  detectRegimeTransitions,
+  discoverProvisionalPatterns,
+  matchScenariosAndCompete,
+  runNoLookaheadAudit,
+  SCENARIO_CATALOGUE,
+} from "./scenario_engine.js";
 import type {
   CompiledDecision,
   CredentialsMap,
@@ -11,11 +32,15 @@ import type {
   EngineReport,
   EngineStatus,
   InstrumentMeta,
+  LifecycleTransitionRecord,
   MarketSeries,
   MultiTimeframeRow,
+  ProvisionalDiscoveryCandidate,
   RawRow,
+  RegimeTransitionRecord,
   ResearchConfig,
   ResearchEvent,
+  ResearchExecutionVariant,
   RiskSettings,
   SignalAnalytics,
   SignalRecord,
@@ -724,6 +749,11 @@ class MemoryStore {
   historyWorkerInFlight = false;
   streamRunning = false;
   userStopped = false;
+
+  lifecycleTransitions: LifecycleTransitionRecord[] = [];
+  provisionalPatterns: ProvisionalDiscoveryCandidate[] = [];
+  regimeTransitions: RegimeTransitionRecord[] = [];
+  lastRegimeSnapshot: Record<string, { trend: string; range: string; volatility: string; session: string }> = {};
 
   constructor() {
     this.hydrateFromEnvAndFiles();
@@ -2090,8 +2120,11 @@ class MemoryStore {
         ce_delta: number | null;
         pe_delta: number | null;
         ce_gamma: number | null;
+        pe_gamma: number | null;
         ce_theta: number | null;
+        pe_theta: number | null;
         ce_vega: number | null;
+        pe_vega: number | null;
       }
     >();
     let totalCeOi = 0;
@@ -2123,8 +2156,11 @@ class MemoryStore {
         ce_delta: null,
         pe_delta: null,
         ce_gamma: null,
+        pe_gamma: null,
         ce_theta: null,
+        pe_theta: null,
         ce_vega: null,
+        pe_vega: null,
       };
       const oi = q.oi != null ? Number(q.oi) : 0;
       const vol = q.volume != null ? Number(q.volume) : 0;
@@ -2147,6 +2183,9 @@ class MemoryStore {
         row.pe_vol = q.volume != null ? vol : null;
         row.pe_iv = gk?.implied_volatility != null ? Number(gk.implied_volatility) : null;
         row.pe_delta = gk?.delta != null ? Number(gk.delta) : null;
+        row.pe_gamma = gk?.gamma != null ? Number(gk.gamma) : null;
+        row.pe_theta = gk?.theta != null ? Number(gk.theta) : null;
+        row.pe_vega = gk?.vega != null ? Number(gk.vega) : null;
         totalPeOi += oi;
         totalPeVol += vol;
       }
@@ -2203,7 +2242,7 @@ class MemoryStore {
     const askSum = latestDepth ? latestDepth.asks.reduce((a, b) => a + b.quantity, 0) : 0;
     const depthImbalance = bidSum + askSum > 0 ? round2((bidSum - askSum) / (bidSum + askSum)) : null;
 
-    // Futures Price + OI Regime
+    // Futures Price + OI Regime & Time Series
     const futOiSeries = this.liveSeries.find(
       (s) => s.asset_class === "FUTURES" && s.instrument.startsWith(`${underlying}-FUT`) && !s.instrument.includes("-FUT-NEXT-")
     )?.points || [];
@@ -2219,6 +2258,335 @@ class MemoryStore {
       else if (pChg >= 0 && oiDelta < 0) oiRegime = "SHORT_COVERING";
       else if (pChg < 0 && oiDelta < 0) oiRegime = "LONG_UNWINDING";
     }
+    const oiHistory = futOiSeries
+      .filter((p) => p.oi != null)
+      .slice(-50)
+      .map((p, i, arr) => ({
+        time: p.timestamp,
+        price: round2(p.close),
+        oi: Number(p.oi),
+        oi_delta: i > 0 ? Number(p.oi) - Number(arr[i - 1].oi) : 0,
+        volume: p.volume ?? 0,
+      }));
+
+    // Dealing range oscillator series (0-100%) & Displacement vs 1.5x ATR series
+    const rangeSeries = rangeBars.slice(-45).map((b) => ({
+      time: b.timestamp,
+      close: round2(b.close),
+      pos_pct: dealHigh > dealLow ? round2(((b.close - dealLow) / (dealHigh - dealLow)) * 100) : 50,
+    }));
+
+    const dispBars = bars.slice(-40);
+    const displacementSeries = dispBars.map((b) => {
+      const rng = round2((b.high ?? b.close) - (b.low ?? b.close));
+      const dir = b.close >= (b.open ?? b.close) ? 1 : -1;
+      const ratio = atr && atr > 0 ? round2(rng / atr) : 0;
+      return {
+        time: b.timestamp,
+        range: rng,
+        atr: atr || 0,
+        ratio,
+        dir,
+        is_displacement: atr ? rng > atr * 1.5 : false,
+      };
+    });
+
+    // Opening Range (09:15 - 09:30 IST) & Session Gap for latest trading day
+    const orSourceBars = (futBars.length >= 10 ? futBars : spotBars).slice(-250);
+    const dayMap = new Map<string, { high: number; low: number; open: number; close: number; orHigh: number | null; orLow: number | null }>();
+    for (const b of orSourceBars) {
+      const ms = Date.parse(b.timestamp);
+      if (!Number.isFinite(ms)) continue;
+      const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      }).formatToParts(new Date(ms));
+      const pm: Record<string, string> = {};
+      for (const p of parts) pm[p.type] = p.value;
+      const day = `${pm.year}-${pm.month}-${pm.day}`;
+      const hhmm = `${pm.hour}:${pm.minute}`;
+      const hi = b.high ?? b.close;
+      const lo = b.low ?? b.close;
+      const cur = dayMap.get(day) || { high: hi, low: lo, open: b.open ?? b.close, close: b.close, orHigh: null, orLow: null };
+      cur.high = Math.max(cur.high, hi);
+      cur.low = Math.min(cur.low, lo);
+      cur.close = b.close;
+      if (hhmm >= "09:15" && hhmm < "09:30") {
+        cur.orHigh = cur.orHigh == null ? hi : Math.max(cur.orHigh, hi);
+        cur.orLow = cur.orLow == null ? lo : Math.min(cur.orLow, lo);
+      }
+      dayMap.set(day, cur);
+    }
+    const dayKeys = Array.from(dayMap.keys()).sort();
+    const latestDayKey = dayKeys[dayKeys.length - 1] || null;
+    const prevDayKey = dayKeys.length >= 2 ? dayKeys[dayKeys.length - 2] : null;
+    const latestDayInfo = latestDayKey ? dayMap.get(latestDayKey)! : null;
+    const prevDayInfo = prevDayKey ? dayMap.get(prevDayKey)! : null;
+    const openingGap = latestDayInfo && prevDayInfo ? round2(latestDayInfo.open - prevDayInfo.close) : null;
+    const openingGapPct = latestDayInfo && prevDayInfo && prevDayInfo.close > 0 ? round2((openingGap! / prevDayInfo.close) * 100) : null;
+
+    // Spot-Futures Basis time series (time-aligned by timestamp)
+    const spotByTs = new Map<string, number>();
+    for (const s of spotBars.slice(-140)) {
+      spotByTs.set(s.timestamp, s.close);
+    }
+    const basisSeries: Array<{ time: string; spot: number; future: number; basis: number }> = [];
+    for (const f of futBars.slice(-140)) {
+      const sp = spotByTs.get(f.timestamp);
+      if (sp != null) {
+        basisSeries.push({
+          time: f.timestamp,
+          spot: round2(sp),
+          future: round2(f.close),
+          basis: round2(f.close - sp),
+        });
+      }
+    }
+
+    // Microstructure Spread & Market Impact time series from live Futures ticks
+    const microstructureSeries = futOiSeries
+      .filter((p) => p.bid != null && p.ask != null && p.ask >= p.bid)
+      .slice(-45)
+      .map((p) => {
+        const spread = round2((p.ask as number) - (p.bid as number));
+        const mid = round2(((p.ask as number) + (p.bid as number)) / 2);
+        const imb =
+          p.bid_size != null && p.ask_size != null && p.bid_size + p.ask_size > 0
+            ? round2((p.bid_size - p.ask_size) / (p.bid_size + p.ask_size))
+            : 0;
+        return {
+          time: p.timestamp,
+          spread,
+          mid,
+          imbalance: imb,
+        };
+      });
+
+    // Deterministic Mathematical Biases (BULLISH / BEARISH / NEUTRAL) for every chart
+    type MathBias = { bias: "BULLISH" | "BEARISH" | "NEUTRAL" | "UNAVAILABLE"; metric: string; rule: string };
+
+    // 1. Price & SMC Structure bias
+    const lastSwingH = swings.filter((s) => s.type === "HH" || s.type === "LH").slice(-1)[0];
+    const lastSwingL = swings.filter((s) => s.type === "HL" || s.type === "LL").slice(-1)[0];
+    const lastBrk = breaks[breaks.length - 1] as Record<string, unknown> | undefined;
+    const lastSwp = sweeps[sweeps.length - 1] as Record<string, unknown> | undefined;
+    let smcScore = 0;
+    if (lastSwingH?.type === "HH") smcScore += 1;
+    else if (lastSwingH?.type === "LH") smcScore -= 1;
+    if (lastSwingL?.type === "HL") smcScore += 1;
+    else if (lastSwingL?.type === "LL") smcScore -= 1;
+    if (lastBrk?.event === "BULLISH_CHOCH") smcScore += 2;
+    else if (lastBrk?.event === "BEARISH_CHOCH") smcScore -= 2;
+    if (lastSwp?.direction === "BULLISH") smcScore += 1;
+    else if (lastSwp?.direction === "BEARISH") smcScore -= 1;
+    const smcBias: MathBias = !bars.length
+      ? { bias: "UNAVAILABLE", metric: "No bars", rule: "Score = Swings(±1) + CHoCH(±2) + Sweep(±1); >= +2 BULLISH, <= -2 BEARISH" }
+      : {
+          bias: smcScore >= 2 ? "BULLISH" : smcScore <= -2 ? "BEARISH" : "NEUTRAL",
+          metric: `SMC Score ${smcScore >= 0 ? "+" : ""}${smcScore} (${lastSwingH?.type || "--"}/${lastSwingL?.type || "--"}${lastBrk ? ", " + String(lastBrk.event).replace("_", " ") : ""})`,
+          rule: "Bullish if Score >= +2 (HH/HL + Bull CHoCH/SSL); Bearish if <= -2 (LH/LL + Bear CHoCH/BSL); -1..+1 Neutral",
+        };
+
+    // 2. Dealing Range & Premium/Discount bias
+    const rangeBias: MathBias = !bars.length
+      ? { bias: "UNAVAILABLE", metric: "No bars", rule: "Pos% <= 45% Discount (Bullish Value), >= 55% Premium (Bearish Value)" }
+      : {
+          bias: eqPct <= 45 ? "BULLISH" : eqPct >= 55 ? "BEARISH" : "NEUTRAL",
+          metric: `${eqPct}% (${premiumDiscount})`,
+          rule: "Bullish Value Zone <= 45% (Discount); Bearish Value Zone >= 55% (Premium); 45–55% Neutral Equilibrium",
+        };
+
+    // 3. Displacement & Momentum bias
+    const latestDisp = [...displacementSeries].reverse().find((d) => d.is_displacement);
+    const dispBias: MathBias = !displacementSeries.length
+      ? { bias: "UNAVAILABLE", metric: "No bars", rule: "Range > 1.5x ATR20: Close>=Open Bullish, Close<Open Bearish" }
+      : {
+          bias: latestDisp ? (latestDisp.dir > 0 ? "BULLISH" : "BEARISH") : "NEUTRAL",
+          metric: latestDisp ? `${latestDisp.ratio}x ATR (${latestDisp.dir > 0 ? "Bull" : "Bear"})` : `Max ${Math.max(...displacementSeries.slice(-5).map((d) => d.ratio), 0)}x ATR`,
+          rule: "Bullish if bar Range > 1.5x ATR & Close >= Open; Bearish if > 1.5x ATR & Close < Open; <= 1.5x ATR Neutral",
+        };
+
+    // 4. Opening Range & Session Gap bias
+    const orHigh = latestDayInfo?.orHigh ?? null;
+    const orLow = latestDayInfo?.orLow ?? null;
+    const orRefPrice = futLtp ?? spotLtp ?? lastPrice;
+    const orBias: MathBias =
+      orHigh == null || orLow == null
+        ? { bias: "UNAVAILABLE", metric: "No 09:15-09:30 bars", rule: "Price > ORH Bullish; Price < ORL Bearish; Inside Neutral" }
+        : {
+            bias: orRefPrice > orHigh ? "BULLISH" : orRefPrice < orLow ? "BEARISH" : "NEUTRAL",
+            metric: `OR ${round2(orLow)}–${round2(orHigh)} | LTP ${round2(orRefPrice)}`,
+            rule: "Bullish if Price > OR High; Bearish if Price < OR Low; Inside [OR Low, OR High] Neutral",
+          };
+
+    // 5. Futures VWAP bias
+    const lastVwap = vwapSeries.length ? vwapSeries[vwapSeries.length - 1].vwap : null;
+    const lastFutVwapP = vwapSeries.length ? vwapSeries[vwapSeries.length - 1].price : null;
+    const vwapDiffPct = lastVwap && lastFutVwapP ? round2(((lastFutVwapP - lastVwap) / lastVwap) * 100) : null;
+    const vwapBias: MathBias =
+      vwapDiffPct == null
+        ? { bias: "UNAVAILABLE", metric: "No Futures volume", rule: "(Price-VWAP)/VWAP > +0.05% Bullish; < -0.05% Bearish" }
+        : {
+            bias: vwapDiffPct > 0.05 ? "BULLISH" : vwapDiffPct < -0.05 ? "BEARISH" : "NEUTRAL",
+            metric: `Diff ${vwapDiffPct >= 0 ? "+" : ""}${vwapDiffPct}% (VWAP ${lastVwap})`,
+            rule: "Bullish if Price > VWAP by > +0.05%; Bearish if < VWAP by < -0.05%; within ±0.05% Neutral",
+          };
+
+    // 6. Volume Profile (POC / VAH / VAL) bias
+    const vpRef = lastFutVwapP ?? futLtp;
+    const vpBias: MathBias =
+      vpRef == null || vahPrice == null || valPrice == null || vpTotalVol <= 0
+        ? { bias: "UNAVAILABLE", metric: "No volume profile", rule: "Price > VAH Bullish; Price < VAL Bearish; Inside VA Neutral" }
+        : {
+            bias: vpRef > vahPrice ? "BULLISH" : vpRef < valPrice ? "BEARISH" : "NEUTRAL",
+            metric: `LTP ${round2(vpRef)} vs VAL ${valPrice}–VAH ${vahPrice}`,
+            rule: "Bullish Breakout above VAH; Bearish Breakdown below VAL; Between VAL–VAH Neutral Acceptance",
+          };
+
+    // 7. CVD Proxy bias
+    const cvdPrev = vwapSeries.length >= 6 ? vwapSeries[vwapSeries.length - 6].cvd : vwapSeries[0]?.cvd ?? 0;
+    const cvdSlope = vwapSeries.length ? cvd - cvdPrev : 0;
+    const cvdBias: MathBias = !vwapSeries.length || vpTotalVol <= 0
+      ? { bias: "UNAVAILABLE", metric: "No volume", rule: "5-bar CVD Delta > 0 Bullish; < 0 Bearish; 0 Neutral" }
+      : {
+          bias: cvdSlope > 0 ? "BULLISH" : cvdSlope < 0 ? "BEARISH" : "NEUTRAL",
+          metric: `CVD ${cvd >= 0 ? "+" : ""}${Math.round(cvd)} (Δ5: ${cvdSlope >= 0 ? "+" : ""}${Math.round(cvdSlope)})`,
+          rule: "Bullish if 5-bar CVD Slope > 0 (net buying); Bearish if < 0 (net selling); 0 Neutral",
+        };
+
+    // 8. Market Depth Imbalance bias
+    const depthBias: MathBias =
+      depthImbalance == null
+        ? { bias: "UNAVAILABLE", metric: "No Mode 3 depth", rule: "(BidQty-AskQty)/(BidQty+AskQty) > +0.12 Bullish; < -0.12 Bearish" }
+        : {
+            bias: depthImbalance > 0.12 ? "BULLISH" : depthImbalance < -0.12 ? "BEARISH" : "NEUTRAL",
+            metric: `Imbalance ${depthImbalance >= 0 ? "+" : ""}${round2(depthImbalance * 100)}%`,
+            rule: "Bullish if Bid-Ask Imbalance > +12%; Bearish if < -12%; -12%..+12% Neutral",
+          };
+
+    // 9. Futures OI Regime bias
+    const oiBias: MathBias =
+      futOiSeries.length < 2 && futQuote?.oi == null
+        ? { bias: "UNAVAILABLE", metric: "No live Futures OI", rule: "Long Buildup/Short Covering Bullish; Short Buildup/Long Unwinding Bearish" }
+        : {
+            bias: oiRegime === "LONG_BUILDUP" || oiRegime === "SHORT_COVERING" ? "BULLISH" : oiRegime === "SHORT_BUILDUP" || oiRegime === "LONG_UNWINDING" ? "BEARISH" : "NEUTRAL",
+            metric: `${oiRegime.replace(/_/g, " ")} (ΔOI ${oiDelta >= 0 ? "+" : ""}${Math.round(oiDelta)})`,
+            rule: "Bullish: Long Buildup (P↑ OI↑) or Short Covering (P↑ OI↓); Bearish: Short Buildup (P↓ OI↑) or Unwinding",
+          };
+
+    // 10. Spot-Futures Basis bias
+    const basisPct = spotLtp && basis != null ? round2((basis / spotLtp) * 100) : null;
+    const basisBias: MathBias =
+      basis == null || basisPct == null
+        ? { bias: "UNAVAILABLE", metric: "No Spot+Fut pair", rule: "Basis > +0.15% Bullish Premium; Basis < 0% Bearish Discount; 0..0.15% Neutral" }
+        : {
+            bias: basisPct > 0.15 ? "BULLISH" : basis < 0 ? "BEARISH" : "NEUTRAL",
+            metric: `${basis >= 0 ? "+" : ""}${basis} pts (${basisPct >= 0 ? "+" : ""}${basisPct}%)`,
+            rule: "Bullish if Basis > +0.15% (Futures demand); Bearish if Basis < 0 (Discount); 0–0.15% Neutral Carry",
+          };
+
+    // 11. Microstructure Spread & Liquidity bias
+    const lastMicro = microstructureSeries[microstructureSeries.length - 1];
+    const microBias: MathBias = !lastMicro
+      ? { bias: "UNAVAILABLE", metric: "No live Bid/Ask quotes", rule: "Spread <= 0.05% & Imb > +12% Bullish; < -12% Bearish; Wide Spread Neutral/Caution" }
+      : {
+          bias:
+            lastMicro.mid > 0 && lastMicro.spread / lastMicro.mid <= 0.0005 && lastMicro.imbalance > 0.12
+              ? "BULLISH"
+              : lastMicro.mid > 0 && lastMicro.spread / lastMicro.mid <= 0.0005 && lastMicro.imbalance < -0.12
+              ? "BEARISH"
+              : "NEUTRAL",
+          metric: `Spread ${lastMicro.spread} pts | Imb ${round2(lastMicro.imbalance * 100)}%`,
+          rule: "Bullish if Spread <= 0.05% & Bid Imb > +12%; Bearish if Ask Imb < -12%; Wide/Balanced Neutral",
+        };
+
+    // 12. Options OI PCR bias
+    const oiPcrBias: MathBias =
+      oiPcr == null
+        ? { bias: "UNAVAILABLE", metric: "No Options OI", rule: "OI PCR >= 1.15 Bullish; <= 0.85 Bearish; 0.85–1.15 Neutral" }
+        : {
+            bias: oiPcr >= 1.15 ? "BULLISH" : oiPcr <= 0.85 ? "BEARISH" : "NEUTRAL",
+            metric: `OI PCR ${oiPcr} (PE ${Math.round(totalPeOi)} / CE ${Math.round(totalCeOi)})`,
+            rule: "Bullish if OI PCR >= 1.15 (Put Support); Bearish if <= 0.85 (Call Wall); 0.85–1.15 Neutral",
+          };
+
+    // 13. Options Volume PCR bias
+    const volPcrBias: MathBias =
+      volPcr == null
+        ? { bias: "UNAVAILABLE", metric: "No Options Vol", rule: "Vol PCR >= 1.15 Bullish; <= 0.85 Bearish; 0.85–1.15 Neutral" }
+        : {
+            bias: volPcr >= 1.15 ? "BULLISH" : volPcr <= 0.85 ? "BEARISH" : "NEUTRAL",
+            metric: `Vol PCR ${volPcr} (PE Vol / CE Vol)`,
+            rule: "Bullish if Vol PCR >= 1.15; Bearish if <= 0.85; 0.85–1.15 Neutral",
+          };
+
+    // 14. Options IV Skew bias
+    const atmCeIv = atmRow?.ce_iv ?? null;
+    const atmPeIv = atmRow?.pe_iv ?? null;
+    const ivSkewDiff = atmPeIv != null && atmCeIv != null ? round2(atmPeIv - atmCeIv) : null;
+    const ivSkewBias: MathBias =
+      ivSkewDiff == null
+        ? { bias: "UNAVAILABLE", metric: "Refresh Option Greeks", rule: "PE_IV - CE_IV > +2% Bearish Fear; < -2% Bullish Call Chase; ±2% Neutral" }
+        : {
+            bias: ivSkewDiff > 2.0 ? "BEARISH" : ivSkewDiff < -2.0 ? "BULLISH" : "NEUTRAL",
+            metric: `PE-CE IV Skew ${ivSkewDiff >= 0 ? "+" : ""}${ivSkewDiff}%`,
+            rule: "Bearish if PE IV - CE IV > +2% (Put Fear); Bullish if < -2% (Call Demand); ±2% Neutral",
+          };
+
+    // 15. Options Greeks Exposure (ATM Net Delta & Gamma) bias
+    const atmCeDelta = atmRow?.ce_delta ?? null;
+    const atmPeDelta = atmRow?.pe_delta ?? null;
+    const netAtmDelta = atmCeDelta != null && atmPeDelta != null ? round2(atmCeDelta + atmPeDelta) : null;
+    const greeksBias: MathBias =
+      netAtmDelta == null
+        ? { bias: "UNAVAILABLE", metric: "Refresh Option Greeks", rule: "Net ATM Delta (CE+PE) > +0.10 Bullish; < -0.10 Bearish; ±0.10 Pin Neutral" }
+        : {
+            bias: netAtmDelta > 0.1 ? "BULLISH" : netAtmDelta < -0.1 ? "BEARISH" : "NEUTRAL",
+            metric: `Net ATM Δ ${netAtmDelta >= 0 ? "+" : ""}${netAtmDelta} (CE ${atmCeDelta} / PE ${atmPeDelta})`,
+            rule: "Bullish if Net ATM Delta > +0.10; Bearish if < -0.10; -0.10..+0.10 Neutral Gamma Pin",
+          };
+
+    // 16. Cross-Market Relative Strength bias
+    const rsDiff = bnfDayRet !== null && ntyDayRet !== null ? round2(bnfDayRet - ntyDayRet) : null;
+    const rsBias: MathBias =
+      bnfDayRet == null || ntyDayRet == null
+        ? { bias: "UNAVAILABLE", metric: "Sync 1D History", rule: "Both >0 & BNF-NIFTY >= -0.15% Bullish; Both <0 or Lag < -0.25% Bearish" }
+        : {
+            bias:
+              bnfDayRet > 0.15 && ntyDayRet > 0.15
+                ? "BULLISH"
+                : bnfDayRet < -0.15 && ntyDayRet < -0.15
+                ? "BEARISH"
+                : rsDiff != null && Math.abs(rsDiff) > 0.35
+                ? rsDiff > 0
+                  ? "BULLISH"
+                  : "BEARISH"
+                : "NEUTRAL",
+            metric: `BNF ${bnfDayRet >= 0 ? "+" : ""}${bnfDayRet}% | NIFTY ${ntyDayRet >= 0 ? "+" : ""}${ntyDayRet}%`,
+            rule: "Bullish if both > +0.15% or RS > +0.35%; Bearish if both < -0.15% or RS < -0.35%; Mixed Neutral",
+          };
+
+    // 17. Volatility Regime (IV-RV & India VIX) bias
+    const vixVal = vixQuote ? Number(vixQuote.last_price) : null;
+    const ivRvSpread = atmIv !== null && realizedVolPct !== null ? round2(atmIv - realizedVolPct) : null;
+    const volBias: MathBias =
+      realizedVolPct == null && vixVal == null
+        ? { bias: "UNAVAILABLE", metric: "No Volatility data", rule: "VIX > 18 or IV-RV > +3% Bearish Stress; VIX < 14 Calm Bullish; Else Neutral" }
+        : {
+            bias:
+              (vixVal != null && vixVal > 18) || (ivRvSpread != null && ivRvSpread > 3.0)
+                ? "BEARISH"
+                : vixVal != null && vixVal < 14 && (ivRvSpread == null || ivRvSpread <= 1.5)
+                ? "BULLISH"
+                : "NEUTRAL",
+            metric: `RV ${realizedVolPct ?? "--"}% | VIX ${vixVal ?? "--"} | IV-RV ${ivRvSpread != null ? (ivRvSpread >= 0 ? "+" : "") + ivRvSpread + "%" : "--"}`,
+            rule: "Bearish Risk if VIX > 18 or IV-RV > +3%; Bullish Calm if VIX < 14 & IV-RV <= 1.5%; Else Neutral",
+          };
 
     return {
       underlying,
@@ -2230,8 +2598,9 @@ class MemoryStore {
       futures_ltp: futLtp,
       next_futures_ltp: nextFutLtp,
       basis,
+      basis_pct: basisPct,
       calendar_spread: calendarSpread,
-      india_vix: vixQuote ? Number(vixQuote.last_price) : null,
+      india_vix: vixVal,
       structure: {
         swings: swings.slice(-24),
         sweeps: sweeps.slice(-12),
@@ -2242,13 +2611,28 @@ class MemoryStore {
         equilibrium: round2((dealHigh + dealLow) / 2),
         position_pct: eqPct,
         premium_discount: premiumDiscount,
+        range_series: rangeSeries,
+        displacement_series: displacementSeries,
+        opening_range: {
+          date: latestDayKey,
+          or_high: orHigh != null ? round2(orHigh) : null,
+          or_low: orLow != null ? round2(orLow) : null,
+          day_high: latestDayInfo ? round2(latestDayInfo.high) : null,
+          day_low: latestDayInfo ? round2(latestDayInfo.low) : null,
+          prev_close: prevDayInfo ? round2(prevDayInfo.close) : null,
+          gap: openingGap,
+          gap_pct: openingGapPct,
+        },
       },
       futures_flow: {
-        vwap: vwapSeries.length ? vwapSeries[vwapSeries.length - 1].vwap : null,
+        vwap: lastVwap,
         cvd,
         oi: futQuote?.oi ?? null,
         oi_delta: oiDelta,
         oi_regime: oiRegime,
+        oi_series: oiHistory,
+        basis_series: basisSeries.slice(-50),
+        microstructure_series: microstructureSeries,
         depth_imbalance: depthImbalance,
         depth: latestDepth,
         vwap_series: vwapSeries.slice(-60),
@@ -2267,6 +2651,8 @@ class MemoryStore {
         atm_strike: atmStrike,
         total_ce_oi: totalCeOi,
         total_pe_oi: totalPeOi,
+        total_ce_vol: totalCeVol,
+        total_pe_vol: totalPeVol,
         oi_pcr: oiPcr,
         vol_pcr: volPcr,
         max_ce_oi_strike: maxCeStrike?.strike ?? null,
@@ -2277,13 +2663,32 @@ class MemoryStore {
         atr,
         realized_vol_pct: realizedVolPct,
         atm_iv: atmIv,
-        iv_rv_spread: atmIv !== null && realizedVolPct !== null ? round2(atmIv - realizedVolPct) : null,
+        iv_rv_spread: ivRvSpread,
         expected_move_daily: expectedMoveDaily,
       },
       cross_market: {
         banknifty_day_pct: bnfDayRet,
         nifty_day_pct: ntyDayRet,
-        relative_strength_diff: bnfDayRet !== null && ntyDayRet !== null ? round2(bnfDayRet - ntyDayRet) : null,
+        relative_strength_diff: rsDiff,
+      },
+      chart_biases: {
+        smc_structure: smcBias,
+        dealing_range: rangeBias,
+        displacement: dispBias,
+        opening_range: orBias,
+        vwap: vwapBias,
+        volume_profile: vpBias,
+        cvd: cvdBias,
+        depth: depthBias,
+        oi_regime: oiBias,
+        basis: basisBias,
+        microstructure: microBias,
+        oi_pcr: oiPcrBias,
+        vol_pcr: volPcrBias,
+        iv_skew: ivSkewBias,
+        greeks: greeksBias,
+        relative_strength: rsBias,
+        volatility: volBias,
       },
       multi_timeframe: this.evaluateMtfMatrix(underlying, primaryAsset),
     };
@@ -2769,6 +3174,300 @@ class MemoryStore {
         (verdict === "BUY" || verdict === "SELL") &&
         activeMode === "LIVE_FUTURES_CONFIRMED" &&
         this.telegramConfigured(),
+    };
+  }
+
+  recordLifecycleTransition(
+    objectType: LifecycleTransitionRecord["object_type"],
+    objectId: string,
+    previousState: string | null,
+    nextState: string,
+    reason: string,
+    eventTime: string,
+    evidenceIds: string[] = []
+  ): void {
+    if (previousState === nextState) return;
+    const cfg = loadConfig();
+    const nowIso = new Date().toISOString();
+    const rec: LifecycleTransitionRecord = {
+      transition_id: buildTransitionId(objectType, objectId, previousState, nextState, eventTime),
+      object_type: objectType,
+      object_id: objectId,
+      previous_state: previousState,
+      next_state: nextState,
+      reason,
+      event_time: eventTime,
+      receive_time: nowIso,
+      detection_time: nowIso,
+      recording_time: nowIso,
+      confirmation_time: nextState === "CONFIRMED-AS-RESEARCH" ? nowIso : null,
+      evidence_ids: evidenceIds,
+      code_version: CODE_VERSION,
+      config_version: cfg.version,
+    };
+    this.lifecycleTransitions.push(rec);
+    if (this.lifecycleTransitions.length > 500) {
+      this.lifecycleTransitions = this.lifecycleTransitions.slice(-500);
+    }
+    db.appendLifecycleTransitions([rec]);
+  }
+
+  getScenarioIntelligence(underlying: UnderlyingSymbol = "BANKNIFTY", tf: TimeframeKey = "5m") {
+    const cfg = loadConfig();
+    const an = this.getIndexAnalytics(underlying, tf);
+    const dec = this.compileTradeDecision(underlying);
+    const bars = this.getBarsForTimeframe(underlying, an.primary_asset, tf);
+    const liveData = this.getLiveMarketData();
+    const lastDepth = this.depthEvents[this.depthEvents.length - 1];
+    const hasGreeks = Array.isArray(this.greeksSnapshot?.contracts) && (this.greeksSnapshot.contracts as unknown[]).length > 0;
+
+    // E02 Quality Gate
+    const quality = evaluateQualityGate({
+      rows: this.rawEvents.slice(-500),
+      lastQuoteIso: liveData.live_as_of ?? liveData.source_as_of ?? (bars.length ? bars[bars.length - 1].timestamp : null),
+      lastDepthIso: lastDepth?.receive_time || lastDepth?.timestamp || null,
+      hasGreeks,
+      instrumentMap: this.instrumentMap,
+      maxSkewSeconds: cfg.max_timestamp_skew_seconds,
+      staleThresholdSeconds: 120,
+    });
+
+    // E06 Sweep & E08 Zone 7-stage Lifecycles
+    const sweepLifecycles = evaluateSweepLifecycle(bars.slice(-140), 12, cfg.sweep_followup_bars);
+    const zoneLifecycles = evaluateZoneLifecycles(bars.slice(-140), 60);
+
+    // E21 4 Independent Research Families
+    const lastSweep = an.structure.sweeps[an.structure.sweeps.length - 1] as Record<string, unknown> | undefined;
+    const lastBreak = an.structure.breaks[an.structure.breaks.length - 1] as Record<string, unknown> | undefined;
+    const latestDisp = [...an.structure.displacement_series].reverse().find((d) => d.is_displacement);
+    const sweepStateLatest = sweepLifecycles[sweepLifecycles.length - 1];
+    const fourFamilies = evaluateFourFamilies({
+      htfTrend: dec.htf_trend,
+      hasSslSweep: lastSweep?.direction === "BULLISH",
+      hasBslSweep: lastSweep?.direction === "BEARISH",
+      sweepFollowsContinuationBreakDown: Boolean(
+        lastSweep?.direction === "BULLISH" && sweepStateLatest?.lifecycle_state === "FAILED"
+      ),
+      sweepFollowsContinuationBreakUp: Boolean(
+        lastSweep?.direction === "BEARISH" && sweepStateLatest?.lifecycle_state === "FAILED"
+      ),
+      hasBullChoch: lastBreak?.event === "BULLISH_CHOCH",
+      hasBearChoch: lastBreak?.event === "BEARISH_CHOCH",
+      hasBullDisplacement: Boolean(latestDisp && latestDisp.dir > 0),
+      hasBearDisplacement: Boolean(latestDisp && latestDisp.dir < 0),
+      hasBullZoneRetest: Boolean(an.structure.zones.some((z) => String((z as Record<string, unknown>).zone_type || "").startsWith("BULLISH") && (z as Record<string, unknown>).status !== "INVALIDATED")),
+      hasBearZoneRetest: Boolean(an.structure.zones.some((z) => String((z as Record<string, unknown>).zone_type || "").startsWith("BEARISH") && (z as Record<string, unknown>).status !== "INVALIDATED")),
+      qualityState: quality.overall_state,
+    });
+
+    // E28 Event Relationships across sweeps & breaks
+    const rawRelEvents = [
+      ...an.structure.sweeps.map((s: Record<string, unknown>, idx: number) => ({
+        event_id: `SWP_${idx}_${String(s.time)}`,
+        event_type: String(s.event || "SWEEP"),
+        time: String(s.time),
+        price: Number(s.level || 0),
+        timeframe: tf,
+        instrument: an.instrument,
+      })),
+      ...an.structure.breaks.map((b: Record<string, unknown>, idx: number) => ({
+        event_id: `BRK_${idx}_${String(b.time)}`,
+        event_type: String(b.event || "BREAK"),
+        time: String(b.time),
+        price: Number(b.price || 0),
+        timeframe: tf,
+        instrument: an.instrument,
+      })),
+    ];
+    const relationships = buildEventRelationships(rawRelEvents, tf === "15m" ? 15 : tf === "3m" ? 3 : 5);
+
+    // E30 Provisional Pattern Discovery
+    this.provisionalPatterns = discoverProvisionalPatterns(rawRelEvents, this.provisionalPatterns);
+
+    // E32 Regime Transitions
+    const { holidays } = loadHolidays();
+    const curRegime = {
+      trend: dec.htf_trend,
+      range: an.structure.premium_discount,
+      volatility: an.chart_biases.volatility.bias,
+      session: marketState(new Date(), holidays),
+    };
+    const prevRegime = this.lastRegimeSnapshot[underlying] || null;
+    const newTransitions = detectRegimeTransitions(
+      prevRegime,
+      curRegime,
+      new Date().toISOString(),
+      tf
+    );
+    if (newTransitions.length) {
+      this.regimeTransitions.push(...newTransitions);
+      if (this.regimeTransitions.length > 200) {
+        this.regimeTransitions = this.regimeTransitions.slice(-200);
+      }
+      this.lastRegimeSnapshot[underlying] = curRegime;
+    }
+
+    // E29 Matcher + E31 Competing Hypotheses + E33 Attribution + E34 Calibration
+    const existingAttribs = db.loadOutcomeAttributions(400);
+    const cvdSeries = an.futures_flow.vwap_series;
+    const cvdSlope = cvdSeries.length >= 2 ? cvdSeries[cvdSeries.length - 1].cvd - cvdSeries[Math.max(0, cvdSeries.length - 6)].cvd : 0;
+
+    const matched = matchScenariosAndCompete({
+      underlying,
+      timeframe: tf,
+      nowIso: bars.length ? bars[bars.length - 1].timestamp : new Date().toISOString(),
+      htfTrend: dec.htf_trend,
+      quality,
+      sweeps: an.structure.sweeps as Array<{ time: string; event: string; direction: string; level: number }>,
+      breaks: an.structure.breaks as Array<{ time: string; event: string; reference: number; price: number }>,
+      zones: an.structure.zones as Array<{ time: string; zone_type: string; lower: number; upper: number; status: string }>,
+      displacements: an.structure.displacement_series,
+      lastPrice: an.futures_ltp ?? an.spot_ltp ?? (bars.length ? bars[bars.length - 1].close : null),
+      hasDepth: an.futures_flow.depth !== null,
+      hasGreeks,
+      oiPcr: an.options.oi_pcr,
+      cvdSlope,
+      rangePosPct: an.structure.position_pct,
+      attributions: existingAttribs,
+    });
+
+    if (matched.candidates.length) {
+      db.saveScenarioCases(matched.candidates);
+      const newAttribs = matched.candidates
+        .map((c) => attributeCaseOutcome(c, bars, 12))
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+      if (newAttribs.length) {
+        db.saveOutcomeAttributions(newAttribs);
+      }
+    }
+
+    // E35 No-Lookahead Auditor
+    const dbTransitions = this.lifecycleTransitions.length
+      ? this.lifecycleTransitions
+      : db.loadLifecycleTransitions(100);
+    const audit = runNoLookaheadAudit({
+      bars: bars.slice(-140),
+      swings: an.structure.swings as Array<{ time: string; price: number; type: string }>,
+      transitions: dbTransitions,
+      swingLookback: cfg.swing_lookback,
+    });
+
+    // Original P1-P5 Implementation Priorities (strictly distinguished from Strategy P1-P6)
+    const implementationPriorities = [
+      { priority: "P1", title: "Live Spot + Futures + Options Data Foundation", status: bars.length ? "ACTIVE" : "AWAITING_DATA", reason: "Isolated contracts, typed ingestion, SQLite WAL & timestamped bars." },
+      { priority: "P2", title: "OI + Greeks + IV", status: an.futures_flow.oi != null || hasGreeks ? "ACTIVE" : "PARTIAL", reason: "Futures OI context + Angel One observed Option Greeks." },
+      { priority: "P3", title: "Market Structure + Liquidity", status: an.structure.swings.length ? "ACTIVE" : "AWAITING_DATA", reason: "EQH/EQL, Sweeps, HH/HL/LH/LL, BOS/CHoCH, FVG/OB lifecycle & Auction." },
+      { priority: "P4", title: "Order Flow + Footprint + Delta", status: an.futures_flow.depth ? "PROXY_ACTIVE" : "DISABLED_MISSING_DEPTH", reason: "CVD labeled PROXY; Mode 3 depth labeled OBSERVED; missing depth disables outputs." },
+      { priority: "P5", title: "Intermarket + Volatility + Risk", status: an.india_vix != null || an.cross_market.relative_strength_diff != null ? "PARTIAL" : "AWAITING_DATA", reason: "BNF-NIFTY RS & VIX active; GIFT NIFTY/USDINR/FII marked UNKNOWN." },
+    ];
+
+    return {
+      generated_at: new Date().toISOString(),
+      underlying,
+      timeframe: tf,
+      implementation_priorities: implementationPriorities,
+      quality_gate: quality,
+      four_families: fourFamilies,
+      sweep_lifecycles: sweepLifecycles.slice(-10),
+      zone_lifecycles: zoneLifecycles.slice(-12),
+      scenario_catalogue_count: SCENARIO_CATALOGUE.length,
+      scenario_catalogue: SCENARIO_CATALOGUE,
+      active_candidates: matched.candidates,
+      competing_hypotheses: matched.competing_hypotheses,
+      provisional_discoveries: this.provisionalPatterns,
+      event_relationships: relationships.slice(-20),
+      regime_transitions: this.regimeTransitions.slice(-20),
+      probability_calibrations: matched.calibrations,
+      no_lookahead_audit: audit,
+      lifecycle_transitions: dbTransitions.slice(-25),
+      engine_contracts: ALL_ENGINE_CONTRACTS,
+      evidence_taxonomy: {
+        OBSERVED: "Direct source field (Spot LTP, Futures Price/OI, Mode 3 Depth, Angel Greeks)",
+        DERIVED: "Deterministic mathematical output (Swings, CHoCH, ATR, RV, Basis, Outcomes)",
+        PROXY: "Approximation when L3 tick aggressor is unavailable (Bar-close CVD & Volume Profile)",
+        HYPOTHESIS: "Competing research interpretation (4 Families, Scenario Candidates)",
+        UNKNOWN: "Missing/unentitled data (GIFT NIFTY, FII/DII, unrefreshed Greeks, small-sample probability)",
+      },
+    };
+  }
+
+  getPaperSimulation(
+    underlying: UnderlyingSymbol = "BANKNIFTY",
+    tf: TimeframeKey = "5m",
+    variant: ResearchExecutionVariant = "CLOSE_CONFIRMATION"
+  ) {
+    const cfg = loadConfig();
+    const futBars = this.getBarsForTimeframe(underlying, "FUTURES", tf);
+    const spotBars = this.getBarsForTimeframe(underlying, "SPOT", tf);
+    const bars = futBars.length >= 30 ? futBars : spotBars;
+    return runChronologicalPaperSimulation(bars, {
+      underlying,
+      timeframe: tf,
+      variant,
+      slippage_points: this.riskSettings.slippage_per_unit ?? (underlying === "BANKNIFTY" ? 2.0 : 1.0),
+      swing_lookback: cfg.swing_lookback,
+    });
+  }
+
+  runReplayAndAudit(underlying: UnderlyingSymbol = "BANKNIFTY", tf: TimeframeKey = "5m") {
+    const cfg = loadConfig();
+    const futBars = this.getBarsForTimeframe(underlying, "FUTURES", tf);
+    const spotBars = this.getBarsForTimeframe(underlying, "SPOT", tf);
+    const bars = futBars.length >= 10 ? futBars : spotBars;
+    const replay = runDeterministicReplayCheck(bars.slice(-200), cfg);
+    const an = this.getIndexAnalytics(underlying, tf);
+    const audit = runNoLookaheadAudit({
+      bars: bars.slice(-200),
+      swings: an.structure.swings as Array<{ time: string; price: number; type: string }>,
+      transitions: this.lifecycleTransitions.length ? this.lifecycleTransitions : db.loadLifecycleTransitions(100),
+      swingLookback: cfg.swing_lookback,
+    });
+    logEvent("AUDIT", "E25_E35", "Executed deterministic replay and no-lookahead audit", {
+      underlying,
+      tf,
+      deterministic: replay.deterministic,
+      audit_passed: audit.passed,
+    });
+    return {
+      generated_at: new Date().toISOString(),
+      underlying,
+      timeframe: tf,
+      config_version: cfg.version,
+      config_hash: cfg.config_hash,
+      replay,
+      no_lookahead_audit: audit,
+    };
+  }
+
+  getSystemResources() {
+    const mem = process.memoryUsage();
+    const cpu = process.cpuUsage();
+    const integrity = db.integrityCheck();
+    return {
+      checked_at: new Date().toISOString(),
+      node_version: process.version,
+      platform: process.platform,
+      arch: process.arch,
+      pid: process.pid,
+      uptime_seconds: Math.round(process.uptime()),
+      memory_mb: {
+        rss: Math.round((mem.rss / 1024 / 1024) * 100) / 100,
+        heap_used: Math.round((mem.heapUsed / 1024 / 1024) * 100) / 100,
+        heap_total: Math.round((mem.heapTotal / 1024 / 1024) * 100) / 100,
+      },
+      cpu_ms: {
+        user: Math.round(cpu.user / 1000),
+        system: Math.round(cpu.system / 1000),
+      },
+      sqlite_integrity: integrity,
+      queues: {
+        raw_events: this.rawEvents.length,
+        research_events: this.researchEvents.length,
+        depth_events: this.depthEvents.length,
+        active_signals: this.activeSignals.length,
+        lifecycle_transitions: this.lifecycleTransitions.length,
+      },
+      recent_logs: getRecentLogs(30),
     };
   }
 }

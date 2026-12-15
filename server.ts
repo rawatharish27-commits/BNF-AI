@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import express, { type Request, type Response } from "express";
 import { db } from "./src/db.js";
+import { evaluateQualityGate } from "./src/engines_core.js";
+import { getRecentLogs, logEvent } from "./src/logger.js";
 import {
   auctionReadiness,
   buildEngineReport,
@@ -24,7 +26,12 @@ import {
   startHistorySyncWorker,
   stopLiveCollector,
 } from "./src/smartapi.js";
-import type { CredentialsMap, TimeframeKey, UnderlyingSymbol } from "./src/types.js";
+import type {
+  CredentialsMap,
+  ResearchExecutionVariant,
+  TimeframeKey,
+  UnderlyingSymbol,
+} from "./src/types.js";
 
 const app = express();
 app.set("trust proxy", true);
@@ -71,13 +78,23 @@ function parseAsset(value: unknown): "SPOT" | "FUTURES" {
   return String(value || "").toUpperCase() === "FUTURES" ? "FUTURES" : "SPOT";
 }
 
+function parseVariant(value: unknown): ResearchExecutionVariant {
+  const v = String(value || "").toUpperCase();
+  if (v === "RETEST_ZONE") return "RETEST_ZONE";
+  if (v === "ZONE_RESPONSE") return "ZONE_RESPONSE";
+  return "CLOSE_CONFIRMATION";
+}
+
 app.get("/health", (_req, res) => {
   const dbHealth = db.ping();
+  const integrity = db.integrityCheck();
   res.json({
-    status: dbHealth.connected ? "ok" : "degraded",
+    status: dbHealth.connected && integrity.ok ? "ok" : "degraded",
     mode: "read-only-research",
+    blueprint_engines: "E00-E36",
     database: dbHealth.connected ? "sqlite" : "sqlite-error",
     database_connected: dbHealth.connected,
+    sqlite_integrity: integrity,
     database_counts: dbHealth.counts || null,
     indices: ["BANKNIFTY", "NIFTY"],
     timeframes: ["3m", "5m", "15m", "30m", "1h", "1D", "1W"],
@@ -235,12 +252,92 @@ app.get("/instruments", (_req, res) => {
 
 app.get("/quality", (_req, res) => {
   const cfg = loadConfig();
+  const liveData = store.getLiveMarketData();
+  const lastDepth = store.depthEvents[store.depthEvents.length - 1];
+  const hasGreeks =
+    Array.isArray(store.greeksSnapshot?.contracts) &&
+    (store.greeksSnapshot.contracts as unknown[]).length > 0;
+  const qualityGate = evaluateQualityGate({
+    rows: store.rawEvents.slice(-500),
+    lastQuoteIso: liveData.live_as_of ?? liveData.source_as_of ?? null,
+    lastDepthIso: lastDepth?.receive_time || lastDepth?.timestamp || null,
+    hasGreeks,
+    instrumentMap: store.instrumentMap,
+    maxSkewSeconds: cfg.max_timestamp_skew_seconds,
+    staleThresholdSeconds: 120,
+  });
   res.json({
     issues: validateRows(store.rawEvents, cfg.max_timestamp_skew_seconds),
     coverage: computeCoverage(store.rawEvents),
+    quality_gate: qualityGate,
     config_version: cfg.version,
     config_hash: cfg.config_hash,
   });
+});
+
+app.get("/scenarios", (req, res) => {
+  const sym = parseUnderlying(req.query.underlying);
+  const tf = parseTimeframe(req.query.tf);
+  res.json(store.getScenarioIntelligence(sym, tf));
+});
+
+app.get("/scenarios/paper-eval", (req, res) => {
+  const sym = parseUnderlying(req.query.underlying);
+  const tf = parseTimeframe(req.query.tf);
+  const variant = parseVariant(req.query.variant);
+  res.json(store.getPaperSimulation(sym, tf, variant));
+});
+
+app.get("/scenarios/replay", (req, res) => {
+  const sym = parseUnderlying(req.query.underlying);
+  const tf = parseTimeframe(req.query.tf);
+  res.json(store.runReplayAndAudit(sym, tf));
+});
+
+app.get("/system/resources", (_req, res) => {
+  res.json(store.getSystemResources());
+});
+
+app.get("/system/logs", (_req, res) => {
+  res.json({ logs: getRecentLogs(100) });
+});
+
+app.post("/system/backup", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  try {
+    const result = db.createBackup();
+    logEvent("AUDIT", "E26_BACKUP", "Created SQLite snapshot backup", {
+      backup_path: result.backup_path,
+      size_bytes: result.size_bytes,
+      sha256: result.sha256,
+    });
+    return res.json(result);
+  } catch (err) {
+    return res.status(500).json({ detail: err instanceof Error ? err.message : "Backup failed." });
+  }
+});
+
+app.post("/system/restore", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  const backupPath = typeof req.body?.backup_path === "string" ? req.body.backup_path.trim() : "";
+  if (!backupPath) {
+    return res.status(400).json({ detail: "backup_path is required." });
+  }
+  const backupsDir = path.resolve(ROOT, "data", "backups");
+  const resolved = path.resolve(backupPath);
+  if (!resolved.startsWith(backupsDir + path.sep) && !resolved.startsWith(path.resolve(ROOT, "data") + path.sep)) {
+    return res.status(403).json({ detail: "Restore path must reside inside data/ directory." });
+  }
+  try {
+    const result = db.restoreBackup(resolved);
+    logEvent("AUDIT", "E26_RESTORE", "Restored SQLite database from backup", {
+      restored_from: result.restored_from,
+      preserved_copy: result.preserved_copy,
+    });
+    return res.json(result);
+  } catch (err) {
+    return res.status(400).json({ detail: err instanceof Error ? err.message : "Restore failed." });
+  }
 });
 
 app.get("/verify", (_req, res) => {
@@ -523,6 +620,15 @@ app.post("/services/stop", (req, res) => {
   if (!requireDashboardRequest(req, res)) return;
   store.userStopped = true;
   stopLiveCollector();
+  store.recordLifecycleTransition(
+    "FEED",
+    "SMARTAPI_WS",
+    String(store.streamStatus.state || "CONNECTED"),
+    "DISCONNECTED",
+    "Live research stream stopped by operator",
+    new Date().toISOString()
+  );
+  logEvent("INFO", "FEED", "Live services stopped by operator");
   store.connectionStatus = {
     state: "STOPPED",
     message: "Live research stream stopped by user.",
@@ -532,7 +638,20 @@ app.post("/services/stop", (req, res) => {
 });
 
 const PORT = Number(process.env.PORT || 3000);
-app.listen(PORT, "0.0.0.0", () => {
+const server = app.listen(PORT, "0.0.0.0", () => {
+  const nowIso = new Date().toISOString();
+  store.recordLifecycleTransition(
+    "FEED",
+    "SMARTAPI_WS",
+    null,
+    "STARTING",
+    "BNF Market Terminal HTTP server listening (read-only)",
+    nowIso
+  );
+  logEvent("INFO", "SERVER", `BNF Market Terminal listening on http://0.0.0.0:${PORT}`, {
+    blueprint_engines: "E00-E36",
+    order_execution: false,
+  });
   console.log(`BNF Market Terminal listening on http://0.0.0.0:${PORT}`);
   if (
     store.credentialsConfigured() &&
@@ -550,3 +669,27 @@ app.listen(PORT, "0.0.0.0", () => {
     }, 400);
   }
 });
+
+let shuttingDown = false;
+function gracefulShutdown(signal: string): void {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  logEvent("INFO", "SERVER", `Received ${signal}; flushing buffers and closing SQLite`);
+  try {
+    stopLiveCollector();
+  } catch {
+    // ignore
+  }
+  try {
+    db.close();
+  } catch {
+    // ignore
+  }
+  server.close(() => {
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(0), 2500).unref();
+}
+
+process.on("SIGINT", () => gracefulShutdown("SIGINT"));
+process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));

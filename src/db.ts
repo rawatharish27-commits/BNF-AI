@@ -1,7 +1,15 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { DepthSnapshot, RawRow, ResearchEvent } from "./types.js";
+import type {
+  DepthSnapshot,
+  LifecycleTransitionRecord,
+  OutcomeAttributionRecord,
+  RawRow,
+  ResearchEvent,
+  ScenarioMatchCandidate,
+} from "./types.js";
 
 const ROOT = process.cwd();
 const DATA_DIR = path.join(ROOT, "data");
@@ -119,6 +127,50 @@ class ResearchDatabase {
           value_json TEXT NOT NULL,
           updated_at TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS lifecycle_transitions (
+          transition_id TEXT PRIMARY KEY,
+          object_type TEXT NOT NULL,
+          object_id TEXT NOT NULL,
+          previous_state TEXT,
+          next_state TEXT NOT NULL,
+          reason TEXT NOT NULL,
+          event_time TEXT NOT NULL,
+          receive_time TEXT NOT NULL,
+          detection_time TEXT,
+          recording_time TEXT NOT NULL,
+          confirmation_time TEXT,
+          evidence_ids_json TEXT NOT NULL,
+          code_version TEXT NOT NULL,
+          config_version TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_lc_obj ON lifecycle_transitions(object_type, object_id, event_time);
+
+        CREATE TABLE IF NOT EXISTS scenario_cases (
+          case_id TEXT PRIMARY KEY,
+          scenario_id TEXT NOT NULL,
+          semantic_version TEXT NOT NULL,
+          family TEXT NOT NULL,
+          direction TEXT NOT NULL,
+          lifecycle_state TEXT NOT NULL,
+          payload_json TEXT NOT NULL,
+          detected_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_scen_id ON scenario_cases(scenario_id, detected_at DESC);
+
+        CREATE TABLE IF NOT EXISTS outcome_attributions (
+          attribution_id TEXT PRIMARY KEY,
+          case_id TEXT NOT NULL,
+          scenario_id TEXT NOT NULL,
+          signal_time TEXT NOT NULL,
+          outcome_window_bars INTEGER NOT NULL,
+          resolved_at TEXT NOT NULL,
+          max_favorable_excursion REAL NOT NULL,
+          max_adverse_excursion REAL NOT NULL,
+          forward_return_pts REAL NOT NULL,
+          outcome_label TEXT NOT NULL,
+          evidence_class TEXT NOT NULL
+        );
       `);
       this.migrateTables(db);
       try {
@@ -192,6 +244,9 @@ class ResearchDatabase {
           research_events: countOf("research_events"),
           depth_events: countOf("depth_events"),
           active_signals: countOf("active_signals"),
+          lifecycle_transitions: countOf("lifecycle_transitions"),
+          scenario_cases: countOf("scenario_cases"),
+          outcome_attributions: countOf("outcome_attributions"),
         },
       };
     } catch (err) {
@@ -605,6 +660,281 @@ class ResearchDatabase {
         .run(version, configHash, new Date().toISOString());
     } catch {
       // ignore
+    }
+  }
+
+  appendLifecycleTransitions(records: LifecycleTransitionRecord[]): number {
+    if (!this.db || !records.length) return 0;
+    let inserted = 0;
+    try {
+      const stmt = this.db.prepare(`
+        INSERT OR IGNORE INTO lifecycle_transitions (
+          transition_id, object_type, object_id, previous_state, next_state, reason,
+          event_time, receive_time, detection_time, recording_time, confirmation_time,
+          evidence_ids_json, code_version, config_version
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      const now = new Date().toISOString();
+      this.db.exec("BEGIN");
+      try {
+        for (const r of records) {
+          const info = stmt.run(
+            r.transition_id,
+            r.object_type,
+            r.object_id,
+            r.previous_state,
+            r.next_state,
+            r.reason,
+            r.event_time,
+            r.receive_time,
+            r.detection_time ?? r.receive_time,
+            r.recording_time ?? now,
+            r.confirmation_time ?? null,
+            JSON.stringify(r.evidence_ids || []),
+            r.code_version,
+            r.config_version
+          );
+          if (info.changes > 0) inserted++;
+        }
+        this.db.exec(
+          "DELETE FROM lifecycle_transitions WHERE rowid NOT IN (SELECT rowid FROM lifecycle_transitions ORDER BY rowid DESC LIMIT 5000)"
+        );
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
+    } catch {
+      // non-fatal
+    }
+    return inserted;
+  }
+
+  loadLifecycleTransitions(limit = 200): LifecycleTransitionRecord[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM lifecycle_transitions ORDER BY rowid DESC LIMIT ?")
+        .all(limit) as Array<Record<string, unknown>>;
+      return rows.reverse().map((r) => ({
+        transition_id: String(r.transition_id),
+        object_type: String(r.object_type) as LifecycleTransitionRecord["object_type"],
+        object_id: String(r.object_id),
+        previous_state: r.previous_state ? String(r.previous_state) : null,
+        next_state: String(r.next_state),
+        reason: String(r.reason),
+        event_time: String(r.event_time),
+        receive_time: String(r.receive_time),
+        detection_time: r.detection_time ? String(r.detection_time) : undefined,
+        recording_time: r.recording_time ? String(r.recording_time) : undefined,
+        confirmation_time: r.confirmation_time ? String(r.confirmation_time) : null,
+        evidence_ids: JSON.parse(String(r.evidence_ids_json || "[]")),
+        code_version: String(r.code_version),
+        config_version: String(r.config_version),
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  saveScenarioCases(cases: ScenarioMatchCandidate[]): void {
+    if (!this.db || !cases.length) return;
+    try {
+      const stmt = this.db.prepare(`
+        INSERT OR IGNORE INTO scenario_cases (
+          case_id, scenario_id, semantic_version, family, direction, lifecycle_state, payload_json, detected_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      this.db.exec("BEGIN");
+      try {
+        for (const c of cases) {
+          stmt.run(
+            c.case_id,
+            c.scenario_id,
+            c.semantic_version,
+            c.family,
+            c.direction,
+            c.lifecycle_state,
+            JSON.stringify(c),
+            c.detected_at
+          );
+        }
+        this.db.exec(
+          "DELETE FROM scenario_cases WHERE rowid NOT IN (SELECT rowid FROM scenario_cases ORDER BY rowid DESC LIMIT 2000)"
+        );
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
+    } catch {
+      // non-fatal
+    }
+  }
+
+  saveOutcomeAttributions(records: OutcomeAttributionRecord[]): void {
+    if (!this.db || !records.length) return;
+    try {
+      const stmt = this.db.prepare(`
+        INSERT OR IGNORE INTO outcome_attributions (
+          attribution_id, case_id, scenario_id, signal_time, outcome_window_bars, resolved_at,
+          max_favorable_excursion, max_adverse_excursion, forward_return_pts, outcome_label, evidence_class
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      this.db.exec("BEGIN");
+      try {
+        for (const a of records) {
+          stmt.run(
+            a.attribution_id,
+            a.case_id,
+            a.scenario_id,
+            a.signal_time,
+            a.outcome_window_bars,
+            a.resolved_at,
+            a.max_favorable_excursion,
+            a.max_adverse_excursion,
+            a.forward_return_pts,
+            a.outcome_label,
+            a.evidence_class
+          );
+        }
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
+    } catch {
+      // non-fatal
+    }
+  }
+
+  loadOutcomeAttributions(limit = 500): OutcomeAttributionRecord[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM outcome_attributions ORDER BY resolved_at DESC LIMIT ?")
+        .all(limit) as Array<Record<string, unknown>>;
+      return rows.map((r) => ({
+        attribution_id: String(r.attribution_id),
+        case_id: String(r.case_id),
+        scenario_id: String(r.scenario_id),
+        signal_time: String(r.signal_time),
+        outcome_window_bars: Number(r.outcome_window_bars),
+        resolved_at: String(r.resolved_at),
+        max_favorable_excursion: Number(r.max_favorable_excursion),
+        max_adverse_excursion: Number(r.max_adverse_excursion),
+        forward_return_pts: Number(r.forward_return_pts),
+        outcome_label: String(r.outcome_label) as OutcomeAttributionRecord["outcome_label"],
+        evidence_class: "DERIVED",
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  integrityCheck(): { ok: boolean; result: string; size_bytes: number } {
+    if (!this.db) this.connect();
+    if (!this.db) {
+      return { ok: false, result: this.initError || "Database disconnected", size_bytes: 0 };
+    }
+    try {
+      const row = this.db.prepare("PRAGMA integrity_check").get() as { integrity_check?: string } | undefined;
+      const result = row?.integrity_check || "unknown";
+      const size = fs.existsSync(DB_PATH) ? fs.statSync(DB_PATH).size : 0;
+      return { ok: result.toLowerCase() === "ok", result, size_bytes: size };
+    } catch (err) {
+      return {
+        ok: false,
+        result: err instanceof Error ? err.message : String(err),
+        size_bytes: 0,
+      };
+    }
+  }
+
+  createBackup(backupDir = path.join(DATA_DIR, "backups")): {
+    ok: boolean;
+    backup_path: string;
+    sha256: string;
+    size_bytes: number;
+    created_at: string;
+  } {
+    if (!this.db) this.connect();
+    if (!this.db) throw new Error("Database unavailable for backup.");
+    fs.mkdirSync(backupDir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const dest = path.join(backupDir, `bnf_research_${stamp}.sqlite`);
+    const escaped = dest.replace(/'/g, "''");
+    this.db.exec(`VACUUM INTO '${escaped}'`);
+    const buf = fs.readFileSync(dest);
+    const sha256 = crypto.createHash("sha256").update(buf).digest("hex");
+    const manifest = {
+      backup_path: dest,
+      sha256,
+      size_bytes: buf.length,
+      created_at: new Date().toISOString(),
+    };
+    fs.writeFileSync(`${dest}.manifest.json`, JSON.stringify(manifest, null, 2), { encoding: "utf-8", mode: 0o600 });
+    return { ok: true, ...manifest };
+  }
+
+  restoreBackup(backupPath: string): {
+    ok: boolean;
+    restored_from: string;
+    preserved_copy: string;
+    integrity: string;
+  } {
+    const resolved = path.resolve(backupPath);
+    if (!fs.existsSync(resolved)) {
+      throw new Error(`Backup file not found: ${resolved}`);
+    }
+    // Validate backup SQLite integrity before replacing current database
+    const probe = new DatabaseSync(resolved, { open: true, readOnly: true });
+    let probeCheck = "unknown";
+    try {
+      const row = probe.prepare("PRAGMA integrity_check").get() as { integrity_check?: string } | undefined;
+      probeCheck = row?.integrity_check || "failed";
+      if (probeCheck.toLowerCase() !== "ok") {
+        throw new Error(`Backup failed integrity check: ${probeCheck}`);
+      }
+    } finally {
+      probe.close();
+    }
+
+    const preserved = `${DB_PATH}.pre-restore-${Date.now()}.bak`;
+    if (this.db) {
+      try {
+        this.db.close();
+      } catch {
+        // ignore
+      }
+      this.db = null;
+    }
+    if (fs.existsSync(DB_PATH)) {
+      fs.copyFileSync(DB_PATH, preserved);
+    }
+    fs.copyFileSync(resolved, DB_PATH);
+    this.connect();
+    const check = this.integrityCheck();
+    if (!check.ok) {
+      throw new Error(`Restored DB failed integrity check: ${check.result}`);
+    }
+    return {
+      ok: true,
+      restored_from: resolved,
+      preserved_copy: preserved,
+      integrity: check.result,
+    };
+  }
+
+  close(): void {
+    if (this.db) {
+      try {
+        this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+        this.db.close();
+      } catch {
+        // ignore
+      }
+      this.db = null;
     }
   }
 }

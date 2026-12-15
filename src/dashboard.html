@@ -365,6 +365,37 @@
       font-size: 11px;
       color: var(--text-secondary);
     }
+    .chart-bias-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 5px;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      font-size: 11px;
+    }
+    .chart-bias-metric { font-family: var(--font-mono); color: var(--text-primary); font-weight: 500; }
+    .chart-bias-rule { font-size: 11px; color: var(--text-muted); line-height: 1.35; }
+    .flow-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+    .flow-step {
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .flow-step.pass { border-color: var(--bull-border); }
+    .flow-step.fail { border-color: var(--bear-border); }
+    .flow-step-num { font-family: var(--font-mono); font-size: 10px; font-weight: 700; color: var(--info); }
+    .flow-step-title { font-weight: 600; font-size: 12px; color: var(--text-primary); }
+    .flow-step-rule { font-size: 11px; color: var(--text-muted); line-height: 1.35; }
+    @media (max-width: 1220px) { .flow-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    @media (max-width: 720px) { .flow-grid { grid-template-columns: 1fr; } }
 
     /* Depth Bars */
     .depth-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -495,6 +526,11 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         <span>27 Engines &amp; Risk</span>
         <span class="nav-badge" id="nav-engines-pass">0/27</span>
+      </button>
+      <button class="nav-btn" data-view="scenarios">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+        <span>Scenario Intel (E27–E36)</span>
+        <span class="nav-badge" id="nav-scenarios-badge">10F</span>
       </button>
     </nav>
 
@@ -692,6 +728,22 @@
           </div>
         </div>
 
+        <!-- Decision Flow & 17-Chart Mathematical Bias Matrix -->
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">Signal Priority Flow &amp; Mathematical Decision Gate (P1 → P6)</div>
+              <div class="card-sub">Minimum required conditions for BUY / SELL trigger · Entry = Live Price, SL = Sweep Extreme ± 0.5×ATR, Targets = 1:2.0 / 1:2.5 / 1:3.0</div>
+            </div>
+            <span class="tag tag-info" id="ov-consensus-summary">0 Bull · 0 Bear · 0 Neutral</span>
+          </div>
+          <div class="flow-grid" id="decision-flow-grid"></div>
+          <div class="chart-box" style="margin-top:4px;">
+            <div class="chart-hud">17-Chart Mathematical Bias Consensus Bar (Live Quantitative Breakdown across Structure, Futures, Options &amp; Volatility)</div>
+            <canvas id="canvas-bias-matrix" class="chart-canvas" height="190"></canvas>
+          </div>
+        </div>
+
         <!-- 7 Timeframe Matrix -->
         <div class="card">
           <div class="card-head">
@@ -737,6 +789,7 @@
               <div class="card-sub">Isolated Spot &amp; Futures candles across 3m, 5m, 15m, 30m, 1h, 1D, and 1W with live swings, sweeps, FVG/OB zones &amp; R:R levels.</div>
             </div>
             <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+              <span class="tag" id="bias-tag-smc">--</span>
               <div class="seg-group" id="chart-asset-seg">
                 <button class="seg-btn active" data-asset="SPOT">SPOT</button>
                 <button class="seg-btn" data-asset="FUTURES">FUTURES</button>
@@ -752,6 +805,10 @@
               </div>
             </div>
           </div>
+          <div class="chart-bias-bar">
+            <span class="chart-bias-metric" id="bias-met-smc">--</span>
+            <span class="chart-bias-rule" id="bias-rule-smc">Bullish if Score &ge; +2; Bearish if &le; -2; Neutral -1..+1</span>
+          </div>
 
           <div class="check-row">
             <label class="check-lbl"><input type="checkbox" id="ov-swings" checked /> HH / HL / LH / LL Swings</label>
@@ -764,6 +821,44 @@
           <div class="chart-box">
             <div class="chart-hud" id="main-chart-hud">Hover chart candles to inspect OHLC, Volume &amp; Timestamp</div>
             <canvas id="canvas-candles" class="chart-canvas" height="440"></canvas>
+          </div>
+        </div>
+
+        <div class="grid g-3">
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">Dealing Range (Premium / Discount %)</div><div class="card-sub">60-bar range location oscillator (0%–100%)</div></div>
+              <span class="tag" id="bias-tag-range">--</span>
+            </div>
+            <div class="chart-bias-bar">
+              <span class="chart-bias-metric" id="bias-met-range">--</span>
+              <span class="chart-bias-rule" id="bias-rule-range"></span>
+            </div>
+            <div class="chart-box"><canvas id="canvas-range" class="chart-canvas" height="220"></canvas></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">Displacement Expansion (Range / ATR)</div><div class="card-sub">Bar range vs 1.5&times; ATR<sub>20</sub> institutional threshold</div></div>
+              <span class="tag" id="bias-tag-disp">--</span>
+            </div>
+            <div class="chart-bias-bar">
+              <span class="chart-bias-metric" id="bias-met-disp">--</span>
+              <span class="chart-bias-rule" id="bias-rule-disp"></span>
+            </div>
+            <div class="chart-box"><canvas id="canvas-displacement" class="chart-canvas" height="220"></canvas></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">Opening Range (09:15–09:30) &amp; Gap</div><div class="card-sub">Initial Balance High/Low vs Previous Close &amp; LTP</div></div>
+              <span class="tag" id="bias-tag-or">--</span>
+            </div>
+            <div class="chart-bias-bar">
+              <span class="chart-bias-metric" id="bias-met-or">--</span>
+              <span class="chart-bias-rule" id="bias-rule-or"></span>
+            </div>
+            <div class="chart-box"><canvas id="canvas-or" class="chart-canvas" height="220"></canvas></div>
           </div>
         </div>
 
@@ -809,30 +904,65 @@
           <div class="card">
             <div class="card-head">
               <div><div class="card-title">Futures Price vs Anchored VWAP</div><div class="card-sub">Futures contract LTP &amp; volume-weighted benchmark</div></div>
+              <span class="tag" id="bias-tag-vwap">--</span>
             </div>
-            <div class="chart-box"><canvas id="canvas-vwap" class="chart-canvas" height="260"></canvas></div>
+            <div class="chart-bias-bar"><span class="chart-bias-metric" id="bias-met-vwap">--</span><span class="chart-bias-rule" id="bias-rule-vwap"></span></div>
+            <div class="chart-box"><canvas id="canvas-vwap" class="chart-canvas" height="250"></canvas></div>
           </div>
 
           <div class="card">
             <div class="card-head">
               <div><div class="card-title">Volume Profile (POC, VAH, VAL)</div><div class="card-sub">20-bin futures price-volume acceptance histogram</div></div>
+              <span class="tag" id="bias-tag-vp">--</span>
             </div>
-            <div class="chart-box"><canvas id="canvas-vp" class="chart-canvas" height="260"></canvas></div>
+            <div class="chart-bias-bar"><span class="chart-bias-metric" id="bias-met-vp">--</span><span class="chart-bias-rule" id="bias-rule-vp"></span></div>
+            <div class="chart-box"><canvas id="canvas-vp" class="chart-canvas" height="250"></canvas></div>
           </div>
 
           <div class="card">
             <div class="card-head">
               <div><div class="card-title">Cumulative Volume Delta (CVD Proxy) &amp; Bar Volume</div><div class="card-sub">Derived proxy from Futures trades/bars — never inferred as institutional identity</div></div>
+              <span class="tag" id="bias-tag-cvd">--</span>
             </div>
-            <div class="chart-box"><canvas id="canvas-cvd" class="chart-canvas" height="250"></canvas></div>
+            <div class="chart-bias-bar"><span class="chart-bias-metric" id="bias-met-cvd">--</span><span class="chart-bias-rule" id="bias-rule-cvd"></span></div>
+            <div class="chart-box"><canvas id="canvas-cvd" class="chart-canvas" height="240"></canvas></div>
           </div>
 
           <div class="card">
             <div class="card-head">
               <div><div class="card-title">Live 5-Level Futures Bid/Ask Market Depth</div><div class="card-sub">Displayed broker order book · Imbalance: <span class="mono" id="fut-depth-imb">--</span></div></div>
+              <span class="tag" id="bias-tag-depth">--</span>
             </div>
+            <div class="chart-bias-bar"><span class="chart-bias-metric" id="bias-met-depth">--</span><span class="chart-bias-rule" id="bias-rule-depth"></span></div>
             <div class="depth-grid" id="depth-ladder-box"></div>
           </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">Futures Price + Open Interest (OI) Regime</div><div class="card-sub">Long/Short Buildup, Short Covering &amp; Long Unwinding over live ticks</div></div>
+              <span class="tag" id="bias-tag-oi-fut">--</span>
+            </div>
+            <div class="chart-bias-bar"><span class="chart-bias-metric" id="bias-met-oi-fut">--</span><span class="chart-bias-rule" id="bias-rule-oi-fut"></span></div>
+            <div class="chart-box"><canvas id="canvas-oi-fut" class="chart-canvas" height="240"></canvas></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">Spot–Futures Basis &amp; Calendar Spread</div><div class="card-sub">Basis = Futures − Spot (pts) · Rollover &amp; Carry Sentiment</div></div>
+              <span class="tag" id="bias-tag-basis">--</span>
+            </div>
+            <div class="chart-bias-bar"><span class="chart-bias-metric" id="bias-met-basis">--</span><span class="chart-bias-rule" id="bias-rule-basis"></span></div>
+            <div class="chart-box"><canvas id="canvas-basis" class="chart-canvas" height="240"></canvas></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div><div class="card-title">Microstructure Bid-Ask Spread &amp; Quote Imbalance Timeline</div><div class="card-sub">Tick-level execution cost (pts) and order-book pressure (-100% to +100%)</div></div>
+            <span class="tag" id="bias-tag-micro">--</span>
+          </div>
+          <div class="chart-bias-bar"><span class="chart-bias-metric" id="bias-met-micro">--</span><span class="chart-bias-rule" id="bias-rule-micro"></span></div>
+          <div class="chart-box"><canvas id="canvas-micro" class="chart-canvas" height="210"></canvas></div>
         </div>
       </section>
 
@@ -856,14 +986,37 @@
           <div class="card">
             <div class="card-head">
               <div><div class="card-title">Strike-Wise CE vs PE Open Interest Distribution</div><div class="card-sub">Red = Call OI Resistance Zone · Emerald = Put OI Support Zone</div></div>
+              <span class="tag" id="bias-tag-oipcr">--</span>
             </div>
-            <div class="chart-box"><canvas id="canvas-oi" class="chart-canvas" height="270"></canvas></div>
+            <div class="chart-bias-bar"><span class="chart-bias-metric" id="bias-met-oipcr">--</span><span class="chart-bias-rule" id="bias-rule-oipcr"></span></div>
+            <div class="chart-box"><canvas id="canvas-oi" class="chart-canvas" height="250"></canvas></div>
           </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">Strike-Wise CE vs PE Volume &amp; Volume PCR</div><div class="card-sub">Intraday option turnover pressure across ATM &plusmn; strikes</div></div>
+              <span class="tag" id="bias-tag-volpcr">--</span>
+            </div>
+            <div class="chart-bias-bar"><span class="chart-bias-metric" id="bias-met-volpcr">--</span><span class="chart-bias-rule" id="bias-rule-volpcr"></span></div>
+            <div class="chart-box"><canvas id="canvas-opt-vol" class="chart-canvas" height="250"></canvas></div>
+          </div>
+
           <div class="card">
             <div class="card-head">
               <div><div class="card-title">Options Implied Volatility (IV) Skew Across Strikes</div><div class="card-sub">CE IV vs PE IV term structure from Angel One Option Greeks</div></div>
+              <span class="tag" id="bias-tag-ivskew">--</span>
             </div>
-            <div class="chart-box"><canvas id="canvas-iv" class="chart-canvas" height="270"></canvas></div>
+            <div class="chart-bias-bar"><span class="chart-bias-metric" id="bias-met-ivskew">--</span><span class="chart-bias-rule" id="bias-rule-ivskew"></span></div>
+            <div class="chart-box"><canvas id="canvas-iv" class="chart-canvas" height="250"></canvas></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">Options Greeks Exposure (CE/PE Delta &amp; Gamma)</div><div class="card-sub">Strike-wise directional Delta sensitivity &amp; Gamma pin intensity</div></div>
+              <span class="tag" id="bias-tag-greeks">--</span>
+            </div>
+            <div class="chart-bias-bar"><span class="chart-bias-metric" id="bias-met-greeks">--</span><span class="chart-bias-rule" id="bias-rule-greeks"></span></div>
+            <div class="chart-box"><canvas id="canvas-greeks" class="chart-canvas" height="250"></canvas></div>
           </div>
         </div>
 
@@ -907,21 +1060,32 @@
         <div class="grid g-2">
           <div class="card">
             <div class="card-head">
-              <div><div class="card-title">NIFTY vs BANKNIFTY Relative Strength &amp; Volatility Gauge</div><div class="card-sub">Cross-index performance &amp; IV vs RV volatility comparison</div></div>
+              <div><div class="card-title">NIFTY 50 vs BANKNIFTY Relative Strength (%)</div><div class="card-sub">Daily return comparison &amp; banking leadership spread</div></div>
+              <span class="tag" id="bias-tag-rs">--</span>
             </div>
-            <div class="chart-box"><canvas id="canvas-cm" class="chart-canvas" height="270"></canvas></div>
+            <div class="chart-bias-bar"><span class="chart-bias-metric" id="bias-met-rs">--</span><span class="chart-bias-rule" id="bias-rule-rs"></span></div>
+            <div class="chart-box"><canvas id="canvas-cm-rs" class="chart-canvas" height="250"></canvas></div>
           </div>
 
           <div class="card">
             <div class="card-head">
-              <div><div class="card-title">Four Market-Behaviour Research Families (Engine E21)</div><div class="card-sub">Strict separation of Reversal vs Continuation hypotheses per PDF §7</div></div>
+              <div><div class="card-title">Volatility Regime (RV% vs ATM IV% vs India VIX)</div><div class="card-sub">Implied vs realized volatility spread &amp; fear gauge</div></div>
+              <span class="tag" id="bias-tag-vol">--</span>
             </div>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>Research Family</th><th>Status</th><th>Evidence Summary</th></tr></thead>
-                <tbody id="families-tbody"></tbody>
-              </table>
-            </div>
+            <div class="chart-bias-bar"><span class="chart-bias-metric" id="bias-met-vol">--</span><span class="chart-bias-rule" id="bias-rule-vol"></span></div>
+            <div class="chart-box"><canvas id="canvas-vol" class="chart-canvas" height="250"></canvas></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div><div class="card-title">Four Market-Behaviour Research Families (Engine E21)</div><div class="card-sub">Strict separation of Reversal vs Continuation hypotheses per PDF §7</div></div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Research Family</th><th>Status</th><th>Evidence Summary</th></tr></thead>
+              <tbody id="families-tbody"></tbody>
+            </table>
           </div>
         </div>
       </section>
@@ -938,16 +1102,28 @@
         <div class="grid g-2">
           <div class="card">
             <div class="card-head">
-              <div><div class="card-title">Target Hit vs SL Hit &amp; Trade Points Curve</div><div class="card-sub">Live automated outcome tracking stored in SQLite</div></div>
+              <div><div class="card-title">Target Hit vs SL Hit Breakdown</div><div class="card-sub">Live automated outcome tracking stored in SQLite</div></div>
+              <span class="tag" id="bias-tag-outcomes">--</span>
             </div>
-            <div class="chart-box"><canvas id="canvas-outcomes" class="chart-canvas" height="250"></canvas></div>
+            <div class="chart-bias-bar"><span class="chart-bias-metric" id="bias-met-outcomes">--</span><span class="chart-bias-rule" id="bias-rule-outcomes"></span></div>
+            <div class="chart-box"><canvas id="canvas-outcomes" class="chart-canvas" height="230"></canvas></div>
           </div>
+
           <div class="card">
             <div class="card-head">
-              <div><div class="card-title">Standard Telegram Signal Format Preview</div><div class="card-sub">Includes HTF Trend, Entry TF, Entry, SL, T1–T3 (1:2–1:3) &amp; 0.5% Lots</div></div>
+              <div><div class="card-title">Cumulative Net Points Equity Curve</div><div class="card-sub">Trade-by-trade realized points progression</div></div>
+              <span class="tag" id="bias-tag-equity">--</span>
             </div>
-            <pre class="pre-box" id="tg-preview-box">Waiting for live signal plan...</pre>
+            <div class="chart-bias-bar"><span class="chart-bias-metric" id="bias-met-equity">--</span><span class="chart-bias-rule" id="bias-rule-equity"></span></div>
+            <div class="chart-box"><canvas id="canvas-equity" class="chart-canvas" height="230"></canvas></div>
           </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div><div class="card-title">Standard Telegram Signal Format Preview</div><div class="card-sub">Includes HTF Trend, Entry TF, Entry, SL, T1–T3 (1:2–1:3) &amp; 0.5% Lots</div></div>
+          </div>
+          <pre class="pre-box" id="tg-preview-box">Waiting for live signal plan...</pre>
         </div>
 
         <div class="card">
@@ -987,7 +1163,7 @@
             <form id="risk-form" class="grid" style="gap:12px;">
               <div class="field-grid">
                 <div class="field"><label>Trading Capital (INR)</label><input type="number" id="rk-capital" step="1000" min="0" placeholder="e.g. 500000" /></div>
-                <div class="field"><label>Max Risk % (Locked &le; 0.5%)</label><input type="number" id="rk-pct" step="0.05" min="0.1" max="0.5" value="0.5" /></div>
+                <div class="field"><label>Max Risk % (Locked &le; 0.5%)</label><input type="number" id="rk-pct" step="0.05" min="0.1" max="0.5" value="0.5" readonly /></div>
                 <div class="field"><label>Est. Cost / Lot (INR)</label><input type="number" id="rk-cost" step="10" min="0" placeholder="e.g. 120" /></div>
                 <div class="field"><label>Slippage / Unit (Pts)</label><input type="number" id="rk-slip" step="0.5" min="0" placeholder="e.g. 2" /></div>
               </div>
@@ -1023,6 +1199,124 @@
               </thead>
               <tbody id="engines-tbody"></tbody>
             </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 8: E27-E36 SCENARIO INTELLIGENCE, COMPETITION, PAPER SIM & AUDIT -->
+      <section class="view-pane" id="view-scenarios">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">Blueprint Data-Truth Boundaries, Evidence Taxonomy &amp; Original P1–P5 Build Priority</div>
+              <div class="card-sub">Read-only research platform · Zero broker order execution · P1–P5 build order strictly separated from 6 strategy pillars</div>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <span class="tag tag-info" id="sc-quality-badge">QUALITY: --</span>
+              <button class="btn btn-info" id="btn-run-replay-audit">Run Replay &amp; Audit</button>
+            </div>
+          </div>
+          <div class="grid g-5" id="sc-p1p5-grid" style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;"></div>
+          <div class="grid g-5" id="sc-taxonomy-grid" style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-top:10px;"></div>
+        </div>
+
+        <div class="grid g-2">
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">E02 Data Quality &amp; Dependency Gate</div><div class="card-sub">Independent quote &amp; depth age tracking; missing depth/Greeks disable dependents (never zero-fill)</div></div>
+              <span class="tag" id="sc-gate-state">--</span>
+            </div>
+            <div class="grid g-2" id="sc-quality-metrics" style="gap:10px;"></div>
+            <div id="sc-quality-blocked" style="margin-top:10px;font-size:11px;color:var(--text-secondary);"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">E21 Four Independent Research Families</div><div class="card-sub">Sweeps never auto-confirm reversals; conflicts stay TIMEFRAME_CONFLICT / UNRESOLVED</div></div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Family</th><th>State</th><th>Bias</th><th>Evidence &amp; Contradictions</th></tr></thead>
+                <tbody id="sc-families-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div><div class="card-title">E29 / E31 Competing Scenario Hypotheses &amp; E34 Probability Calibration</div><div class="card-sub">Simultaneous scenarios preserved without forcing a winner · Small samples (&lt;10) return UNKNOWN probability</div></div>
+            <span class="tag tag-info" id="sc-competing-count">0 active</span>
+          </div>
+          <div class="grid g-2" id="sc-competing-grid" style="gap:12px;"></div>
+        </div>
+
+        <div class="grid g-2">
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">E35 No-Lookahead &amp; E25 Deterministic Replay Audit</div><div class="card-sub">Verifies dual-run SHA-256 identity, pivot delay and timestamp chronology</div></div>
+              <span class="tag" id="sc-audit-badge">--</span>
+            </div>
+            <div id="sc-replay-summary" class="pre-box">Click "Run Replay &amp; Audit" or await automatic evaluation...</div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">E30 Provisional Discoveries &amp; E32 Regime Transitions</div><div class="card-sub">Unapproved sequences remain PROVISIONAL until holdout validation</div></div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Type / ID</th><th>Pattern / Transition</th><th>Count / State</th><th>Status</th></tr></thead>
+                <tbody id="sc-discovery-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">Phase 14 Chronological Paper Simulation (Research Only)</div>
+              <div class="card-sub">Strictly separates signal_price, reference_entry_price &amp; simulated_fill_price · No backfill · Chronological Train/Validation/Test</div>
+            </div>
+            <div class="seg-group" id="paper-variant-seg">
+              <button class="seg-btn active" data-pv="CLOSE_CONFIRMATION">CLOSE_CONFIRMATION</button>
+              <button class="seg-btn" data-pv="RETEST_ZONE">RETEST_ZONE</button>
+              <button class="seg-btn" data-pv="ZONE_RESPONSE">ZONE_RESPONSE</button>
+            </div>
+          </div>
+          <div class="grid g-4" id="sc-paper-splits" style="gap:10px;margin-bottom:12px;"></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Signal Time</th><th>Split</th><th>Dir</th><th>Signal Price</th><th>Ref Entry</th><th>Sim Fill</th><th>SL / Target</th><th>Outcome</th><th>Net Pts</th></tr>
+              </thead>
+              <tbody id="sc-paper-tbody"></tbody>
+            </table>
+          </div>
+          <div id="sc-paper-assumptions" style="margin-top:10px;font-size:11px;color:var(--text-muted);"></div>
+        </div>
+
+        <div class="grid g-2">
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">E27 Scenario Registry (10 Families + 6 Visual Observations)</div><div class="card-sub">Versioned scenario definitions &amp; screenshot-derived observations (never treated as verified fills)</div></div>
+            </div>
+            <div class="table-wrap" style="max-height:260px;overflow-y:auto;">
+              <table>
+                <thead><tr><th>ID</th><th>Family</th><th>Version</th><th>Status</th><th>Description &amp; Limitations</th></tr></thead>
+                <tbody id="sc-catalogue-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">Phase 15 System Resources, Backup &amp; Redacted Audit Logs</div><div class="card-sub">Measured RAM/CPU, SQLite WAL integrity, timestamped backup &amp; secret-redacted logs</div></div>
+              <button class="btn btn-primary" id="btn-create-backup">Backup SQLite</button>
+            </div>
+            <div class="grid g-2" id="sc-resources-grid" style="gap:8px;margin-bottom:10px;"></div>
+            <div id="sc-logs-box" class="pre-box" style="max-height:170px;overflow-y:auto;">--</div>
           </div>
         </div>
       </section>
@@ -1087,6 +1381,11 @@
     signalsData: null,
     research: null,
     risk: null,
+    scenariosData: null,
+    paperData: null,
+    replayData: null,
+    resourcesData: null,
+    paperVariant: "CLOSE_CONFIRMATION",
     hoverIdx: -1
   };
 
@@ -1097,7 +1396,8 @@
     options: "Options Chain, Open Interest & Greeks",
     crossmarket: "Cross-Market Relative Strength & Volatility",
     signals: "Signal Outcome Ledger & R:R Analytics",
-    engines: "27 Engines, Data Quality & Risk Settings"
+    engines: "27 Engines, Data Quality & Risk Settings",
+    scenarios: "Scenario Intelligence (E27–E36), Paper Evaluation & Audit"
   };
 
   function el(id) { return document.getElementById(id); }
@@ -1157,9 +1457,9 @@
   }
 
   function tagClassForTrend(t) {
-    if (t === "BULLISH" || t === "BUY" || t === "PASS" || t === "CONFIRMED" || t === "TARGET_HIT" || t === "CONNECTED") return "tag-bull";
-    if (t === "BEARISH" || t === "SELL" || t === "FAILED" || t === "SL_HIT" || t === "BLOCKED") return "tag-bear";
-    if (t === "WAIT" || t === "PARTIAL" || t === "PENDING" || t === "NEUTRAL" || t === "TESTED") return "tag-warn";
+    if (t === "BULLISH" || t === "BUY" || t === "PASS" || t === "CONFIRMED" || t === "CONFIRMED-AS-RESEARCH" || t === "HEALTHY" || t === "TARGET_HIT" || t === "CONNECTED" || t === "ACTIVE") return "tag-bull";
+    if (t === "BEARISH" || t === "SELL" || t === "FAILED" || t === "SL_HIT" || t === "BLOCKED" || t === "INVALID" || t === "INVALIDATED" || t === "TIMEFRAME_CONFLICT") return "tag-bear";
+    if (t === "WAIT" || t === "PARTIAL" || t === "PENDING" || t === "NEUTRAL" || t === "TESTED" || t === "WATCH" || t === "CANDIDATE" || t === "DEGRADED" || t === "PROVISIONAL" || t === "UNRESOLVED") return "tag-warn";
     return "";
   }
 
@@ -1249,6 +1549,19 @@
     }
   }
 
+  function setBiasBar(prefix, biasObj, defaultRule) {
+    var tagEl = el("bias-tag-" + prefix);
+    var metEl = el("bias-met-" + prefix);
+    var ruleEl = el("bias-rule-" + prefix);
+    var b = (biasObj && biasObj.bias) || "UNAVAILABLE";
+    if (tagEl) {
+      tagEl.textContent = b;
+      tagEl.className = "tag " + tagClassForTrend(b);
+    }
+    if (metEl) metEl.textContent = (biasObj && biasObj.metric) || "--";
+    if (ruleEl) ruleEl.textContent = (biasObj && biasObj.rule) || defaultRule || "";
+  }
+
   function renderOverview() {
     var dec = (state.decisions && state.decisions[state.sym]) || (state.analytics && state.analytics.decision);
     var an = state.analytics || {};
@@ -1297,7 +1610,106 @@
           + '<td style="color:var(--text-secondary);">' + esc(p.summary) + '</td>'
           + '</tr>';
       }).join("");
+
+      // Decision Priority Flow (P1 -> P6)
+      var flowMeta = [
+        { num: "PRIORITY 1 (GATE)", title: "HTF Macro Filter (30m–1W)", rule: "Majority 30m/1h/1D/1W trend must be NEUTRAL or match direction.", idx: 3 },
+        { num: "PRIORITY 2 (REQ)", title: "15m Sweep + CHoCH", rule: "Mandatory: SSL Sweep + Bull CHoCH (BUY) or BSL Sweep + Bear CHoCH (SELL).", idx: 0 },
+        { num: "PRIORITY 3 (REQ)", title: "5m Displacement (>1.5×ATR)", rule: "Mandatory: At least 1 bar in last 6 bars has Range > 1.5× ATR20.", idx: 1 },
+        { num: "PRIORITY 4 (SETUP)", title: "3m/5m Zone Retest", rule: "Price inside/near open FVG or OB (-0.2%/+0.3%). LTF vote >= 2/3.", idx: 2 },
+        { num: "PRIORITY 5 (BOOST)", title: "Futures OI + Options PCR", rule: "OI Regime, Depth Imbalance ±12%, OI PCR >=1.15 / <=0.85 boost score.", idx: 4 },
+        { num: "PRIORITY 6 (FINAL)", title: "R:R >= 1:2 & Live Tick", rule: "Live Open + WS Connected + R:R >= 2.0 + 0.5% risk sizing.", idx: 5 }
+      ];
+      el("decision-flow-grid").innerHTML = flowMeta.map(function (fm) {
+        var p = pillars[fm.idx] || { status: "PENDING", bias: "NEUTRAL", summary: "--" };
+        var pass = p.status === "CONFIRMED";
+        var fail = p.status === "BLOCKED" || p.status === "FAILED";
+        var cls = pass ? "pass" : fail ? "fail" : "";
+        return '<div class="flow-step ' + cls + '">'
+          + '<div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">'
+          + '<span class="flow-step-num">' + fm.num + '</span>'
+          + '<span class="tag ' + tagClassForTrend(p.status) + '">' + esc(p.status) + '</span>'
+          + '</div>'
+          + '<div class="flow-step-title">' + fm.title + '</div>'
+          + '<div><span class="tag ' + tagClassForTrend(p.bias) + '">' + esc(p.bias) + '</span></div>'
+          + '<div class="flow-step-rule">' + fm.rule + '</div>'
+          + '<div class="flow-step-rule" style="color:var(--text-secondary);">' + esc(p.summary) + '</div>'
+          + '</div>';
+      }).join("");
     }
+
+    // 17-Chart Mathematical Bias Consensus Matrix
+    var cb = an.chart_biases || {};
+    var biasItems = [
+      { key: "smc_structure", lbl: "SMC Structure" },
+      { key: "dealing_range", lbl: "Dealing Range" },
+      { key: "displacement", lbl: "Displacement" },
+      { key: "opening_range", lbl: "Opening Range" },
+      { key: "vwap", lbl: "Futures VWAP" },
+      { key: "volume_profile", lbl: "Vol Profile" },
+      { key: "cvd", lbl: "CVD Proxy" },
+      { key: "depth", lbl: "Order Depth" },
+      { key: "oi_regime", lbl: "Fut OI Regime" },
+      { key: "basis", lbl: "Spot-Fut Basis" },
+      { key: "microstructure", lbl: "Micro Spread" },
+      { key: "oi_pcr", lbl: "Options OI PCR" },
+      { key: "vol_pcr", lbl: "Options Vol PCR" },
+      { key: "iv_skew", lbl: "IV Skew" },
+      { key: "greeks", lbl: "ATM Greeks" },
+      { key: "relative_strength", lbl: "BNF-NIFTY RS" },
+      { key: "volatility", lbl: "Vol Regime" }
+    ];
+    var cntBull = 0, cntBear = 0, cntNeut = 0, cntUnav = 0;
+    biasItems.forEach(function (it) {
+      var b = (cb[it.key] && cb[it.key].bias) || "UNAVAILABLE";
+      if (b === "BULLISH") cntBull++;
+      else if (b === "BEARISH") cntBear++;
+      else if (b === "NEUTRAL") cntNeut++;
+      else cntUnav++;
+    });
+    var consEl = el("ov-consensus-summary");
+    consEl.textContent = cntBull + " Bull · " + cntBear + " Bear · " + cntNeut + " Neutral" + (cntUnav ? " · " + cntUnav + " N/A" : "");
+    consEl.className = "tag " + (cntBull > cntBear + 2 ? "tag-bull" : cntBear > cntBull + 2 ? "tag-bear" : "tag-info");
+
+    var cm = setupCanvas(el("canvas-bias-matrix"), 190);
+    var ctxM = cm.ctx, wM = cm.w, hM = cm.h;
+    ctxM.fillStyle = "#0b111a"; ctxM.fillRect(0, 0, wM, hM);
+    var cols = 6;
+    var rowsCnt = Math.ceil(biasItems.length / cols);
+    var padM = 10;
+    var cellW = (wM - padM * (cols + 1)) / cols;
+    var cellH = (hM - padM * (rowsCnt + 1)) / rowsCnt;
+    biasItems.forEach(function (it, idx) {
+      var r = Math.floor(idx / cols), c = idx % cols;
+      var x = padM + c * (cellW + padM);
+      var y = padM + r * (cellH + padM);
+      var obj = cb[it.key] || { bias: "UNAVAILABLE", metric: "--" };
+      var b = obj.bias || "UNAVAILABLE";
+      var fill = b === "BULLISH" ? "rgba(52, 211, 153, 0.14)" : b === "BEARISH" ? "rgba(248, 113, 113, 0.14)" : b === "NEUTRAL" ? "rgba(251, 191, 36, 0.12)" : "rgba(100, 116, 139, 0.10)";
+      var brd = b === "BULLISH" ? "#34d399" : b === "BEARISH" ? "#f87171" : b === "NEUTRAL" ? "#fbbf24" : "#334155";
+      ctxM.fillStyle = fill;
+      ctxM.strokeStyle = brd;
+      ctxM.lineWidth = 1;
+      ctxM.fillRect(x, y, cellW, cellH);
+      ctxM.strokeRect(x, y, cellW, cellH);
+
+      ctxM.fillStyle = "#e2e8f0";
+      ctxM.font = "600 10px 'DM Sans', sans-serif";
+      ctxM.textAlign = "left";
+      ctxM.fillText(it.lbl, x + 7, y + 15);
+
+      ctxM.fillStyle = brd;
+      ctxM.font = "700 10px 'JetBrains Mono', monospace";
+      ctxM.textAlign = "right";
+      ctxM.fillText(b === "UNAVAILABLE" ? "N/A" : b, x + cellW - 7, y + 15);
+
+      ctxM.fillStyle = "#94a3b8";
+      ctxM.font = "10px 'JetBrains Mono', monospace";
+      ctxM.textAlign = "left";
+      var metTxt = String(obj.metric || "--");
+      if (metTxt.length > 26) metTxt = metTxt.slice(0, 25) + "…";
+      ctxM.fillText(metTxt, x + 7, y + cellH - 10);
+    });
 
     el("tel-spot").textContent = an.spot_ltp != null ? fmtNum(an.spot_ltp, 2) : "--";
     el("tel-fut").textContent = an.futures_ltp != null ? fmtNum(an.futures_ltp, 2) : "--";
@@ -1347,6 +1759,8 @@
   }
 
   function drawCandleChart() {
+    var cb = (state.analytics && state.analytics.chart_biases) || {};
+    setBiasBar("smc", cb.smc_structure, "Bullish if Score >= +2; Bearish if <= -2; Neutral -1..+1");
     var canvas = el("canvas-candles");
     var s = setupCanvas(canvas, 440);
     var ctx = s.ctx, w = s.w, h = s.h;
@@ -1562,10 +1976,140 @@
     }).join("") || '<tr><td colspan="4" style="color:var(--text-muted);">No active FVG or Order Block zones yet.</td></tr>';
   }
 
+  function renderStructureSubCharts() {
+    var an = state.analytics || {};
+    var st = an.structure || {};
+    var cb = an.chart_biases || {};
+    setBiasBar("range", cb.dealing_range, "Bullish Discount <= 45%; Bearish Premium >= 55%; Neutral 45–55%");
+    setBiasBar("disp", cb.displacement, "Bullish/Bearish if Range > 1.5x ATR20; else Neutral");
+    setBiasBar("or", cb.opening_range, "Bullish > ORH; Bearish < ORL; Inside Neutral");
+
+    // 1. Dealing Range % Oscillator
+    var rSeries = Array.isArray(st.range_series) ? st.range_series : [];
+    var cr = setupCanvas(el("canvas-range"), 220);
+    if (!rSeries.length) {
+      drawEmptyCanvas(cr.ctx, cr.w, cr.h, "Awaiting bars for Dealing Range oscillator.");
+    } else {
+      var ctxR = cr.ctx, wR = cr.w, hR = cr.h;
+      ctxR.fillStyle = "#0b111a"; ctxR.fillRect(0, 0, wR, hR);
+      var pR = { t: 16, r: 44, b: 22, l: 12 };
+      var plotHR = hR - pR.t - pR.b;
+      function yR(pct) { return pR.t + ((100 - Math.max(0, Math.min(100, pct))) / 100) * plotHR; }
+      // Shaded Bearish Premium (>=55%) & Bullish Discount (<=45%)
+      ctxR.fillStyle = "rgba(248, 113, 113, 0.10)";
+      ctxR.fillRect(pR.l, yR(100), wR - pR.l - pR.r, yR(55) - yR(100));
+      ctxR.fillStyle = "rgba(52, 211, 153, 0.10)";
+      ctxR.fillRect(pR.l, yR(45), wR - pR.l - pR.r, yR(0) - yR(45));
+      // 50% Equilibrium line
+      ctxR.strokeStyle = "rgba(148, 163, 184, 0.5)"; ctxR.setLineDash([4, 3]);
+      ctxR.beginPath(); ctxR.moveTo(pR.l, yR(50)); ctxR.lineTo(wR - pR.r, yR(50)); ctxR.stroke();
+      ctxR.setLineDash([]);
+      ctxR.fillStyle = "#64748b"; ctxR.font = "10px 'JetBrains Mono', monospace"; ctxR.textAlign = "left";
+      ctxR.fillText("100%", wR - pR.r + 4, yR(100) + 4);
+      ctxR.fillText("50%", wR - pR.r + 4, yR(50) + 4);
+      ctxR.fillText("0%", wR - pR.r + 4, yR(0) + 3);
+      ctxR.fillStyle = "#f87171"; ctxR.fillText("PREMIUM (Bearish)", 16, yR(92));
+      ctxR.fillStyle = "#34d399"; ctxR.fillText("DISCOUNT (Bullish)", 16, yR(8));
+
+      ctxR.strokeStyle = "#38bdf8"; ctxR.lineWidth = 2; ctxR.beginPath();
+      rSeries.forEach(function (pt, idx) {
+        var x = pR.l + (idx / Math.max(1, rSeries.length - 1)) * (wR - pR.l - pR.r);
+        var y = yR(pt.pos_pct);
+        if (idx === 0) ctxR.moveTo(x, y); else ctxR.lineTo(x, y);
+      });
+      ctxR.stroke();
+    }
+
+    // 2. Displacement Expansion (Range / ATR20)
+    var dSeries = Array.isArray(st.displacement_series) ? st.displacement_series : [];
+    var cd = setupCanvas(el("canvas-displacement"), 220);
+    if (!dSeries.length) {
+      drawEmptyCanvas(cd.ctx, cd.w, cd.h, "Awaiting bars for Displacement vs 1.5x ATR20.");
+    } else {
+      var ctxD = cd.ctx, wD = cd.w, hD = cd.h;
+      ctxD.fillStyle = "#0b111a"; ctxD.fillRect(0, 0, wD, hD);
+      var pD = { t: 18, r: 42, b: 22, l: 12 };
+      var maxRat = Math.max(2.2, Math.max.apply(null, dSeries.map(function (d) { return d.ratio || 0; })));
+      var plotHD = hD - pD.t - pD.b;
+      var slotD = (wD - pD.l - pD.r) / dSeries.length;
+      function yD(v) { return pD.t + ((maxRat - v) / maxRat) * plotHD; }
+      dSeries.forEach(function (d, idx) {
+        var x = pD.l + idx * slotD + slotD * 0.15;
+        var bw = Math.max(2, slotD * 0.7);
+        var yTop = yD(d.ratio);
+        ctxD.fillStyle = d.is_displacement ? (d.dir > 0 ? "#34d399" : "#f87171") : "#475569";
+        ctxD.fillRect(x, yTop, bw, Math.max(1, hD - pD.b - yTop));
+      });
+      var yThr = yD(1.5);
+      ctxD.strokeStyle = "#fbbf24"; ctxD.setLineDash([4, 3]);
+      ctxD.beginPath(); ctxD.moveTo(pD.l, yThr); ctxD.lineTo(wD - pD.r, yThr); ctxD.stroke();
+      ctxD.setLineDash([]);
+      ctxD.fillStyle = "#fbbf24"; ctxD.font = "10px 'JetBrains Mono', monospace"; ctxD.textAlign = "left";
+      ctxD.fillText("1.5x", wD - pD.r + 4, yThr + 3);
+      ctxD.fillText("Institutional >1.5x ATR", 14, 14);
+    }
+
+    // 3. Opening Range (09:15-09:30) & Gap Price Ladder
+    var orInfo = st.opening_range || {};
+    var co = setupCanvas(el("canvas-or"), 220);
+    var refLtp = an.futures_ltp || an.spot_ltp || (rSeries.length ? rSeries[rSeries.length - 1].close : null);
+    if (orInfo.or_high == null || orInfo.or_low == null || refLtp == null) {
+      drawEmptyCanvas(co.ctx, co.w, co.h, "Sync intraday (3m/5m/15m) bars to plot 09:15–09:30 OR.");
+    } else {
+      var ctxO = co.ctx, wO = co.w, hO = co.h;
+      ctxO.fillStyle = "#0b111a"; ctxO.fillRect(0, 0, wO, hO);
+      var lvls = [orInfo.or_high, orInfo.or_low, refLtp];
+      if (orInfo.day_high != null) lvls.push(orInfo.day_high);
+      if (orInfo.day_low != null) lvls.push(orInfo.day_low);
+      if (orInfo.prev_close != null) lvls.push(orInfo.prev_close);
+      var mnO = Math.min.apply(null, lvls), mxO = Math.max.apply(null, lvls);
+      if (mxO <= mnO) mxO = mnO + 20;
+      var padO = (mxO - mnO) * 0.16;
+      mnO -= padO; mxO += padO;
+      var pO = { t: 16, r: 90, b: 18, l: 14 };
+      function yO(v) { return pO.t + ((mxO - v) / (mxO - mnO)) * (hO - pO.t - pO.b); }
+      // Shaded Bullish breakout above ORH, Bearish breakdown below ORL
+      ctxO.fillStyle = "rgba(52, 211, 153, 0.08)";
+      ctxO.fillRect(pO.l, pO.t, wO - pO.l - pO.r, Math.max(0, yO(orInfo.or_high) - pO.t));
+      ctxO.fillStyle = "rgba(248, 113, 113, 0.08)";
+      ctxO.fillRect(pO.l, yO(orInfo.or_low), wO - pO.l - pO.r, Math.max(0, hO - pO.b - yO(orInfo.or_low)));
+      ctxO.fillStyle = "rgba(251, 191, 36, 0.09)";
+      ctxO.fillRect(pO.l, yO(orInfo.or_high), wO - pO.l - pO.r, Math.max(2, yO(orInfo.or_low) - yO(orInfo.or_high)));
+
+      var linesO = [
+        { lbl: "DAY HI", val: orInfo.day_high, col: "#94a3b8", dash: [2, 2] },
+        { lbl: "OR HIGH", val: orInfo.or_high, col: "#34d399", dash: [] },
+        { lbl: "OR LOW", val: orInfo.or_low, col: "#f87171", dash: [] },
+        { lbl: "DAY LO", val: orInfo.day_low, col: "#94a3b8", dash: [2, 2] },
+        { lbl: "PREV CL", val: orInfo.prev_close, col: "#fbbf24", dash: [4, 3] },
+        { lbl: "LTP", val: refLtp, col: "#38bdf8", dash: [] }
+      ];
+      ctxO.font = "10px 'JetBrains Mono', monospace";
+      linesO.forEach(function (ln) {
+        if (ln.val == null) return;
+        var ly = yO(ln.val);
+        ctxO.strokeStyle = ln.col; ctxO.lineWidth = ln.lbl === "LTP" ? 2 : 1.3;
+        ctxO.setLineDash(ln.dash);
+        ctxO.beginPath(); ctxO.moveTo(pO.l, ly); ctxO.lineTo(wO - pO.r, ly); ctxO.stroke();
+        ctxO.setLineDash([]);
+        ctxO.fillStyle = ln.col; ctxO.textAlign = "left";
+        ctxO.fillText(ln.lbl + " " + fmtNum(ln.val, 1), wO - pO.r + 5, ly + 3);
+      });
+    }
+  }
+
   function renderFuturesView() {
     var an = state.analytics || {};
     var ff = an.futures_flow || {};
     var vp = ff.volume_profile || {};
+    var cb = an.chart_biases || {};
+    setBiasBar("vwap", cb.vwap, "Bullish if Price > VWAP +0.05%; Bearish < -0.05%; Else Neutral");
+    setBiasBar("vp", cb.volume_profile, "Bullish > VAH; Bearish < VAL; Inside Value Area Neutral");
+    setBiasBar("cvd", cb.cvd, "Bullish if 5-bar CVD Slope > 0; Bearish < 0");
+    setBiasBar("depth", cb.depth, "Bullish if Bid-Ask Imbalance > +12%; Bearish < -12%");
+    setBiasBar("oi-fut", cb.oi_regime, "Bullish: Long Buildup/Short Covering; Bearish: Short Buildup/Unwinding");
+    setBiasBar("basis", cb.basis, "Bullish if Basis > +0.15%; Bearish < 0%; 0–0.15% Neutral");
+    setBiasBar("micro", cb.microstructure, "Bullish if Spread <= 0.05% & Imb > +12%; Bearish < -12%");
     el("fut-vwap").textContent = ff.vwap != null ? fmtNum(ff.vwap, 2) : "--";
     el("fut-cvd").textContent = ff.cvd != null ? ((ff.cvd >= 0 ? "+" : "") + fmtInt(ff.cvd)) : "--";
     el("fut-cvd").style.color = ff.cvd > 0 ? "var(--bull)" : ff.cvd < 0 ? "var(--bear)" : "var(--text-primary)";
@@ -1667,11 +2211,120 @@
       }).join("") + '</div>';
       dBox.innerHTML = bidHtml + askHtml;
     }
+
+    // Draw Futures Price + Open Interest Regime Chart
+    var oiSer = Array.isArray(ff.oi_series) ? ff.oi_series : [];
+    var c4 = setupCanvas(el("canvas-oi-fut"), 240);
+    if (oiSer.length < 2) {
+      drawEmptyCanvas(c4.ctx, c4.w, c4.h, "Connect live Angel One Futures stream to track Price + OI Regime.");
+    } else {
+      var ctx4 = c4.ctx, w4 = c4.w, h4 = c4.h;
+      ctx4.fillStyle = "#0b111a"; ctx4.fillRect(0, 0, w4, h4);
+      var p4 = { t: 22, r: 58, b: 22, l: 12 };
+      var ps = oiSer.map(function (x) { return x.price; });
+      var ois = oiSer.map(function (x) { return x.oi; });
+      var mnP = Math.min.apply(null, ps), mxP = Math.max.apply(null, ps);
+      if (mxP <= mnP) mxP = mnP + 5;
+      var mnO = Math.min.apply(null, ois), mxO = Math.max.apply(null, ois);
+      if (mxO <= mnO) mxO = mnO + 100;
+      ctx4.strokeStyle = "#38bdf8"; ctx4.lineWidth = 1.8; ctx4.beginPath();
+      oiSer.forEach(function (pt, i) {
+        var x = p4.l + (i / (oiSer.length - 1)) * (w4 - p4.l - p4.r);
+        var y = p4.t + ((mxP - pt.price) / (mxP - mnP)) * (h4 - p4.t - p4.b);
+        if (i === 0) ctx4.moveTo(x, y); else ctx4.lineTo(x, y);
+      });
+      ctx4.stroke();
+      ctx4.strokeStyle = "#fbbf24"; ctx4.lineWidth = 1.6; ctx4.setLineDash([4, 3]); ctx4.beginPath();
+      oiSer.forEach(function (pt, i) {
+        var x = p4.l + (i / (oiSer.length - 1)) * (w4 - p4.l - p4.r);
+        var y = p4.t + ((mxO - pt.oi) / (mxO - mnO)) * (h4 - p4.t - p4.b);
+        if (i === 0) ctx4.moveTo(x, y); else ctx4.lineTo(x, y);
+      });
+      ctx4.stroke(); ctx4.setLineDash([]);
+      ctx4.font = "10px 'JetBrains Mono', monospace"; ctx4.textAlign = "left";
+      ctx4.fillStyle = "#38bdf8"; ctx4.fillText("Fut Price", 14, 14);
+      ctx4.fillStyle = "#fbbf24"; ctx4.fillText("Open Interest", 92, 14);
+      ctx4.fillStyle = "#94a3b8";
+      ctx4.fillText(fmtNum(mxP, 1), w4 - p4.r + 4, p4.t + 6);
+      ctx4.fillText(fmtNum(mnP, 1), w4 - p4.r + 4, h4 - p4.b);
+    }
+
+    // Draw Spot-Futures Basis Chart
+    var bSer = Array.isArray(ff.basis_series) ? ff.basis_series : [];
+    var c5 = setupCanvas(el("canvas-basis"), 240);
+    if (!bSer.length) {
+      drawEmptyCanvas(c5.ctx, c5.w, c5.h, "Sync both Spot & Futures candles to plot Spot–Futures Basis.");
+    } else {
+      var ctx5 = c5.ctx, w5 = c5.w, h5 = c5.h;
+      ctx5.fillStyle = "#0b111a"; ctx5.fillRect(0, 0, w5, h5);
+      var p5 = { t: 20, r: 54, b: 22, l: 12 };
+      var bs = bSer.map(function (x) { return x.basis; });
+      var mnB = Math.min(0, Math.min.apply(null, bs)), mxB = Math.max(5, Math.max.apply(null, bs));
+      if (mxB <= mnB) mxB = mnB + 10;
+      function yB(v) { return p5.t + ((mxB - v) / (mxB - mnB)) * (h5 - p5.t - p5.b); }
+      var y0 = yB(0);
+      ctx5.strokeStyle = "#475569"; ctx5.setLineDash([3, 3]);
+      ctx5.beginPath(); ctx5.moveTo(p5.l, y0); ctx5.lineTo(w5 - p5.r, y0); ctx5.stroke();
+      ctx5.setLineDash([]);
+      ctx5.strokeStyle = "#34d399"; ctx5.lineWidth = 1.8; ctx5.beginPath();
+      bSer.forEach(function (pt, i) {
+        var x = p5.l + (i / Math.max(1, bSer.length - 1)) * (w5 - p5.l - p5.r);
+        var y = yB(pt.basis);
+        if (i === 0) ctx5.moveTo(x, y); else ctx5.lineTo(x, y);
+      });
+      ctx5.stroke();
+      ctx5.font = "10px 'JetBrains Mono', monospace"; ctx5.textAlign = "left";
+      ctx5.fillStyle = "#34d399"; ctx5.fillText("Basis (Fut - Spot)", 14, 14);
+      ctx5.fillStyle = "#94a3b8";
+      ctx5.fillText("+" + fmtNum(mxB, 1), w5 - p5.r + 4, p5.t + 6);
+      ctx5.fillText("0.0", w5 - p5.r + 4, y0 + 3);
+      if (an.calendar_spread != null) {
+        ctx5.fillStyle = "#fbbf24";
+        ctx5.fillText("Cal Spread: " + (an.calendar_spread >= 0 ? "+" : "") + fmtNum(an.calendar_spread, 1), 160, 14);
+      }
+    }
+
+    // Draw Microstructure Spread & Imbalance Chart
+    var mSer = Array.isArray(ff.microstructure_series) ? ff.microstructure_series : [];
+    var c6 = setupCanvas(el("canvas-micro"), 210);
+    if (!mSer.length) {
+      drawEmptyCanvas(c6.ctx, c6.w, c6.h, "Connect live Mode 3 WebSocket to record Bid-Ask Spread & Imbalance.");
+    } else {
+      var ctx6 = c6.ctx, w6 = c6.w, h6 = c6.h;
+      ctx6.fillStyle = "#0b111a"; ctx6.fillRect(0, 0, w6, h6);
+      var p6 = { t: 20, r: 52, b: 20, l: 12 };
+      var plotH6 = h6 - p6.t - p6.b;
+      function yImb(v) { return p6.t + ((1 - Math.max(-1, Math.min(1, v))) / 2) * plotH6; }
+      ctx6.strokeStyle = "rgba(148,163,184,0.35)"; ctx6.setLineDash([3, 3]);
+      ctx6.beginPath(); ctx6.moveTo(p6.l, yImb(0)); ctx6.lineTo(w6 - p6.r, yImb(0)); ctx6.stroke();
+      ctx6.strokeStyle = "rgba(52,211,153,0.4)";
+      ctx6.beginPath(); ctx6.moveTo(p6.l, yImb(0.12)); ctx6.lineTo(w6 - p6.r, yImb(0.12)); ctx6.stroke();
+      ctx6.strokeStyle = "rgba(248,113,113,0.4)";
+      ctx6.beginPath(); ctx6.moveTo(p6.l, yImb(-0.12)); ctx6.lineTo(w6 - p6.r, yImb(-0.12)); ctx6.stroke();
+      ctx6.setLineDash([]);
+      var slot6 = (w6 - p6.l - p6.r) / mSer.length;
+      mSer.forEach(function (pt, i) {
+        var x = p6.l + i * slot6 + slot6 * 0.2;
+        var bw = Math.max(2, slot6 * 0.6);
+        var ym = yImb(pt.imbalance), yz = yImb(0);
+        ctx6.fillStyle = pt.imbalance > 0.12 ? "#34d399" : pt.imbalance < -0.12 ? "#f87171" : "#64748b";
+        ctx6.fillRect(x, Math.min(ym, yz), bw, Math.max(2, Math.abs(ym - yz)));
+      });
+      ctx6.font = "10px 'JetBrains Mono', monospace"; ctx6.textAlign = "left";
+      ctx6.fillStyle = "#34d399"; ctx6.fillText("+12% Bull", w6 - p6.r + 4, yImb(0.12) + 3);
+      ctx6.fillStyle = "#f87171"; ctx6.fillText("-12% Bear", w6 - p6.r + 4, yImb(-0.12) + 3);
+      ctx6.fillStyle = "#38bdf8"; ctx6.fillText("Latest Spread: " + fmtNum(mSer[mSer.length - 1].spread, 2) + " pts", 14, 14);
+    }
   }
 
   function renderOptionsView() {
     var opt = (state.analytics && state.analytics.options) || {};
     var chain = Array.isArray(opt.chain) ? opt.chain : [];
+    var cb = (state.analytics && state.analytics.chart_biases) || {};
+    setBiasBar("oipcr", cb.oi_pcr, "Bullish if OI PCR >= 1.15; Bearish <= 0.85; 0.85–1.15 Neutral");
+    setBiasBar("volpcr", cb.vol_pcr, "Bullish if Vol PCR >= 1.15; Bearish <= 0.85; 0.85–1.15 Neutral");
+    setBiasBar("ivskew", cb.iv_skew, "Bearish if PE IV - CE IV > +2%; Bullish < -2%; ±2% Neutral");
+    setBiasBar("greeks", cb.greeks, "Bullish if Net ATM Delta > +0.10; Bearish < -0.10; ±0.10 Neutral");
     el("opt-oi-pcr").textContent = opt.oi_pcr != null ? fmtNum(opt.oi_pcr, 2) : "--";
     el("opt-tot-oi").textContent = "CE: " + fmtInt(opt.total_ce_oi || 0) + " · PE: " + fmtInt(opt.total_pe_oi || 0);
     el("opt-vol-pcr").textContent = opt.vol_pcr != null ? fmtNum(opt.vol_pcr, 2) : "--";
@@ -1740,6 +2393,80 @@
       ctx2.fillStyle = "#34d399"; ctx2.fillText("PE IV%", 80, 14);
     }
 
+    // Strike-wise CE vs PE Volume Chart
+    var cVol = setupCanvas(el("canvas-opt-vol"), 250);
+    if (!chain.length) {
+      drawEmptyCanvas(cVol.ctx, cVol.w, cVol.h, "Connect Angel One to plot strike-wise CE/PE Volume.");
+    } else {
+      var ctxV = cVol.ctx, wV = cVol.w, hV = cVol.h;
+      ctxV.fillStyle = "#0b111a"; ctxV.fillRect(0, 0, wV, hV);
+      var maxVol = Math.max(1, Math.max.apply(null, chain.flatMap(function (r) { return [r.ce_vol || 0, r.pe_vol || 0]; })));
+      var pV = { t: 24, r: 16, b: 30, l: 16 };
+      var slotV = (wV - pV.l - pV.r) / chain.length;
+      var bwV = Math.max(3, slotV * 0.36);
+      chain.forEach(function (r, idx) {
+        var cx = pV.l + idx * slotV + slotV / 2;
+        var ceH = ((r.ce_vol || 0) / maxVol) * (hV - pV.t - pV.b);
+        var peH = ((r.pe_vol || 0) / maxVol) * (hV - pV.t - pV.b);
+        ctxV.fillStyle = "#f87171";
+        ctxV.fillRect(cx - bwV - 1, hV - pV.b - ceH, bwV, ceH);
+        ctxV.fillStyle = "#34d399";
+        ctxV.fillRect(cx + 1, hV - pV.b - peH, bwV, peH);
+        if (idx % Math.max(1, Math.floor(chain.length / 8)) === 0 || r.strike === opt.atm_strike) {
+          ctxV.fillStyle = r.strike === opt.atm_strike ? "#38bdf8" : "#64748b";
+          ctxV.font = "10px 'JetBrains Mono', monospace"; ctxV.textAlign = "center";
+          ctxV.fillText(String(r.strike), cx, hV - 10);
+        }
+      });
+      ctxV.font = "10px 'JetBrains Mono', monospace"; ctxV.textAlign = "left";
+      ctxV.fillStyle = "#f87171"; ctxV.fillText("CE Vol", 16, 15);
+      ctxV.fillStyle = "#34d399"; ctxV.fillText("PE Vol", 72, 15);
+    }
+
+    // Greeks Exposure Chart (CE Delta, PE Delta, Gamma)
+    var cGrk = setupCanvas(el("canvas-greeks"), 250);
+    var gRows = chain.filter(function (r) { return r.ce_delta != null || r.pe_delta != null || r.ce_gamma != null; });
+    if (!gRows.length) {
+      drawEmptyCanvas(cGrk.ctx, cGrk.w, cGrk.h, "Click Refresh Greeks to plot CE/PE Delta & Gamma across strikes.");
+    } else {
+      var ctxG = cGrk.ctx, wG = cGrk.w, hG = cGrk.h;
+      ctxG.fillStyle = "#0b111a"; ctxG.fillRect(0, 0, wG, hG);
+      var pG = { t: 22, r: 44, b: 26, l: 16 };
+      var plotHG = hG - pG.t - pG.b;
+      function yDel(d) { return pG.t + ((1 - Math.max(-1, Math.min(1, d))) / 2) * plotHG; }
+      ctxG.strokeStyle = "#192434"; ctxG.beginPath(); ctxG.moveTo(pG.l, yDel(0)); ctxG.lineTo(wG - pG.r, yDel(0)); ctxG.stroke();
+      var maxGam = Math.max(0.0001, Math.max.apply(null, gRows.map(function (r) { return Math.max(r.ce_gamma || 0, r.pe_gamma || 0); })));
+      var slotG = (wG - pG.l - pG.r) / gRows.length;
+      gRows.forEach(function (r, i) {
+        var gx = pG.l + (i / Math.max(1, gRows.length - 1)) * (wG - pG.l - pG.r);
+        var gam = Math.max(r.ce_gamma || 0, r.pe_gamma || 0);
+        var gh = (gam / maxGam) * (plotHG * 0.45);
+        ctxG.fillStyle = "rgba(251, 191, 36, 0.25)";
+        ctxG.fillRect(gx - Math.max(3, slotG * 0.25), hG - pG.b - gh, Math.max(6, slotG * 0.5), gh);
+      });
+      function drawGLine(key, col) {
+        ctxG.strokeStyle = col; ctxG.lineWidth = 1.8; ctxG.beginPath();
+        var started = false;
+        gRows.forEach(function (r, idx) {
+          if (r[key] == null) return;
+          var x = pG.l + (idx / Math.max(1, gRows.length - 1)) * (wG - pG.l - pG.r);
+          var y = yDel(r[key]);
+          if (!started) { ctxG.moveTo(x, y); started = true; } else { ctxG.lineTo(x, y); }
+        });
+        ctxG.stroke();
+      }
+      drawGLine("ce_delta", "#34d399");
+      drawGLine("pe_delta", "#f87171");
+      ctxG.font = "10px 'JetBrains Mono', monospace"; ctxG.textAlign = "left";
+      ctxG.fillStyle = "#34d399"; ctxG.fillText("CE Δ (+)", 16, 14);
+      ctxG.fillStyle = "#f87171"; ctxG.fillText("PE Δ (-)", 84, 14);
+      ctxG.fillStyle = "#fbbf24"; ctxG.fillText("Gamma Bars", 152, 14);
+      ctxG.fillStyle = "#94a3b8";
+      ctxG.fillText("+1.0", wG - pG.r + 4, pG.t + 6);
+      ctxG.fillText(" 0.0", wG - pG.r + 4, yDel(0) + 3);
+      ctxG.fillText("-1.0", wG - pG.r + 4, hG - pG.b);
+    }
+
     el("opt-chain-tbody").innerHTML = chain.map(function (r) {
       var isAtm = r.strike === opt.atm_strike;
       return '<tr class="' + (isAtm ? "atm-row" : "") + '">'
@@ -1762,6 +2489,9 @@
     var an = state.analytics || {};
     var vol = an.volatility || {};
     var cm = an.cross_market || {};
+    var cb = an.chart_biases || {};
+    setBiasBar("rs", cb.relative_strength, "Bullish if both > +0.15% or RS > +0.35%; Bearish < -0.15% or RS < -0.35%");
+    setBiasBar("vol", cb.volatility, "Bearish Stress if VIX > 18 or IV-RV > +3%; Bullish Calm if VIX < 14");
     el("vol-atr").textContent = vol.atr != null ? (fmtNum(vol.atr, 2) + " pts") : "--";
     el("vol-rv").textContent = vol.realized_vol_pct != null ? (fmtNum(vol.realized_vol_pct, 2) + "%") : "--";
     el("vol-spread").textContent = vol.iv_rv_spread != null ? ((vol.iv_rv_spread >= 0 ? "+" : "") + fmtNum(vol.iv_rv_spread, 2) + "%") : "--";
@@ -1769,29 +2499,57 @@
     el("cm-rs").textContent = cm.relative_strength_diff != null ? ((cm.relative_strength_diff >= 0 ? "+" : "") + fmtNum(cm.relative_strength_diff, 2) + "%") : "--";
     el("cm-rs-note").textContent = "BNF: " + (cm.banknifty_day_pct != null ? fmtNum(cm.banknifty_day_pct, 2) + "%" : "--") + " · NIFTY: " + (cm.nifty_day_pct != null ? fmtNum(cm.nifty_day_pct, 2) + "%" : "--");
 
-    var c = setupCanvas(el("canvas-cm"), 270);
-    var items = [
+    // 1. Cross-Market Relative Strength Chart (0% centered)
+    var cRs = setupCanvas(el("canvas-cm-rs"), 250);
+    var rsItems = [
       { label: "BNF Daily %", val: cm.banknifty_day_pct || 0 },
       { label: "NIFTY Daily %", val: cm.nifty_day_pct || 0 },
-      { label: "Realized Vol %", val: vol.realized_vol_pct || 0 },
-      { label: "ATM IV %", val: vol.atm_iv || 0 },
-      { label: "India VIX", val: an.india_vix || 0 }
+      { label: "RS Spread %", val: cm.relative_strength_diff || 0 }
     ];
-    var ctx = c.ctx, w = c.w, h = c.h;
-    ctx.fillStyle = "#0b111a"; ctx.fillRect(0, 0, w, h);
-    var maxV = Math.max(5, Math.max.apply(null, items.map(function (x) { return Math.abs(x.val); })));
-    var step = (w - 40) / items.length;
-    var baseY = h - 38;
-    items.forEach(function (it, i) {
-      var x = 20 + i * step + step * 0.25;
-      var bw = step * 0.5;
-      var bh = (Math.abs(it.val) / maxV) * (h - 74);
-      ctx.fillStyle = it.val >= 0 ? "#38bdf8" : "#f87171";
-      ctx.fillRect(x, baseY - bh, bw, bh);
-      ctx.fillStyle = "#f1f5f9"; ctx.font = "11px 'JetBrains Mono', monospace"; ctx.textAlign = "center";
-      ctx.fillText(fmtNum(it.val, 2), x + bw / 2, baseY - bh - 6);
-      ctx.fillStyle = "#94a3b8"; ctx.font = "10px 'DM Sans', sans-serif";
-      ctx.fillText(it.label, x + bw / 2, h - 14);
+    var ctxR = cRs.ctx, wR = cRs.w, hR = cRs.h;
+    ctxR.fillStyle = "#0b111a"; ctxR.fillRect(0, 0, wR, hR);
+    var maxAbs = Math.max(0.5, Math.max.apply(null, rsItems.map(function (x) { return Math.abs(x.val); })) * 1.25);
+    var pR = { t: 24, r: 20, b: 34, l: 20 };
+    var zeroY = pR.t + (hR - pR.t - pR.b) / 2;
+    ctxR.strokeStyle = "#475569"; ctxR.setLineDash([4, 3]);
+    ctxR.beginPath(); ctxR.moveTo(pR.l, zeroY); ctxR.lineTo(wR - pR.r, zeroY); ctxR.stroke();
+    ctxR.setLineDash([]);
+    var stepR = (wR - pR.l - pR.r) / rsItems.length;
+    rsItems.forEach(function (it, i) {
+      var x = pR.l + i * stepR + stepR * 0.28;
+      var bw = stepR * 0.44;
+      var bh = (Math.abs(it.val) / maxAbs) * ((hR - pR.t - pR.b) / 2);
+      var y = it.val >= 0 ? zeroY - bh : zeroY;
+      ctxR.fillStyle = it.val > 0 ? "#34d399" : it.val < 0 ? "#f87171" : "#64748b";
+      ctxR.fillRect(x, y, bw, Math.max(2, bh));
+      ctxR.fillStyle = "#f1f5f9"; ctxR.font = "11px 'JetBrains Mono', monospace"; ctxR.textAlign = "center";
+      ctxR.fillText((it.val >= 0 ? "+" : "") + fmtNum(it.val, 2) + "%", x + bw / 2, it.val >= 0 ? y - 6 : y + bh + 13);
+      ctxR.fillStyle = "#94a3b8"; ctxR.font = "11px 'DM Sans', sans-serif";
+      ctxR.fillText(it.label, x + bw / 2, hR - 10);
+    });
+
+    // 2. Volatility Regime Chart
+    var cVol = setupCanvas(el("canvas-vol"), 250);
+    var volItems = [
+      { label: "Realized Vol %", val: vol.realized_vol_pct || 0, col: "#38bdf8" },
+      { label: "ATM IV %", val: vol.atm_iv || 0, col: "#fbbf24" },
+      { label: "India VIX", val: an.india_vix || 0, col: (an.india_vix || 0) > 18 ? "#f87171" : (an.india_vix || 0) > 0 && (an.india_vix || 0) < 14 ? "#34d399" : "#38bdf8" }
+    ];
+    var ctxV = cVol.ctx, wV = cVol.w, hV = cVol.h;
+    ctxV.fillStyle = "#0b111a"; ctxV.fillRect(0, 0, wV, hV);
+    var maxVol = Math.max(20, Math.max.apply(null, volItems.map(function (x) { return x.val; })) * 1.2);
+    var stepV = (wV - 40) / volItems.length;
+    var baseYV = hV - 34;
+    volItems.forEach(function (it, i) {
+      var x = 20 + i * stepV + stepV * 0.25;
+      var bw = stepV * 0.5;
+      var bh = (it.val / maxVol) * (hV - 68);
+      ctxV.fillStyle = it.col;
+      ctxV.fillRect(x, baseYV - bh, bw, Math.max(2, bh));
+      ctxV.fillStyle = "#f1f5f9"; ctxV.font = "11px 'JetBrains Mono', monospace"; ctxV.textAlign = "center";
+      ctxV.fillText(fmtNum(it.val, 2) + "%", x + bw / 2, baseYV - bh - 6);
+      ctxV.fillStyle = "#94a3b8"; ctxV.font = "11px 'DM Sans', sans-serif";
+      ctxV.fillText(it.label, x + bw / 2, hV - 12);
     });
 
     var research = (state.research && state.research.sections && state.research.sections.research_cases) || {};
@@ -1823,8 +2581,23 @@
     el("sig-pnl").style.color = (an.net_points || 0) >= 0 ? "var(--bull)" : "var(--bear)";
     el("sig-avgrr").textContent = "Avg R:R: " + (an.avg_rr != null ? "1:" + fmtNum(an.avg_rr, 2) : "--") + " (Min 1:2)";
 
+    // Mathematical biases for Outcome & Equity charts
+    var tHits = an.target_hits || 0, sHits = an.sl_hits || 0, closedCnt = an.closed || 0;
+    var wr = an.win_rate_pct != null ? Number(an.win_rate_pct) : null;
+    var netPts = an.net_points != null ? Number(an.net_points) : 0;
+    setBiasBar("outcomes", {
+      bias: closedCnt === 0 ? "NEUTRAL" : (tHits > sHits && (wr == null || wr >= 40)) ? "BULLISH" : sHits > tHits ? "BEARISH" : "NEUTRAL",
+      metric: "Targets " + tHits + " vs SL " + sHits + (wr != null ? " (Win " + fmtNum(wr, 1) + "%)" : ""),
+      rule: "Bullish Expectancy if Targets > SL & Win >= 40%; Bearish if SL > Targets; 0 closed Neutral"
+    });
+    setBiasBar("equity", {
+      bias: closedCnt === 0 ? "NEUTRAL" : netPts > 0 ? "BULLISH" : netPts < 0 ? "BEARISH" : "NEUTRAL",
+      metric: "Net " + (netPts >= 0 ? "+" : "") + fmtNum(netPts, 2) + " pts (" + closedCnt + " closed)",
+      rule: "Bullish if Net Cumulative PnL > 0 pts; Bearish if < 0 pts; 0 Neutral"
+    });
+
     // Outcomes Bar Chart
-    var c = setupCanvas(el("canvas-outcomes"), 250);
+    var c = setupCanvas(el("canvas-outcomes"), 230);
     var ctx = c.ctx, w = c.w, h = c.h;
     var stats = [
       { lbl: "Target 1", val: an.t1_hits || 0, col: "#34d399" },
@@ -1847,6 +2620,38 @@
       ctx.fillStyle = "#94a3b8"; ctx.font = "11px 'DM Sans', sans-serif";
       ctx.fillText(st.lbl, x + bw / 2, h - 14);
     });
+
+    // Cumulative Equity Curve Chart
+    var ce = setupCanvas(el("canvas-equity"), 230);
+    var closedRows = rows.filter(function (s) { return s.pnl_points != null; }).slice().sort(function (a, b) {
+      return Date.parse(a.signal_time) - Date.parse(b.signal_time);
+    });
+    if (!closedRows.length) {
+      drawEmptyCanvas(ce.ctx, ce.w, ce.h, "Equity curve populates once live signals resolve T1–T3 or SL.");
+    } else {
+      var ctxE = ce.ctx, wE = ce.w, hE = ce.h;
+      ctxE.fillStyle = "#0b111a"; ctxE.fillRect(0, 0, wE, hE);
+      var eqPts = [0], runSum = 0;
+      closedRows.forEach(function (s) { runSum += Number(s.pnl_points || 0); eqPts.push(runSum); });
+      var mnE = Math.min.apply(null, eqPts), mxE = Math.max.apply(null, eqPts);
+      if (mxE <= mnE) mxE = mnE + 10;
+      var pE = { t: 18, r: 52, b: 22, l: 12 };
+      function yEq(v) { return pE.t + ((mxE - v) / (mxE - mnE)) * (hE - pE.t - pE.b); }
+      var yZ = yEq(0);
+      ctxE.strokeStyle = "#475569"; ctxE.setLineDash([3, 3]);
+      ctxE.beginPath(); ctxE.moveTo(pE.l, yZ); ctxE.lineTo(wE - pE.r, yZ); ctxE.stroke();
+      ctxE.setLineDash([]);
+      ctxE.strokeStyle = runSum >= 0 ? "#34d399" : "#f87171"; ctxE.lineWidth = 2; ctxE.beginPath();
+      eqPts.forEach(function (v, idx) {
+        var x = pE.l + (idx / Math.max(1, eqPts.length - 1)) * (wE - pE.l - pE.r);
+        var y = yEq(v);
+        if (idx === 0) ctxE.moveTo(x, y); else ctxE.lineTo(x, y);
+      });
+      ctxE.stroke();
+      ctxE.fillStyle = "#94a3b8"; ctxE.font = "10px 'JetBrains Mono', monospace"; ctxE.textAlign = "left";
+      ctxE.fillText(fmtNum(mxE, 1), wE - pE.r + 4, pE.t + 6);
+      ctxE.fillText(fmtNum(mnE, 1), wE - pE.r + 4, hE - pE.b);
+    }
 
     // Telegram Preview
     var dec = (state.decisions && state.decisions[state.sym]) || (state.analytics && state.analytics.decision);
@@ -1923,15 +2728,220 @@
     }
   }
 
+  function renderScenariosView() {
+    var sc = state.scenariosData;
+    if (!sc) {
+      loadScenarioData();
+      return;
+    }
+    var q = sc.quality_gate || {};
+    var qBadge = el("sc-quality-badge");
+    if (qBadge) {
+      qBadge.textContent = "QUALITY: " + (q.overall_state || "UNKNOWN");
+      qBadge.className = "tag " + tagClassForTrend(q.overall_state);
+    }
+    var gState = el("sc-gate-state");
+    if (gState) {
+      gState.textContent = q.overall_state || "UNKNOWN";
+      gState.className = "tag " + tagClassForTrend(q.overall_state);
+    }
+
+    var p1p5 = Array.isArray(sc.implementation_priorities) ? sc.implementation_priorities : [];
+    el("sc-p1p5-grid").innerHTML = p1p5.map(function (item) {
+      return '<div class="plan-cell">'
+        + '<div class="plan-cell-lbl">' + esc(item.priority) + ' BUILD PRIORITY</div>'
+        + '<div style="font-weight:700;font-size:12px;margin:2px 0;">' + esc(item.title) + '</div>'
+        + '<span class="tag ' + tagClassForTrend(item.status) + '">' + esc(item.status) + '</span>'
+        + '<div style="font-size:10px;color:var(--text-muted);margin-top:4px;">' + esc(item.reason) + '</div>'
+        + '</div>';
+    }).join("");
+
+    var tax = sc.evidence_taxonomy || {};
+    el("sc-taxonomy-grid").innerHTML = Object.keys(tax).map(function (k) {
+      return '<div class="plan-cell">'
+        + '<div class="plan-cell-lbl">EVIDENCE CLASS</div>'
+        + '<div class="mono" style="font-weight:700;color:var(--info);margin:2px 0;">' + esc(k) + '</div>'
+        + '<div style="font-size:10px;color:var(--text-secondary);">' + esc(tax[k]) + '</div>'
+        + '</div>';
+    }).join("");
+
+    el("sc-quality-metrics").innerHTML = [
+      { lbl: "Quote State & Age", val: (q.quote_state || "UNKNOWN") + " (" + (q.quote_age_seconds != null ? q.quote_age_seconds + "s" : "N/A") + ")" },
+      { lbl: "Depth State & Age", val: (q.depth_state || "UNKNOWN") + " (" + (q.depth_age_seconds != null ? q.depth_age_seconds + "s" : "MISSING") + ")" },
+      { lbl: "Options Greeks", val: q.greeks_state || "UNKNOWN" },
+      { lbl: "Integrity Anomalies", val: "Dup " + (q.duplicate_count || 0) + " · OOO " + (q.out_of_order_count || 0) + " · OHLC " + (q.invalid_ohlc_count || 0) + " · Skew " + (q.skew_count || 0) }
+    ].map(function (m) {
+      return '<div class="plan-cell"><div class="plan-cell-lbl">' + m.lbl + '</div><div class="mono" style="font-size:12px;font-weight:600;">' + esc(m.val) + '</div></div>';
+    }).join("");
+
+    var blocked = Array.isArray(q.blocked_dependencies) ? q.blocked_dependencies : [];
+    el("sc-quality-blocked").innerHTML = blocked.length
+      ? '<strong>Blocked Dependents:</strong> ' + blocked.map(function (b) { return '<span class="tag tag-warn" style="margin-right:4px;">' + esc(b) + '</span>'; }).join("")
+      : '<span style="color:var(--bull);">No blocked dependencies detected on available streams.</span>';
+
+    var fams = Array.isArray(sc.four_families) ? sc.four_families : [];
+    el("sc-families-tbody").innerHTML = fams.map(function (f) {
+      var sup = (f.supporting || []).map(function (x) { return "+" + x; }).join(", ");
+      var con = (f.contradictory || []).map(function (x) { return "!" + x; }).join(", ");
+      var mis = (f.missing || []).map(function (x) { return "?" + x; }).join(", ");
+      return '<tr>'
+        + '<td><strong>' + esc(f.family) + '</strong></td>'
+        + '<td><span class="tag ' + tagClassForTrend(f.state) + '">' + esc(f.state) + '</span></td>'
+        + '<td><span class="tag tag-info">' + esc(f.evidence_class || "HYPOTHESIS") + '</span></td>'
+        + '<td style="font-size:11px;color:var(--text-secondary);">'
+        + (sup ? '<span style="color:var(--bull);">' + esc(sup) + '</span> ' : '')
+        + (con ? '<span style="color:var(--bear);">' + esc(con) + '</span> ' : '')
+        + (mis ? '<span style="color:var(--text-muted);">' + esc(mis) + '</span>' : '')
+        + '</td></tr>';
+    }).join("");
+
+    var comps = Array.isArray(sc.competing_hypotheses) ? sc.competing_hypotheses : [];
+    var cals = Array.isArray(sc.probability_calibrations) ? sc.probability_calibrations : [];
+    el("sc-competing-count").textContent = comps.length + " simultaneous";
+    el("sc-competing-grid").innerHTML = comps.length ? comps.map(function (c) {
+      var cal = cals.find(function (x) { return x.scenario_id === c.scenario_id; });
+      var probStr = cal && cal.probability_status === "CALIBRATED" && cal.empirical_frequency != null
+        ? (fmtNum(cal.empirical_frequency, 1) + "% (n=" + cal.sample_size + ")")
+        : ("UNKNOWN (n=" + (cal ? cal.sample_size : 0) + ")");
+      return '<div class="plan-cell">'
+        + '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">'
+        + '<strong class="mono">' + esc(c.scenario_id) + ' · ' + esc(c.name) + '</strong>'
+        + '<span class="tag ' + tagClassForTrend(c.lifecycle_state) + '">' + esc(c.lifecycle_state) + '</span>'
+        + '</div>'
+        + '<div style="display:flex;gap:8px;flex-wrap:wrap;font-size:11px;margin-bottom:6px;">'
+        + '<span class="tag ' + tagClassForTrend(c.direction) + '">' + esc(c.direction) + '</span>'
+        + '<span class="mono">Completeness: ' + fmtNum((c.evidence_completeness || 0) * 100, 0) + '%</span>'
+        + '<span class="mono">Prob: ' + esc(probStr) + '</span>'
+        + '</div>'
+        + '<div style="font-size:11px;color:var(--bull);">Supporting: ' + esc((c.supporting_evidence || []).map(function (e) { return e.label + "[" + e.evidence_class + "]"; }).join(", ") || "None") + '</div>'
+        + '<div style="font-size:11px;color:var(--bear);">Contradicting: ' + esc((c.contradictory_evidence || []).map(function (e) { return e.label; }).join(", ") || "None") + '</div>'
+        + '<div style="font-size:11px;color:var(--text-muted);">Missing/Unknown: ' + esc((c.missing_evidence || []).join(", ") || "None") + '</div>'
+        + '</div>';
+    }).join("") : '<div class="plan-cell" style="color:var(--text-muted);">No active scenario candidates matched on current bar window.</div>';
+
+    // Audit & Replay
+    var audit = (state.replayData && state.replayData.no_lookahead_audit) || sc.no_lookahead_audit || {};
+    var rep = state.replayData && state.replayData.replay;
+    var ab = el("sc-audit-badge");
+    if (ab) {
+      ab.textContent = audit.passed ? "NO-LOOKAHEAD PASS" : "AUDIT ISSUE";
+      ab.className = "tag " + (audit.passed ? "tag-bull" : "tag-bear");
+    }
+    var summaryLines = [
+      "Audit Status : " + (audit.passed ? "PASSED" : "FAILED") + " (" + (audit.checked_at || "--") + ")",
+      "Checks       : " + (Array.isArray(audit.checks) ? audit.checks.map(function (x) { return x.check + "=" + (x.passed ? "OK" : "FAIL"); }).join(", ") : "--"),
+      "Violations   : " + ((audit.violations && audit.violations.length) ? audit.violations.join("; ") : "None")
+    ];
+    if (rep) {
+      summaryLines.push(
+        "Replay Match : " + (rep.deterministic ? "DETERMINISTIC PASS" : "MISMATCH") + " (" + rep.bars_count + " bars)",
+        "Run1 SHA-256 : " + rep.run1_hash,
+        "Run2 SHA-256 : " + rep.run2_hash
+      );
+    }
+    el("sc-replay-summary").textContent = summaryLines.join("\n");
+
+    // E30 Provisional Discoveries + E32 Regime Transitions
+    var discs = Array.isArray(sc.provisional_discoveries) ? sc.provisional_discoveries : [];
+    var regs = Array.isArray(sc.regime_transitions) ? sc.regime_transitions : [];
+    var discRows = discs.map(function (d) {
+      return '<tr><td class="mono">' + esc(d.candidate_id) + '</td><td>' + esc((d.event_sequence || []).join(" → ")) + '</td><td class="mono">n=' + d.sample_count + '</td><td><span class="tag tag-warn">' + esc(d.review_status) + '</span></td></tr>';
+    }).concat(regs.map(function (r) {
+      return '<tr><td class="mono">' + esc(r.dimension) + '</td><td>' + esc((r.from_regime || "INIT") + " → " + r.to_regime) + '</td><td class="mono">' + fmtIst(r.timestamp) + '</td><td><span class="tag tag-info">TRANSITION</span></td></tr>';
+    }));
+    el("sc-discovery-tbody").innerHTML = discRows.join("") || '<tr><td colspan="4" style="color:var(--text-muted);">No provisional sequences or regime transitions logged yet.</td></tr>';
+
+    // Phase 14 Paper Evaluation
+    var pv = state.paperData;
+    if (pv) {
+      var sp = pv.splits || {};
+      var trS = sp.train || { trades: 0, expectancy_pts: 0 };
+      var vaS = sp.validation || { trades: 0, expectancy_pts: 0 };
+      var teS = sp.test || { trades: 0, expectancy_pts: 0 };
+      el("sc-paper-splits").innerHTML = [
+        { lbl: "Sample / Expectancy / Cal", val: (pv.sample_size || 0) + " tr · Exp " + fmtNum(pv.expectancy_pts, 1) + " · " + esc(pv.calibration_status || "UNKNOWN") },
+        { lbl: "TRAIN (50% Chron.)", val: trS.trades + " tr · Exp " + fmtNum(trS.expectancy_pts, 1) },
+        { lbl: "VALIDATION (25%)", val: vaS.trades + " tr · Exp " + fmtNum(vaS.expectancy_pts, 1) },
+        { lbl: "TEST OOS (25%)", val: teS.trades + " tr · Exp " + fmtNum(teS.expectancy_pts, 1) }
+      ].map(function (x) {
+        return '<div class="plan-cell"><div class="plan-cell-lbl">' + x.lbl + '</div><div class="mono" style="font-size:12px;font-weight:600;">' + esc(x.val) + '</div></div>';
+      }).join("");
+      var trades = Array.isArray(pv.trades) ? pv.trades.slice(-20).reverse() : [];
+      el("sc-paper-tbody").innerHTML = trades.map(function (t) {
+        return '<tr>'
+          + '<td class="mono">' + fmtIstFull(t.signal_time) + '</td>'
+          + '<td class="mono">' + esc(t.split) + '</td>'
+          + '<td><span class="tag ' + tagClassForTrend(t.direction) + '">' + esc(t.direction) + '</span></td>'
+          + '<td class="tr-num">' + fmtNum(t.signal_price, 2) + '</td>'
+          + '<td class="tr-num">' + fmtNum(t.reference_entry_price, 2) + '</td>'
+          + '<td class="tr-num">' + (t.simulated_fill_price != null ? fmtNum(t.simulated_fill_price, 2) : "NO_FILL") + '</td>'
+          + '<td class="tr-num">' + fmtNum(t.invalidation_ref, 1) + ' / ' + fmtNum(t.target_ref, 1) + '</td>'
+          + '<td><span class="tag ' + tagClassForTrend(t.outcome) + '">' + esc(t.outcome) + '</span></td>'
+          + '<td class="tr-num" style="color:' + (t.net_points >= 0 ? "var(--bull)" : "var(--bear)") + ';">' + (t.net_points >= 0 ? "+" : "") + fmtNum(t.net_points, 2) + '</td>'
+          + '</tr>';
+      }).join("") || '<tr><td colspan="9" style="color:var(--text-muted);">Insufficient bars or no retest/confirmation fill generated in active window.</td></tr>';
+      el("sc-paper-assumptions").textContent = "Assumptions: Variant=" + pv.variant
+        + " · Costs=" + fmtNum(pv.assumptions.spread_points, 1) + " spread + " + fmtNum(pv.assumptions.slippage_points, 1) + " slip + " + fmtNum(pv.assumptions.fee_points_roundtrip, 1) + " fee + " + pv.assumptions.latency_bars + " latency bar(s).";
+    }
+
+    // E27 Scenario Registry
+    var cat = Array.isArray(sc.scenario_catalogue) ? sc.scenario_catalogue : [];
+    el("sc-catalogue-tbody").innerHTML = cat.map(function (d) {
+      return '<tr>'
+        + '<td class="mono"><strong>' + esc(d.scenario_id) + '</strong></td>'
+        + '<td class="mono">' + esc(d.family) + '</td>'
+        + '<td class="mono">' + esc(d.semantic_version) + '</td>'
+        + '<td><span class="tag ' + tagClassForTrend(d.status === "APPROVED" ? "PASS" : "WATCH") + '">' + esc(d.status) + '</span></td>'
+        + '<td style="font-size:11px;color:var(--text-secondary);">' + esc(d.name) + ' · <span style="color:var(--text-muted);">' + esc((d.limitations || [])[0] || "") + '</span></td>'
+        + '</tr>';
+    }).join("");
+
+    // Phase 15 System Resources & Logs
+    var res = state.resourcesData;
+    if (res) {
+      el("sc-resources-grid").innerHTML = [
+        { lbl: "Memory RSS / Heap", val: res.memory_mb.rss + " MB / " + res.memory_mb.heap_used + " MB" },
+        { lbl: "CPU User / Sys", val: res.cpu_ms.user + "ms / " + res.cpu_ms.system + "ms" },
+        { lbl: "SQLite Integrity", val: (res.sqlite_integrity.ok ? "OK" : "ERROR") + " (" + Math.round((res.sqlite_integrity.size_bytes || 0) / 1024) + " KB)" },
+        { lbl: "Node / Platform", val: res.node_version + " · " + res.platform + "/" + res.arch }
+      ].map(function (x) {
+        return '<div class="plan-cell"><div class="plan-cell-lbl">' + x.lbl + '</div><div class="mono" style="font-size:11px;font-weight:600;">' + esc(x.val) + '</div></div>';
+      }).join("");
+      var logs = Array.isArray(res.recent_logs) ? res.recent_logs : [];
+      el("sc-logs-box").textContent = logs.slice(-20).map(function (l) {
+        return "[" + l.ts + "] " + l.level + " " + l.component + ": " + l.message;
+      }).join("\n") || "No structured log entries yet.";
+    }
+  }
+
+  async function loadScenarioData() {
+    try {
+      var res = await Promise.all([
+        api("/scenarios?underlying=" + state.sym + "&tf=" + state.tf),
+        api("/scenarios/paper-eval?underlying=" + state.sym + "&tf=" + state.tf + "&variant=" + state.paperVariant),
+        api("/scenarios/replay?underlying=" + state.sym + "&tf=" + state.tf),
+        api("/system/resources")
+      ]);
+      state.scenariosData = res[0];
+      state.paperData = res[1];
+      state.replayData = res[2];
+      state.resourcesData = res[3];
+      if (state.view === "scenarios") renderScenariosView();
+    } catch (err) {
+      showNotice(err.message, "err");
+    }
+  }
+
   function renderAll() {
     renderHeaderStrip();
     if (state.view === "overview") renderOverview();
-    else if (state.view === "charts") { drawCandleChart(); renderChartsTabTables(); }
+    else if (state.view === "charts") { drawCandleChart(); renderStructureSubCharts(); renderChartsTabTables(); }
     else if (state.view === "futures") renderFuturesView();
     else if (state.view === "options") renderOptionsView();
     else if (state.view === "crossmarket") renderCrossMarketView();
     else if (state.view === "signals") renderSignalsView();
     else if (state.view === "engines") renderEnginesView();
+    else if (state.view === "scenarios") renderScenariosView();
   }
 
   async function loadFastTicks() {
@@ -1973,7 +2983,11 @@
       state.health = res[4];
       state.research = res[5];
       state.risk = res[6];
-      renderAll();
+      if (state.view === "scenarios") {
+        await loadScenarioData();
+      } else {
+        renderAll();
+      }
     } catch (err) {
       showNotice(err.message, "err");
     }
@@ -2121,7 +3135,6 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           capital: cap ? Number(cap) : null,
-          risk_percent: Number(el("rk-pct").value || 0.5),
           estimated_cost_per_lot: cost ? Number(cost) : null,
           slippage_per_unit: slip ? Number(slip) : null
         })
@@ -2130,6 +3143,34 @@
       showNotice("Risk sizing rules saved.", "ok");
     } catch (err) { showNotice(err.message, "err"); }
   });
+
+  document.querySelectorAll("#paper-variant-seg .seg-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      state.paperVariant = btn.getAttribute("data-pv") || "CLOSE_CONFIRMATION";
+      document.querySelectorAll("#paper-variant-seg .seg-btn").forEach(function (b) { b.classList.toggle("active", b === btn); });
+      loadScenarioData();
+    });
+  });
+
+  if (el("btn-run-replay-audit")) {
+    el("btn-run-replay-audit").addEventListener("click", async function () {
+      try {
+        state.replayData = await api("/scenarios/replay?underlying=" + state.sym + "&tf=" + state.tf);
+        renderScenariosView();
+        showNotice("Deterministic replay & no-lookahead audit completed.", "ok");
+      } catch (err) { showNotice(err.message, "err"); }
+    });
+  }
+
+  if (el("btn-create-backup")) {
+    el("btn-create-backup").addEventListener("click", async function () {
+      try {
+        var b = await api("/system/backup", { method: "POST" });
+        await loadScenarioData();
+        showNotice("SQLite backup created (" + Math.round((b.size_bytes || 0) / 1024) + " KB).", "ok");
+      } catch (err) { showNotice(err.message, "err"); }
+    });
+  }
 
   window.addEventListener("resize", renderAll);
 

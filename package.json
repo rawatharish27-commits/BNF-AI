@@ -7,7 +7,9 @@
     "dev": "tsx server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test": "tsx --test tests/blueprint.test.ts",
+    "ops": "node scripts/bnf-ops.mjs"
   },
   "dependencies": {
     "@types/express": "^5.0.6",

@@ -71,3 +71,12 @@
 - `smartapi-setup`: auto-generates token list + instrument map from the official Angel One master.
 - `live-run`: WebSocket ticks -> sampled rows -> all engines -> DB/exports/dashboard; `/live` endpoint.
 - Stream: optional per-group subscription mode, `on_tick` callback, optional raw tick log switch (defaults unchanged).
+
+## v2.7.0 — Master Development Blueprint Alignment (Phases 0–15, E27–E36)
+- Added Phase 0 `docs/REQUIREMENTS_TRACEABILITY.md`, Phase 1 `docs/BASELINE_AUDIT.md`, and Blueprint §12 Open Decisions matrix in `docs/OPEN_DECISIONS.md`.
+- Added Phase 2/15 foundation: secret-redacted structured logger (`src/logger.ts`), SQLite integrity check / validated timestamped backup & restore (`src/db.ts`), graceful shutdown, resource telemetry (`/system/resources`), and one-command ops CLI (`scripts/bnf-ops.mjs`).
+- Added formal E00–E26 contract registry, append-only `lifecycle_transitions` ledger, `HEALTHY/DEGRADED/INVALID/UNKNOWN` quality gating, and Zone/Sweep/ResearchCase standard state machines (`src/engines_core.ts`).
+- Added E27–E36 Scenario Intelligence extensions (`src/scenario_engine.ts`): canonical 10-family catalogue (`A01–J12`) + 6 screenshot visual observations, Event Relationship Engine (`E28`), Deterministic Matcher (`E29`), Provisional Discovery (`E30`), Competing Hypotheses (`E31`), Regime Transition Tracker (`E32`), Append-Only Outcome Attribution (`E33`), Probability Calibration returning `UNKNOWN` on small samples (`E34`), No-Lookahead Auditor (`E35`), and read-only Scenario Intelligence UI tab (`E36`).
+- Added Phase 14 Paper Simulation & Chronological Out-of-Sample Evaluation (`src/paper_sim.ts`) separating `signal_price`, `reference_entry_price`, and `simulated_fill_price` with explicit spread/fees/slippage/latency assumptions.
+- Added automated test & regression suite (`tests/blueprint.test.ts`) verifying all 10 test layers, all 8 mandatory regression cases, replay determinism, and measured resource usage.
+
