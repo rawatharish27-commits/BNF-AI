@@ -143,13 +143,15 @@ both Telegram settings are present.
 
 ### Windows
 
-From the project folder, install and prepare device-local credentials once:
+Copy and edit the local credentials file once, then double-click `START-BNF-AI.bat`.
+The launcher creates the Python environment if needed, installs dependencies, starts the
+local dashboard, and automatically calls **Start all services** when credentials are
+configured. The dashboard and feed workers keep running after the launcher finishes.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\deployment\windows\install.ps1
-if (-not (Test-Path .\credentials.env)) { Copy-Item .\credentials.env.example .\credentials.env }
-# Edit credentials.env in a local editor; never commit or share it.
-powershell -ExecutionPolicy Bypass -File .\deployment\windows\run.ps1
+if (-not (Test-Path .\credentials.env) -and -not (Test-Path .\.env)) { Copy-Item .\credentials.env.example .\credentials.env }
+# Edit credentials.env (or .env) in a local editor; never commit or share it.
+.\START-BNF-AI.bat
 ```
 
 ### macOS or Linux
