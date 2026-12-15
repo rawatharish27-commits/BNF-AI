@@ -165,6 +165,7 @@ def test_connection_status_reports_only_saved_credential_presence(tmp_path, monk
 
 def test_start_saved_connection_uses_saved_credentials_without_rewriting(tmp_path, monkeypatch):
     from bnf_agent.dashboard import connection
+    from bnf_agent.local_env import ENV_KEYS
 
     credentials_file = tmp_path / "credentials.env"
     credentials_file.write_text(
@@ -175,6 +176,8 @@ def test_start_saved_connection_uses_saved_credentials_without_rewriting(tmp_pat
         encoding="utf-8",
     )
     monkeypatch.setattr(connection, "CREDENTIALS_FILE", credentials_file)
+    for key in ENV_KEYS:
+        monkeypatch.delenv(key, raising=False)
     started = {}
 
     def begin(credentials, atm, strikes, *, persist):

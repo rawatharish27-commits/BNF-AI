@@ -3,15 +3,19 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/../.."
 ROOT="$PWD"
-# Load optional local secrets file. It is excluded from ZIP and git by design.
-if [ -f "$ROOT/credentials.env" ]; then
-  chmod 600 "$ROOT/credentials.env" 2>/dev/null || true
+# Load optional local secrets file. credentials.env takes precedence over .env.
+CREDENTIALS_FILE="$ROOT/credentials.env"
+if [ ! -f "$CREDENTIALS_FILE" ] && [ -f "$ROOT/.env" ]; then
+  CREDENTIALS_FILE="$ROOT/.env"
+fi
+if [ -f "$CREDENTIALS_FILE" ]; then
+  chmod 600 "$CREDENTIALS_FILE" 2>/dev/null || true
   set -a
-  # credentials.env must contain KEY=value lines only; no commands.
-  source "$ROOT/credentials.env"
+  # The local secrets file must contain KEY=value lines only; no commands.
+  source "$CREDENTIALS_FILE"
   set +a
 else
-  echo "credentials.env not found; broker and Telegram connections remain disabled."
+  echo "credentials.env or .env not found; broker and Telegram connections remain disabled."
 fi
 DB="$ROOT/data/research.sqlite"
 PORT="${BNF_PORT:-8765}"

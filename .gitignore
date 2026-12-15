@@ -1,4 +1,5 @@
 credentials.env
+.env
 config/smartapi_tokens.json
 config/smartapi_instruments.json
 data/live_ticks.jsonl

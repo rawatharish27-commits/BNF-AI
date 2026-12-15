@@ -13,8 +13,9 @@ change percent as dummy/garbage; the application intentionally discards it. Spot
 subscribed in LTP mode and has no index volume, OI, bid/ask or depth.
 
 ## Credentials
-Copy `credentials.env.example` to `credentials.env` and fill values locally.
-The file must contain supported `KEY=value` lines only. The Python API/CLI load it
+Copy `credentials.env.example` to `credentials.env` and fill values locally; `.env`
+is also accepted when `credentials.env` is absent. If both exist, `credentials.env`
+takes precedence. The file must contain supported `KEY=value` lines only. The Python API/CLI load it
 automatically, and the startup launcher sets file permissions to owner-only where supported. Never upload it,
 commit it, or paste it into chat. The real `credentials.env` is not packaged.
 

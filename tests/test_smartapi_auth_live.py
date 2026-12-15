@@ -112,6 +112,31 @@ def test_ensure_session_loads_saved_credentials_env(tmp_path, monkeypatch):
     assert os.environ["ANGEL_JWT_TOKEN"] == "local-jwt"
 
 
+def test_ensure_session_loads_dotenv_when_credentials_env_is_absent(tmp_path, monkeypatch):
+    from bnf_agent import local_env
+
+    credentials = tmp_path / "credentials.env"
+    dotenv = tmp_path / ".env"
+    dotenv.write_text(
+        "ANGEL_API_KEY=dotenv-key\n"
+        "ANGEL_CLIENT_CODE=dotenv-client\n"
+        "ANGEL_JWT_TOKEN=dotenv-jwt\n"
+        "ANGEL_FEED_TOKEN=dotenv-feed\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(local_env, "CREDENTIALS_FILE", credentials)
+    monkeypatch.setenv("BNF_SMARTAPI_SESSION", str(tmp_path / "missing-session.json"))
+    for key in local_env.ENV_KEYS:
+        monkeypatch.delenv(key, raising=False)
+
+    result = auth.ensure_session(opener=fake_opener({}, []))
+
+    import os
+    assert result["source"] == "env_tokens"
+    assert os.environ["ANGEL_API_KEY"] == "dotenv-key"
+    assert os.environ["ANGEL_JWT_TOKEN"] == "dotenv-jwt"
+
+
 class FakeWS:
     def __init__(self, packet): self.sent = []; self.q = [packet]; self.closed = False
     def send(self, m): self.sent.append(m)

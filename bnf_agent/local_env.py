@@ -25,6 +25,10 @@ ENV_KEYS = (
 
 def read_local_env(path: Path | None = None) -> dict[str, str]:
     credentials_file = path or CREDENTIALS_FILE
+    if not credentials_file.exists() and credentials_file.name == "credentials.env":
+        dotenv_file = credentials_file.with_name(".env")
+        if dotenv_file.exists():
+            credentials_file = dotenv_file
     if not credentials_file.exists():
         return {}
     values = {}
