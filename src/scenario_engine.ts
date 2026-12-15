@@ -1,13 +1,22 @@
 import crypto from "node:crypto";
-import type { QualityGateReport } from "./engines_core.js";
+import {
+  evaluateStructureWithProtectedSwings,
+  evaluateSweepLifecycle,
+  evaluateZoneLifecycles,
+  type QualityGateReport,
+} from "./engines_core.js";
+import { runChronologicalPaperSimulation } from "./paper_sim.js";
 import type {
   EvidenceLabel,
   EventRelationship,
   LifecycleTransitionRecord,
+  MarketConditionSeed,
   NoLookaheadAuditResult,
   OutcomeAttributionRecord,
+  PaperSimulationTrade,
   ProbabilityCalibrationSummary,
   ProvisionalDiscoveryCandidate,
+  QualityState,
   RawRow,
   RegimeTransitionRecord,
   ScenarioDefinition,
@@ -694,7 +703,7 @@ export function buildScenarioFixtures(): SyntheticScenarioFixture[] {
     return rows;
   };
 
-  return [
+  const baseFixtures: SyntheticScenarioFixture[] = [
     {
       fixture_id: "fixture_trend_a01",
       family: "TREND",
@@ -789,15 +798,71 @@ export function buildScenarioFixtures(): SyntheticScenarioFixture[] {
       ),
     },
   ];
+
+  // Ensure EVERY APPROVED definition + all 6 VIS_* visual observations have an explicit SYNTHETIC fixture
+  const coveredIds = new Set(baseFixtures.map((f) => f.scenario_id));
+  const barsForDef = (def: ScenarioDefinition): RawRow[] => {
+    if (def.direction === "BULLISH") {
+      return mkSeries(16, (i, p) =>
+        i === 10 ? { o: p, h: p + 15, l: p - 80, c: p + 10 } : { o: p, h: p + 45, l: p - 12, c: p + 25 }
+      );
+    }
+    if (def.direction === "BEARISH") {
+      return mkSeries(16, (i, p) =>
+        i === 10 ? { o: p, h: p + 80, l: p - 15, c: p - 10 } : { o: p, h: p + 12, l: p - 45, c: p - 25 }
+      );
+    }
+    if (def.direction === "CONFLICT") {
+      return mkSeries(16, (i, p) =>
+        i < 11 ? { o: p, h: p + 10, l: p - 35, c: p - 25 } : { o: p, h: p + 45, l: p - 10, c: p + 35 }
+      );
+    }
+    return mkSeries(16, (i) => {
+      const base = 52000 + Math.sin(i * 0.8) * 35;
+      return { o: base, h: base + 22, l: base - 22, c: base + (i % 2 === 0 ? 8 : -8), v: 2400 };
+    });
+  };
+
+  for (const def of SCENARIO_CATALOGUE) {
+    if ((def.status === "APPROVED" || def.status === "VISUAL_RESEARCH_OBSERVATION") && !coveredIds.has(def.scenario_id)) {
+      coveredIds.add(def.scenario_id);
+      baseFixtures.push({
+        fixture_id: def.test_fixtures[0] || `fixture_${def.scenario_id.toLowerCase()}`,
+        family: def.family,
+        scenario_id: def.scenario_id,
+        source: "SYNTHETIC",
+        description: `SYNTHETIC ${def.status === "VISUAL_RESEARCH_OBSERVATION" ? "visual observation" : "approved"} fixture for ${def.scenario_id}: ${def.name}`,
+        bars: barsForDef(def),
+      });
+    }
+  }
+
+  return baseFixtures;
 }
 
-// E28 Event Relationship Engine
+// E28 Event Relationship Engine (filters out quality-failed & future-dated events)
 export function buildEventRelationships(
-  events: Array<{ event_id: string; event_type: string; time: string; price: number; timeframe?: string; instrument?: string }>,
-  barMinutes = 5
+  events: Array<{
+    event_id: string;
+    event_type: string;
+    time: string;
+    price: number;
+    timeframe?: string;
+    instrument?: string;
+    quality?: QualityState | string;
+  }>,
+  barMinutes = 5,
+  nowIso?: string
 ): EventRelationship[] {
+  const maxAllowedMs = nowIso && Number.isFinite(Date.parse(nowIso)) ? Date.parse(nowIso) + 1000 : null;
   const sorted = events
-    .filter((e) => Number.isFinite(Date.parse(e.time)) && Number.isFinite(e.price))
+    .filter((e) => {
+      const ms = Date.parse(e.time);
+      if (!Number.isFinite(ms) || !Number.isFinite(e.price)) return false;
+      if (e.quality === "INVALID") return false;
+      if (maxAllowedMs !== null && ms > maxAllowedMs) return false;
+      return true;
+    })
     .slice()
     .sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
 
@@ -1402,6 +1467,9 @@ export interface ProvisionalHoldoutValidation {
   candidate_id: string;
   pattern_fingerprint: string;
   holdout_matches: number;
+  baseline_frequency: number | null;
+  holdout_frequency: number;
+  false_discovery_review: string;
   validated_recurring: boolean;
   review_status: "PROVISIONAL";
   note: string;
@@ -1409,37 +1477,53 @@ export interface ProvisionalHoldoutValidation {
 
 export function validateProvisionalPattern(
   candidate: ProvisionalDiscoveryCandidate,
-  holdoutEvents: Array<{ event_id: string; event_type: string; time: string }>
+  holdoutEvents: Array<{ event_id: string; event_type: string; time: string }>,
+  baselineEvents?: Array<{ event_id: string; event_type: string; time: string }>
 ): ProvisionalHoldoutValidation {
-  const sorted = holdoutEvents
-    .filter((e) => Number.isFinite(Date.parse(e.time)))
-    .slice()
-    .sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
-
-  const target = candidate.event_sequence;
-  let matches = 0;
-  if (target.length > 0 && sorted.length >= target.length) {
-    for (let i = target.length - 1; i < sorted.length; i++) {
-      let ok = true;
-      for (let j = 0; j < target.length; j++) {
-        if (sorted[i - (target.length - 1 - j)].event_type !== target[j]) {
-          ok = false;
-          break;
+  const countMatches = (evts: Array<{ event_id: string; event_type: string; time: string }>) => {
+    const sorted = evts
+      .filter((e) => Number.isFinite(Date.parse(e.time)))
+      .slice()
+      .sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+    const target = candidate.event_sequence;
+    let matches = 0;
+    if (target.length > 0 && sorted.length >= target.length) {
+      for (let i = target.length - 1; i < sorted.length; i++) {
+        let ok = true;
+        for (let j = 0; j < target.length; j++) {
+          if (sorted[i - (target.length - 1 - j)].event_type !== target[j]) {
+            ok = false;
+            break;
+          }
         }
+        if (ok) matches++;
       }
-      if (ok) matches++;
     }
-  }
+    const denom = Math.max(1, sorted.length - target.length + 1);
+    return { matches, freq: Math.round((matches / denom) * 1000) / 10 };
+  };
+
+  const holdout = countMatches(holdoutEvents);
+  const base = baselineEvents && baselineEvents.length ? countMatches(baselineEvents) : null;
+  const fdrReview =
+    holdout.matches === 0
+      ? "UNVERIFIED_ZERO_HOLDOUT_RECURRENCE (candidate false-discovery risk)"
+      : base && holdout.freq < base.freq * 0.5
+      ? `FREQUENCY_DECAY_WARNING (baseline ${base.freq}% -> holdout ${holdout.freq}%)`
+      : `HOLDOUT_RECURRING (${holdout.matches} match(es), ${holdout.freq}% rate); awaits human review`;
 
   return {
     candidate_id: candidate.candidate_id,
     pattern_fingerprint: candidate.pattern_fingerprint,
-    holdout_matches: matches,
-    validated_recurring: matches >= 1,
+    holdout_matches: holdout.matches,
+    baseline_frequency: base ? base.freq : null,
+    holdout_frequency: holdout.freq,
+    false_discovery_review: fdrReview,
+    validated_recurring: holdout.matches >= 1,
     review_status: "PROVISIONAL",
     note:
-      matches >= 1
-        ? `Pattern recurred ${matches} time(s) in holdout slice; remains PROVISIONAL awaiting formal human approval.`
+      holdout.matches >= 1
+        ? `Pattern recurred ${holdout.matches} time(s) in holdout slice (${holdout.freq}%); remains PROVISIONAL awaiting formal human approval.`
         : "Zero holdout recurrences observed; candidate remains PROVISIONAL.",
   };
 }
@@ -1477,19 +1561,39 @@ export function detectRegimeTransitions(
   return out;
 }
 
-// E33 Outcome Attribution (links forward window without rewriting original case)
+// E33 Outcome Attribution (links forward window without rewriting original evidence; emits UNRESOLVED if window incomplete)
 export function attributeCaseOutcome(
   caseItem: Pick<ScenarioMatchCandidate, "case_id" | "scenario_id" | "direction" | "detected_at">,
   bars: RawRow[],
-  windowBars = 12
+  windowBars = 12,
+  regimeTag = "INTRADAY_5M"
 ): OutcomeAttributionRecord | null {
   if (caseItem.direction !== "BULLISH" && caseItem.direction !== "BEARISH") return null;
   const startMs = Date.parse(caseItem.detected_at);
-  if (!Number.isFinite(startMs)) return null;
+  if (!Number.isFinite(startMs) || !bars.length) return null;
   const idx = bars.findIndex((b) => Date.parse(b.timestamp) >= startMs);
-  if (idx < 0 || idx + windowBars >= bars.length) return null;
+  if (idx < 0) return null;
 
   const entryClose = bars[idx].close;
+  if (idx + windowBars >= bars.length) {
+    const available = bars.slice(idx + 1);
+    const lastTs = available.length ? available[available.length - 1].timestamp : bars[idx].timestamp;
+    return {
+      attribution_id: crypto.createHash("sha1").update(`${caseItem.case_id}|${windowBars}`).digest("hex").slice(0, 16),
+      case_id: caseItem.case_id,
+      scenario_id: caseItem.scenario_id,
+      signal_time: caseItem.detected_at,
+      outcome_window_bars: windowBars,
+      resolved_at: lastTs,
+      max_favorable_excursion: 0,
+      max_adverse_excursion: 0,
+      forward_return_pts: 0,
+      outcome_label: "UNRESOLVED",
+      regime_tag: regimeTag,
+      evidence_class: "DERIVED",
+    };
+  }
+
   const horizon = bars.slice(idx + 1, idx + 1 + windowBars);
   let mfe = 0;
   let mae = 0;
@@ -1520,11 +1624,12 @@ export function attributeCaseOutcome(
     max_adverse_excursion: Math.round(mae * 100) / 100,
     forward_return_pts: Math.round(fwd * 100) / 100,
     outcome_label: label,
+    regime_tag: regimeTag,
     evidence_class: "DERIVED",
   };
 }
 
-// E34 Probability Calibration (strictly returns UNKNOWN when sample_size < minRequired)
+// E34 Probability Calibration (strictly returns UNKNOWN when resolved sample_size < minRequired)
 export function computeProbabilityCalibrations(
   attributions: OutcomeAttributionRecord[],
   minRequiredSamples = 10
@@ -1534,14 +1639,18 @@ export function computeProbabilityCalibrations(
     byScenario.set(def.scenario_id, []);
   }
   for (const a of attributions) {
+    if (a.outcome_label === "UNRESOLVED") continue;
     const arr = byScenario.get(a.scenario_id) || [];
     arr.push(a);
     byScenario.set(a.scenario_id, arr);
   }
 
   const summaries: ProbabilityCalibrationSummary[] = [];
-  for (const [scenarioId, rows] of byScenario.entries()) {
+  for (const [scenarioId, rawRows] of byScenario.entries()) {
+    const rows = rawRows.slice().sort((a, b) => Date.parse(a.signal_time) - Date.parse(b.signal_time));
     const n = rows.length;
+    const horizon = rows[0]?.outcome_window_bars ? `${rows[0].outcome_window_bars} bars` : "12 bars";
+    const regimes = Array.from(new Set(rows.map((r) => r.regime_tag || "INTRADAY_5M")));
     if (n < minRequiredSamples) {
       summaries.push({
         scenario_id: scenarioId,
@@ -1551,7 +1660,9 @@ export function computeProbabilityCalibrations(
         empirical_frequency: null,
         uncertainty_interval_95: null,
         calibration_error: null,
-        regime_coverage: [],
+        regime_coverage: regimes,
+        documented_horizon: horizon,
+        split_hit_rates: { train: null, validation: null, test: null },
         note: `Insufficient out-of-sample observations (${n}/${minRequiredSamples}); returning UNKNOWN instead of fabricated percentage.`,
       });
       continue;
@@ -1564,6 +1675,11 @@ export function computeProbabilityCalibrations(
     const center = (p + (z * z) / (2 * n)) / denom;
     const half = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / denom;
 
+    const trainCut = Math.floor(n * 0.5);
+    const valCut = Math.floor(n * 0.75);
+    const splitRate = (slice: OutcomeAttributionRecord[]) =>
+      slice.length ? Math.round((slice.filter((r) => r.outcome_label === "FAVORABLE").length / slice.length) * 1000) / 10 : null;
+
     summaries.push({
       scenario_id: scenarioId,
       sample_size: n,
@@ -1575,8 +1691,14 @@ export function computeProbabilityCalibrations(
         Math.min(100, Math.round((center + half) * 1000) / 10),
       ],
       calibration_error: Math.round(half * 1000) / 10,
-      regime_coverage: ["INTRADAY_5M"],
-      note: "Empirical frequency with Wilson 95% interval from chronological attribution.",
+      regime_coverage: regimes.length ? regimes : ["INTRADAY_5M"],
+      documented_horizon: horizon,
+      split_hit_rates: {
+        train: splitRate(rows.slice(0, trainCut)),
+        validation: splitRate(rows.slice(trainCut, valCut)),
+        test: splitRate(rows.slice(valCut)),
+      },
+      note: "Empirical frequency with Wilson 95% interval from chronological train/validation/test attribution.",
     });
   }
   return summaries;
@@ -1588,9 +1710,12 @@ export function runNoLookaheadAudit(params: {
   swings: Array<{ time: string; price: number; type: string; confirmed_at?: string }>;
   transitions: LifecycleTransitionRecord[];
   swingLookback: number;
+  attributions?: OutcomeAttributionRecord[];
+  paperTrades?: PaperSimulationTrade[];
 }): NoLookaheadAuditResult {
   const checks: NoLookaheadAuditResult["checks"] = [];
   const violations: string[] = [];
+  const lastBarMs = params.bars.length ? Date.parse(params.bars[params.bars.length - 1].timestamp) : Number.POSITIVE_INFINITY;
 
   // 1. Chronological ordering check on bars
   let monotonicOk = true;
@@ -1610,7 +1735,6 @@ export function runNoLookaheadAudit(params: {
   // 2. Pivot confirmation delay check (no swing confirmed on final unconfirmed lookback tail)
   let pivotDelayOk = true;
   if (params.bars.length > params.swingLookback && params.swings.length > 0) {
-    const lastBarMs = Date.parse(params.bars[params.bars.length - 1].timestamp);
     const barByTs = new Map(params.bars.map((b, idx) => [b.timestamp, idx]));
     for (const sw of params.swings) {
       const idx = barByTs.get(sw.time);
@@ -1664,7 +1788,6 @@ export function runNoLookaheadAudit(params: {
     const full = params.bars;
     const prefixCutoffIdx = prefix.length - 1 - params.swingLookback;
     if (prefixCutoffIdx >= params.swingLookback) {
-      // Compare confirmed swings in shared safe window
       const getSafePivots = (series: RawRow[]) => {
         const res: string[] = [];
         for (let i = params.swingLookback; i < Math.min(series.length - params.swingLookback, prefixCutoffIdx + 1); i++) {
@@ -1686,6 +1809,70 @@ export function runNoLookaheadAudit(params: {
     detail: noRepaintOk ? "Confirmed swings remain invariant as new bars arrive" : "Repainting mismatch detected",
   });
 
+  // 5. Future candle access check across paper trades & attributions
+  let noFutureCandleOk = true;
+  if (params.paperTrades && params.paperTrades.length) {
+    for (const tr of params.paperTrades) {
+      const sigMs = Date.parse(tr.signal_time);
+      const fillMs = Date.parse(tr.fill_time);
+      const exitMs = Date.parse(tr.exit_time);
+      if (!Number.isFinite(sigMs) || !Number.isFinite(fillMs) || fillMs <= sigMs) {
+        noFutureCandleOk = false;
+        violations.push(`Future candle/zero-latency fill violation on trade ${tr.trade_id}: fill_time ${tr.fill_time} <= signal_time ${tr.signal_time}`);
+      }
+      if (Number.isFinite(lastBarMs) && (sigMs > lastBarMs || fillMs > lastBarMs || (Number.isFinite(exitMs) && exitMs > lastBarMs))) {
+        noFutureCandleOk = false;
+        violations.push(`Future candle access beyond available bars on trade ${tr.trade_id}`);
+      }
+    }
+  }
+  if (params.attributions && Number.isFinite(lastBarMs)) {
+    for (const attr of params.attributions) {
+      if (Date.parse(attr.resolved_at) > lastBarMs + 60_000) {
+        noFutureCandleOk = false;
+        violations.push(`Future candle access on attribution ${attr.attribution_id}: resolved_at ${attr.resolved_at} > last bar`);
+      }
+    }
+  }
+  checks.push({
+    check: "FUTURE_CANDLE_ACCESS",
+    passed: noFutureCandleOk,
+    detail: noFutureCandleOk
+      ? "All fills and attributions stay strictly within confirmed causal bar horizon"
+      : "Future candle access violation detected",
+  });
+
+  // 6. Outcome leakage check (resolved outcome timestamp must follow signal_time; exits cannot precede fills)
+  let noOutcomeLeakOk = true;
+  if (params.attributions) {
+    for (const attr of params.attributions) {
+      if (attr.outcome_label === "UNRESOLVED") continue;
+      const sigMs = Date.parse(attr.signal_time);
+      const resMs = Date.parse(attr.resolved_at);
+      if (Number.isFinite(sigMs) && Number.isFinite(resMs) && resMs <= sigMs) {
+        noOutcomeLeakOk = false;
+        violations.push(`Outcome leakage on attribution ${attr.attribution_id}: resolved_at ${attr.resolved_at} <= signal_time ${attr.signal_time}`);
+      }
+    }
+  }
+  if (params.paperTrades) {
+    for (const tr of params.paperTrades) {
+      const fillMs = Date.parse(tr.fill_time);
+      const exitMs = Date.parse(tr.exit_time);
+      if (Number.isFinite(fillMs) && Number.isFinite(exitMs) && exitMs < fillMs) {
+        noOutcomeLeakOk = false;
+        violations.push(`Outcome leakage on trade ${tr.trade_id}: exit_time ${tr.exit_time} < fill_time ${tr.fill_time}`);
+      }
+    }
+  }
+  checks.push({
+    check: "OUTCOME_LEAKAGE",
+    passed: noOutcomeLeakOk,
+    detail: noOutcomeLeakOk
+      ? "Zero outcome leakage across resolved attributions and paper trades"
+      : "Outcome leakage detected",
+  });
+
   return {
     passed: violations.length === 0,
     checked_at: new Date().toISOString(),
@@ -1693,3 +1880,340 @@ export function runNoLookaheadAudit(params: {
     violations,
   };
 }
+
+// Portable Inbuilt Market-Condition Pack (14 rich 80-bar scenarios across all 10 Families A-J & 4 Core Families)
+export function buildDefaultInbuiltConditionPack(): MarketConditionSeed[] {
+  const buildSeries = (
+    instrument: string,
+    startPrice: number,
+    barFn: (idx: number, prevClose: number) => { delta: number; wickUp?: number; wickDown?: number; vol?: number }
+  ): RawRow[] => {
+    const out: RawRow[] = [];
+    const baseMs = Date.parse("2026-12-10T03:45:00.000Z");
+    let px = startPrice;
+    for (let i = 0; i < 80; i++) {
+      const spec = barFn(i, px);
+      const open = Math.round(px * 100) / 100;
+      const close = Math.round((open + spec.delta) * 100) / 100;
+      const hi = Math.round((Math.max(open, close) + (spec.wickUp ?? 18)) * 100) / 100;
+      const lo = Math.round((Math.min(open, close) - (spec.wickDown ?? 18)) * 100) / 100;
+      out.push({
+        row_number: i + 1,
+        timestamp: new Date(baseMs + i * 300_000).toISOString(),
+        receive_time: new Date(baseMs + i * 300_000 + 150).toISOString(),
+        asset_class: "FUTURES",
+        instrument,
+        underlying: "BANKNIFTY",
+        open,
+        high: hi,
+        low: lo,
+        close,
+        volume: spec.vol ?? (1800 + (i % 7) * 450),
+        source: "SYNTHETIC_BENCHMARK",
+        evidence: "SYNTHETIC_BENCHMARK",
+      });
+      px = close;
+    }
+    return out;
+  };
+
+  const specs: Array<{
+    condition_id: string;
+    family: ScenarioFamilyCode;
+    scenario_id: string;
+    title: string;
+    regime: string;
+    direction: MarketConditionSeed["direction"];
+    summary: string;
+    expected_outcome: string;
+    tags: string[];
+    bars: RawRow[];
+  }> = [
+    {
+      condition_id: "COND_A01_BULL_TREND",
+      family: "TREND",
+      scenario_id: "A01",
+      title: "Strong Bullish Trend (HH/HL + Protected Low Expansion)",
+      regime: "TREND_EXPANSION",
+      direction: "BULLISH",
+      summary: "Stepwise bullish structure with protected higher lows holding across impulse pullbacks.",
+      expected_outcome: "Bullish BOS follow-through toward opposing buy-side liquidity.",
+      tags: ["FAMILY_A", "TREND", "BULLISH_CONTINUATION", "SYNTHETIC_BENCHMARK"],
+      bars: buildSeries("BANKNIFTY-SYNTH-A01-FUT", 52000, (i) => ({
+        delta: i % 9 === 5 || i % 9 === 6 ? -24 : 34,
+        wickUp: i % 9 === 7 ? 52 : 16,
+        wickDown: 14,
+        vol: i % 9 === 7 ? 5400 : 2100,
+      })),
+    },
+    {
+      condition_id: "COND_A02_BEAR_TREND",
+      family: "TREND",
+      scenario_id: "A02",
+      title: "Strong Bearish Trend (LH/LL + Protected High Preservation)",
+      regime: "TREND_EXPANSION",
+      direction: "BEARISH",
+      summary: "Consistent lower highs and lower lows with supply-side displacement legs.",
+      expected_outcome: "Bearish BOS continuation below prior swing lows.",
+      tags: ["FAMILY_A", "TREND", "BEARISH_CONTINUATION", "SYNTHETIC_BENCHMARK"],
+      bars: buildSeries("BANKNIFTY-SYNTH-A02-FUT", 53100, (i) => ({
+        delta: i % 9 === 4 || i % 9 === 5 ? 22 : -36,
+        wickUp: 14,
+        wickDown: i % 9 === 6 ? 55 : 18,
+        vol: i % 9 === 6 ? 5600 : 2200,
+      })),
+    },
+    {
+      condition_id: "COND_B01_SSL_RECLAIM",
+      family: "LIQUIDITY",
+      scenario_id: "B01",
+      title: "SSL Equal-Low Sweep & Reclaim Sequence",
+      regime: "LIQUIDITY_RECLAIM",
+      direction: "BULLISH",
+      summary: "Double-bottom sell-side liquidity rested near base before fast wick breach and close back inside range.",
+      expected_outcome: "Reclaim candidate progresses to CHoCH confirmation or returns to UNRESOLVED.",
+      tags: ["FAMILY_B", "LIQUIDITY", "SSL_SWEEP", "EQL", "SYNTHETIC_BENCHMARK"],
+      bars: buildSeries("BANKNIFTY-SYNTH-B01-FUT", 52200, (i) => {
+        if (i < 24) return { delta: i % 4 < 2 ? -15 : 15 };
+        if (i === 25) return { delta: 45, wickDown: 210, wickUp: 24, vol: 6800 };
+        if (i > 25 && i < 55) return { delta: i % 5 === 2 ? -18 : 26, vol: 3100 };
+        return { delta: i % 3 === 0 ? -12 : 14 };
+      }),
+    },
+    {
+      condition_id: "COND_B04_SSL_FAIL_CONTINUE",
+      family: "LIQUIDITY",
+      scenario_id: "B04",
+      title: "SSL Breach -> Downward Continuation (Anti-Trap Regression)",
+      regime: "CONTINUATION_DOWN",
+      direction: "BEARISH",
+      summary: "Sell-side liquidity breached and accepted lower without reclaim — must NOT trigger Bullish Reversal.",
+      expected_outcome: "Remains Bearish Continuation / Bullish Reversal blocked as UNRESOLVED.",
+      tags: ["FAMILY_B", "LIQUIDITY", "VIS_03DEC", "REGRESSION_1", "SYNTHETIC_BENCHMARK"],
+      bars: buildSeries("BANKNIFTY-SYNTH-B04-FUT", 52500, (i) => {
+        if (i < 18) return { delta: i % 2 === 0 ? 14 : -13 };
+        if (i === 19) return { delta: -85, wickDown: 95, vol: 7100 };
+        return { delta: i % 4 === 2 ? 12 : -28, vol: 3400 };
+      }),
+    },
+    {
+      condition_id: "COND_C01_BULL_REVERSAL",
+      family: "REVERSAL",
+      scenario_id: "C01",
+      title: "Bullish Reversal (11 Dec Lower Region Playbook)",
+      regime: "REVERSAL_TRANSITION",
+      direction: "BULLISH",
+      summary: "Downleg builds EQL -> SSL sweep & reclaim -> Bullish CHoCH -> Displacement -> Bull OB retest & HL BOS.",
+      expected_outcome: "Multi-stage bullish reversal transition confirmed via CHoCH + Bull OB.",
+      tags: ["FAMILY_C", "BULLISH_REVERSAL", "VIS_11DEC_LOWER", "SYNTHETIC_BENCHMARK"],
+      bars: buildSeries("BANKNIFTY-SYNTH-C01-FUT", 52600, (i) => {
+        if (i < 22) return { delta: i % 5 === 0 ? 15 : -26 };
+        if (i === 23) return { delta: 55, wickDown: 195, vol: 7500 };
+        if (i === 27) return { delta: 135, wickUp: 30, vol: 8100 };
+        if (i > 27 && i < 36) return { delta: -18 };
+        if (i >= 36 && i < 65) return { delta: i % 6 === 3 ? -20 : 32, vol: 3800 };
+        return { delta: 8 };
+      }),
+    },
+    {
+      condition_id: "COND_C02_BEAR_REVERSAL",
+      family: "REVERSAL",
+      scenario_id: "C02",
+      title: "Bearish Reversal (BSL Sweep -> Bear CHoCH -> Bear FVG)",
+      regime: "REVERSAL_TRANSITION",
+      direction: "BEARISH",
+      summary: "Buy-side liquidity sweep at highs followed by bearish displacement and CHoCH breakdown.",
+      expected_outcome: "Bearish reversal candidate verified only after chronological Bear CHoCH.",
+      tags: ["FAMILY_C", "BEARISH_REVERSAL", "VIS_01DEC", "SYNTHETIC_BENCHMARK"],
+      bars: buildSeries("BANKNIFTY-SYNTH-C02-FUT", 51800, (i) => {
+        if (i < 22) return { delta: i % 5 === 0 ? -14 : 28 };
+        if (i === 23) return { delta: -60, wickUp: 210, vol: 7300 };
+        if (i === 27) return { delta: -140, wickDown: 28, vol: 8400 };
+        if (i > 27 && i < 36) return { delta: 16 };
+        if (i >= 36 && i < 66) return { delta: i % 6 === 2 ? 18 : -34, vol: 3900 };
+        return { delta: -10 };
+      }),
+    },
+    {
+      condition_id: "COND_D01_BULL_CONTINUATION",
+      family: "CONTINUATION",
+      scenario_id: "D01",
+      title: "Bullish Continuation Pullback into Discount FVG/OB",
+      regime: "TREND_PULLBACK",
+      direction: "BULLISH",
+      summary: "Strong impulse creates Bull OB & FVG, disciplined retest holds protected low, trend resumes.",
+      expected_outcome: "Resumption leg targets upper BSL and HTF highs.",
+      tags: ["FAMILY_D", "BULLISH_CONTINUATION", "VIS_11DEC_CONT", "SYNTHETIC_BENCHMARK"],
+      bars: buildSeries("BANKNIFTY-SYNTH-D01-FUT", 51900, (i) => {
+        if (i >= 15 && i <= 19) return { delta: 88, wickUp: 20, vol: 6200 };
+        if (i >= 24 && i <= 32) return { delta: -24, vol: 1600 };
+        if (i > 32 && i < 62) return { delta: i % 7 === 0 ? -15 : 35, vol: 3600 };
+        return { delta: 12 };
+      }),
+    },
+    {
+      condition_id: "COND_D02_BEAR_CONTINUATION",
+      family: "CONTINUATION",
+      scenario_id: "D02",
+      title: "Bearish Continuation Pullback into Premium OB/FVG",
+      regime: "TREND_PULLBACK",
+      direction: "BEARISH",
+      summary: "Bearish impulse followed by weak mitigation bounce into premium Bear OB before continuation lower.",
+      expected_outcome: "Protected lower high holds; bearish BOS expands downward.",
+      tags: ["FAMILY_D", "BEARISH_CONTINUATION", "SYNTHETIC_BENCHMARK"],
+      bars: buildSeries("BANKNIFTY-SYNTH-D02-FUT", 52900, (i) => {
+        if (i >= 14 && i <= 18) return { delta: -92, wickDown: 20, vol: 6400 };
+        if (i >= 23 && i <= 31) return { delta: 22, vol: 1500 };
+        if (i > 31 && i < 64) return { delta: i % 7 === 0 ? 14 : -34, vol: 3700 };
+        return { delta: -11 };
+      }),
+    },
+    {
+      condition_id: "COND_E01_BALANCED_RANGE",
+      family: "RANGE_AUCTION",
+      scenario_id: "E01",
+      title: "Balanced Two-Sided Rotational Auction (POC Equilibrium)",
+      regime: "BALANCED_ROTATION",
+      direction: "NEUTRAL",
+      summary: "Tight value area rotation between VAH and VAL without sustained displacement.",
+      expected_outcome: "Rotational mean reversion around developing POC; directional trend deferred.",
+      tags: ["FAMILY_E", "AUCTION", "BALANCED", "POC", "SYNTHETIC_BENCHMARK"],
+      bars: buildSeries("BANKNIFTY-SYNTH-E01-FUT", 52150, (i) => ({
+        delta: Math.round(Math.sin(i * 0.7) * 28),
+        wickUp: 22,
+        wickDown: 22,
+        vol: 1900,
+      })),
+    },
+    {
+      condition_id: "COND_E08_FAILED_AUCTION",
+      family: "RANGE_AUCTION",
+      scenario_id: "E08",
+      title: "Initial Balance Failed Auction High Re-entry",
+      regime: "FAILED_AUCTION",
+      direction: "BEARISH",
+      summary: "Break above Initial Balance / VAH lacks volume acceptance and rotates swiftly back through value.",
+      expected_outcome: "Auction rotation back toward developing POC and opposing VAL.",
+      tags: ["FAMILY_E", "AUCTION", "IB_FAILURE", "SYNTHETIC_BENCHMARK"],
+      bars: buildSeries("BANKNIFTY-SYNTH-E08-FUT", 52300, (i) => {
+        if (i < 12) return { delta: i % 2 === 0 ? 18 : -16 };
+        if (i === 14) return { delta: 110, wickUp: 45, vol: 4100 };
+        if (i === 16) return { delta: -135, wickDown: 30, vol: 5800 };
+        if (i > 16 && i < 45) return { delta: -22, vol: 2900 };
+        return { delta: i % 3 === 0 ? 10 : -8 };
+      }),
+    },
+    {
+      condition_id: "COND_F02_DISPLACEMENT_FVG",
+      family: "DISPLACEMENT",
+      scenario_id: "F02",
+      title: "High-RVOL Displacement Impulse & Consecutive FVG",
+      regime: "DISPLACEMENT_EXPANSION",
+      direction: "BULLISH",
+      summary: "Range > 1.8x ATR expansion bars leaving unmitigated bullish fair value gaps on rising volume.",
+      expected_outcome: "Fresh FVG zone enters ACTIVE -> TESTED lifecycle upon shallow retrace.",
+      tags: ["FAMILY_F", "DISPLACEMENT", "FVG", "SYNTHETIC_BENCHMARK"],
+      bars: buildSeries("BANKNIFTY-SYNTH-F02-FUT", 52050, (i) => {
+        if (i >= 20 && i <= 23) return { delta: 115, wickUp: 12, wickDown: 8, vol: 7800 };
+        if (i >= 30 && i <= 34) return { delta: -26, vol: 2100 };
+        if (i > 34) return { delta: 18, vol: 3200 };
+        return { delta: (i % 2 === 0 ? 1 : -1) * 10 };
+      }),
+    },
+    {
+      condition_id: "COND_G04_CVD_DIVERGENCE",
+      family: "FLOW_POSITIONING",
+      scenario_id: "G04",
+      title: "Proxy Delta Stalling vs Resistance (Absorption Hypothesis)",
+      regime: "FLOW_DIVERGENCE",
+      direction: "NEUTRAL",
+      summary: "Up-close volume bars stack positive CVD proxy while highs fail to expand — logged strictly as PROXY.",
+      expected_outcome: "Requires depth / price breakdown confirmation; never asserts institutional intent.",
+      tags: ["FAMILY_G", "ORDER_FLOW", "PROXY", "REGRESSION_5", "SYNTHETIC_BENCHMARK"],
+      bars: buildSeries("BANKNIFTY-SYNTH-G04-FUT", 52400, (i) => {
+        if (i < 40) return { delta: i % 2 === 0 ? 16 : -14, vol: i % 2 === 0 ? 5200 : 1100 };
+        return { delta: -20, vol: 2600 };
+      }),
+    },
+    {
+      condition_id: "COND_H04_IV_RV_COMPRESSION_BREAK",
+      family: "OPTIONS_VOLATILITY",
+      scenario_id: "H04",
+      title: "Volatility Compression -> ATR Expansion Breakout Window",
+      regime: "VOL_EXPANSION",
+      direction: "BULLISH",
+      summary: "Tight low-ATR compression regime explodes into wide-range breakout.",
+      expected_outcome: "Transition logged in E32 from COMPRESSION to EXPANSION.",
+      tags: ["FAMILY_H", "VOLATILITY", "EXPANSION", "SYNTHETIC_BENCHMARK"],
+      bars: buildSeries("BANKNIFTY-SYNTH-H04-FUT", 52100, (i) => {
+        if (i < 35) return { delta: i % 2 === 0 ? 6 : -6, wickUp: 6, wickDown: 6, vol: 900 };
+        return { delta: i % 4 === 0 ? -12 : 42, wickUp: 28, wickDown: 12, vol: 5900 };
+      }),
+    },
+    {
+      condition_id: "COND_I06_GAP_OPEN_DRIVE",
+      family: "INTERMARKET_SESSION",
+      scenario_id: "I06",
+      title: "Session Gap Up + Opening Range Extension Drive",
+      regime: "GAP_DRIVE",
+      direction: "BULLISH",
+      summary: "Gap up above prior day range followed by 15m Opening Range high breakout hold.",
+      expected_outcome: "Unfilled gap supports trend-day structure while ORL stays intact.",
+      tags: ["FAMILY_I", "GAP_UP", "OPENING_RANGE", "SYNTHETIC_BENCHMARK"],
+      bars: buildSeries("BANKNIFTY-SYNTH-I06-FUT", 51800, (i) => {
+        if (i === 20) return { delta: 240, wickUp: 20, wickDown: 5, vol: 8800 };
+        if (i > 20 && i < 55) return { delta: i % 5 === 0 ? -15 : 24, vol: 3600 };
+        return { delta: 6 };
+      }),
+    },
+    {
+      condition_id: "COND_J01_HTF_LTF_CONFLICT",
+      family: "FAILURE_SPECIAL",
+      scenario_id: "J01",
+      title: "Lower-TF Bullish CHoCH Conflicting Bearish HTF Trend",
+      regime: "MULTI_REGIME_CONFLICT",
+      direction: "CONFLICT",
+      summary: "Multi-phase reversal attempt inside a broader bearish trend (26 Nov multi-transition session model).",
+      expected_outcome: "Preserves TIMEFRAME_CONFLICT / J01 without forcing a single biased call.",
+      tags: ["FAMILY_J", "CONFLICT", "VIS_26NOV", "REGRESSION_3", "SYNTHETIC_BENCHMARK"],
+      bars: buildSeries("BANKNIFTY-SYNTH-J01-FUT", 52800, (i) => {
+        if (i < 35) return { delta: -24, vol: 3100 };
+        if (i >= 35 && i < 52) return { delta: 36, vol: 3600 };
+        return { delta: -28, vol: 3300 };
+      }),
+    },
+  ];
+
+  const createdAt = new Date().toISOString();
+  return specs.map((sp) => {
+    const structure = evaluateStructureWithProtectedSwings(sp.bars, 3);
+    const sweeps = evaluateSweepLifecycle(sp.bars, 12, 6);
+    const zones = evaluateZoneLifecycles(sp.bars, 40);
+    const paper = runChronologicalPaperSimulation(sp.bars, {
+      underlying: "BANKNIFTY",
+      instrument: sp.bars[0].instrument,
+      asset_class: "FUTURES",
+      timeframe: "5m",
+      variant: "CLOSE_CONFIRMATION",
+    });
+    const lastBreak = structure.breaks[structure.breaks.length - 1] || null;
+    const lastSweep = sweeps[sweeps.length - 1] || null;
+    return {
+      ...sp,
+      source: "SYNTHETIC_BENCHMARK",
+      timeframe: "5m",
+      created_at: createdAt,
+      evaluation: {
+        swings_count: structure.external_swings.length,
+        sweeps_count: sweeps.length,
+        breaks_count: structure.breaks.length,
+        zones_count: zones.length,
+        paper_trades: paper.sample_size,
+        paper_expectancy_pts: paper.expectancy_pts,
+        last_break: lastBreak ? `${lastBreak.event} @ ${lastBreak.price}` : null,
+        last_sweep: lastSweep ? `${lastSweep.direction} (${lastSweep.lifecycle_state}) @ ${lastSweep.reference_level}` : null,
+      },
+    };
+  });
+}
+

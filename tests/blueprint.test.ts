@@ -25,6 +25,9 @@ import {
   evaluateBehaviourHypotheses,
   buildCandleAttributions,
   runReplayVersionComparison,
+  computeDevelopingPocSeries,
+  computeGapClassification,
+  computeConstituentBreadth,
 } from "../src/engines_core.js";
 import {
   SCENARIO_CATALOGUE,
@@ -33,6 +36,7 @@ import {
   discoverProvisionalPatterns,
   validateProvisionalPattern,
   buildScenarioFixtures,
+  buildDefaultInbuiltConditionPack,
   detectRegimeTransitions,
   attributeCaseOutcome,
   computeProbabilityCalibrations,
@@ -41,7 +45,7 @@ import {
 import { runChronologicalPaperSimulation } from "../src/paper_sim.js";
 import { redactSecrets } from "../src/logger.js";
 import { db } from "../src/db.js";
-import { loadConfig, resampleBars, store } from "../src/store.js";
+import { loadConfig, resampleBars, store, updateResearchConfig } from "../src/store.js";
 import type {
   InstrumentMeta,
   LifecycleTransitionRecord,
@@ -933,4 +937,434 @@ test("Layer 11D: E22 alert ledger/pause, E25 version compare, E26 signed export 
   });
   assert.notEqual(cleanupRun.status, 0, "cleanup without --confirm must refuse with non-zero exit code");
 });
+
+test("Layer 11E: Blueprint §6 RawRow SQLite roundtrip, new persistence tables, compact(), E08 config thresholds & E27/E28/E30/E33/E34", () => {
+  const uniqueId = `EVT_S6_${Date.now()}`;
+  const uniqueTs = new Date().toISOString();
+  const optRow: RawRow = {
+    event_id: uniqueId,
+    raw_ref: `RAW_REF_${uniqueId}`,
+    sequence: "4242",
+    timezone: "Asia/Kolkata",
+    method: "BROKER_OPTIONS_CHAIN",
+    quality: "HEALTHY",
+    schema_version: "1.0.0",
+    timestamp: uniqueTs,
+    receive_time: uniqueTs,
+    asset_class: "OPTIONS",
+    instrument: "BANKNIFTY-52000-CE",
+    underlying: "BANKNIFTY",
+    expiry: "2026-12-31",
+    strike: 52000,
+    option_type: "CE",
+    open: 210,
+    high: 225,
+    low: 205,
+    close: 220,
+    volume: 12000,
+    oi: 450000,
+    iv: 14.8,
+    source: "ANGEL_ONE_SMARTAPI",
+    evidence: "OBSERVED",
+  };
+  db.insertRawEvents([optRow]);
+  const loadedRaw = db.loadRecentRawEvents(250).find((r) => r.event_id === uniqueId);
+  assert.ok(loadedRaw, "RawRow §6 metadata must persist and hydrate from SQLite");
+  assert.equal(loadedRaw.raw_ref, `RAW_REF_${uniqueId}`);
+  assert.equal(loadedRaw.sequence, "4242");
+  assert.equal(loadedRaw.timezone, "Asia/Kolkata");
+  assert.equal(loadedRaw.method, "BROKER_OPTIONS_CHAIN");
+  assert.equal(loadedRaw.quality, "HEALTHY");
+  assert.equal(loadedRaw.schema_version, "1.0.0");
+  assert.equal(loadedRaw.expiry, "2026-12-31");
+  assert.equal(loadedRaw.strike, 52000);
+  assert.equal(loadedRaw.option_type, "CE");
+  assert.equal(loadedRaw.iv, 14.8);
+
+  // Regime transitions, bar revisions, provisional discoveries, audit logs + compact()
+  const tsNow = new Date().toISOString();
+  db.saveRegimeTransitions([
+    {
+      transition_id: `RT_${Date.now()}`,
+      dimension: "TREND",
+      from_regime: "NEUTRAL",
+      to_regime: "BULLISH",
+      timestamp: tsNow,
+      timeframe: "5m",
+      evidence_class: "DERIVED",
+      reason: "Test regime shift",
+    },
+  ]);
+  assert.ok(db.loadRegimeTransitions(20).length >= 1);
+
+  db.saveBarRevisions([
+    {
+      revision_id: `BR_${Date.now()}`,
+      instrument: "BANKNIFTY-FUT",
+      asset_class: "FUTURES",
+      timeframe: "5m",
+      bar_time: "2026-12-15T05:25:00.000Z",
+      previous_close: 52010,
+      revised_close: 52040,
+      received_at: tsNow,
+      reason: "Late tick revision test",
+    },
+  ]);
+  assert.ok(db.loadBarRevisions(20).length >= 1);
+
+  db.saveProvisionalDiscoveries([
+    {
+      candidate_id: `PROV_TEST_${Date.now()}`,
+      version: "0.1.0-provisional",
+      pattern_fingerprint: "TEST_A->TEST_B->TEST_C",
+      event_sequence: ["TEST_A", "TEST_B", "TEST_C"],
+      event_refs: ["E1", "E2", "E3"],
+      sample_count: 3,
+      baseline_frequency: 4.5,
+      false_discovery_review: "HOLDOUT_RECURRING",
+      review_status: "PROVISIONAL",
+      limitations: ["Test provisional"],
+      first_seen: tsNow,
+      last_seen: tsNow,
+    },
+  ]);
+  assert.ok(db.loadProvisionalDiscoveries(20).some((p) => p.baseline_frequency === 4.5));
+
+  db.appendAuditLog({
+    engine_id: "E26_TEST",
+    action: "TEST_AUDIT_LOG",
+    code_version: "2.7.0",
+    config_version: "1.0.0",
+    detail: "Audit log persistence test",
+    timestamp: tsNow,
+  });
+  assert.ok(db.loadAuditLogs(20).some((a) => a.action === "TEST_AUDIT_LOG"));
+
+  const compactRes = db.compact();
+  assert.equal(compactRes.ok, true);
+  assert.equal(compactRes.integrity.toLowerCase(), "ok");
+
+  // E08 config threshold sensitivity
+  const zBars = makeBars(12, 52000, (i, open) =>
+    i === 5
+      ? { open, high: open + 25, low: open - 5, close: open - 3 }
+      : i === 6
+      ? { open, high: open + 70, low: open + 35, close: open + 65 }
+      : {}
+  );
+  const unFilteredZones = evaluateZoneLifecycles(zBars, 60, { fvgMinGap: 0, obMinimumBody: 0 });
+  const strictFilteredZones = evaluateZoneLifecycles(zBars, 60, { fvgMinGap: 500, obMinimumBody: 500 });
+  assert.ok(unFilteredZones.length >= 1);
+  assert.equal(strictFilteredZones.length, 0);
+
+  // E27 fixtures cover ALL APPROVED definitions + all 6 VIS_* observations
+  const fixtures = buildScenarioFixtures();
+  const fixtureIds = new Set(fixtures.map((f) => f.scenario_id));
+  const requiredDefs = SCENARIO_CATALOGUE.filter(
+    (d) => d.status === "APPROVED" || d.status === "VISUAL_RESEARCH_OBSERVATION"
+  );
+  for (const def of requiredDefs) {
+    assert.ok(fixtureIds.has(def.scenario_id), `Missing SYNTHETIC fixture for ${def.scenario_id}`);
+  }
+  assert.ok(fixtures.every((f) => f.source === "SYNTHETIC"));
+
+  // E28 filters out quality === "INVALID" and future-dated events
+  const relsFiltered = buildEventRelationships(
+    [
+      { event_id: "R1", event_type: "SSL_SWEEP", time: "2026-12-15T04:00:00Z", price: 52000, quality: "HEALTHY" },
+      { event_id: "R_BAD", event_type: "BAD_EVT", time: "2026-12-15T04:03:00Z", price: 52010, quality: "INVALID" },
+      { event_id: "R2", event_type: "BULLISH_CHOCH", time: "2026-12-15T04:05:00Z", price: 52050, quality: "HEALTHY" },
+      { event_id: "R_FUT", event_type: "FUTURE_EVT", time: "2026-12-15T09:00:00Z", price: 52500, quality: "HEALTHY" },
+    ],
+    5,
+    "2026-12-15T04:10:00Z"
+  );
+  assert.equal(relsFiltered.length, 1);
+  assert.equal(relsFiltered[0].from_event_id, "R1");
+  assert.equal(relsFiltered[0].to_event_id, "R2");
+
+  // E30 baseline_frequency & false_discovery_review + E33 UNRESOLVED & regime_tag + E34 excluding UNRESOLVED
+  const baseEvts = [
+    { event_id: "B1", event_type: "X_A", time: "2026-12-10T04:00:00Z" },
+    { event_id: "B2", event_type: "X_B", time: "2026-12-10T04:05:00Z" },
+    { event_id: "B3", event_type: "X_C", time: "2026-12-10T04:10:00Z" },
+    { event_id: "B4", event_type: "X_A", time: "2026-12-10T05:00:00Z" },
+    { event_id: "B5", event_type: "X_B", time: "2026-12-10T05:05:00Z" },
+    { event_id: "B6", event_type: "X_C", time: "2026-12-10T05:10:00Z" },
+  ];
+  const prov = discoverProvisionalPatterns(baseEvts, [])[0];
+  const valRes = validateProvisionalPattern(prov, baseEvts.slice(0, 3), baseEvts);
+  assert.ok(typeof valRes.baseline_frequency === "number");
+  assert.ok(valRes.false_discovery_review.length > 0);
+  assert.equal(valRes.review_status, "PROVISIONAL");
+
+  const shortBars = makeBars(15, 52000);
+  const unresolvedAttr = attributeCaseOutcome(
+    { case_id: "UNRES_CASE", scenario_id: "C01", direction: "BULLISH", detected_at: shortBars[10].timestamp },
+    shortBars,
+    12,
+    "HIGH_VOL_5M"
+  );
+  assert.ok(unresolvedAttr);
+  assert.equal(unresolvedAttr.outcome_label, "UNRESOLVED");
+  assert.equal(unresolvedAttr.regime_tag, "HIGH_VOL_5M");
+
+  const mixedAttributions: OutcomeAttributionRecord[] = [
+    ...Array.from({ length: 10 }, (_, i) => ({
+      attribution_id: `RES_${i}`,
+      case_id: `RC_${i}`,
+      scenario_id: "C01",
+      signal_time: new Date(Date.parse("2026-12-15T04:00:00Z") + i * 300_000).toISOString(),
+      outcome_window_bars: 12,
+      resolved_at: new Date(Date.parse("2026-12-15T05:00:00Z") + i * 300_000).toISOString(),
+      max_favorable_excursion: 90,
+      max_adverse_excursion: 15,
+      forward_return_pts: i < 8 ? 60 : -20,
+      outcome_label: (i < 8 ? "FAVORABLE" : "ADVERSE") as "FAVORABLE" | "ADVERSE",
+      regime_tag: "TRENDING_5M",
+      evidence_class: "DERIVED" as const,
+    })),
+    unresolvedAttr,
+  ];
+  const calWithUnres = computeProbabilityCalibrations(mixedAttributions, 10).find((c) => c.scenario_id === "C01")!;
+  assert.equal(calWithUnres.sample_size, 10, "UNRESOLVED attributions must be excluded from calibration denominator");
+  assert.ok(calWithUnres.regime_coverage.includes("TRENDING_5M"));
+  assert.equal(calWithUnres.documented_horizon, "12 bars");
+  assert.ok(calWithUnres.split_hit_rates && typeof calWithUnres.split_hit_rates.train === "number");
+});
+
+test("Layer 11F: E35 FUTURE_CANDLE_ACCESS & OUTCOME_LEAKAGE detection, Phase 14 gap-through fills & read-only/stream boundaries", () => {
+  const bars = makeBars(40, 52000);
+  const leakyAudit = runNoLookaheadAudit({
+    bars,
+    swings: [{ time: bars[8].timestamp, price: bars[8].high!, type: "HIGH" }],
+    transitions: [],
+    swingLookback: 3,
+    attributions: [
+      {
+        attribution_id: "LEAK_FUTURE",
+        case_id: "CFUT",
+        scenario_id: "C01",
+        signal_time: bars[10].timestamp,
+        outcome_window_bars: 12,
+        resolved_at: new Date(Date.parse(bars[bars.length - 1].timestamp) + 600_000).toISOString(),
+        max_favorable_excursion: 100,
+        max_adverse_excursion: 10,
+        forward_return_pts: 90,
+        outcome_label: "FAVORABLE",
+        evidence_class: "DERIVED",
+      },
+      {
+        attribution_id: "LEAK_OUTCOME",
+        case_id: "CLEAK",
+        scenario_id: "C01",
+        signal_time: bars[15].timestamp,
+        outcome_window_bars: 12,
+        resolved_at: bars[12].timestamp,
+        max_favorable_excursion: 100,
+        max_adverse_excursion: 10,
+        forward_return_pts: 90,
+        outcome_label: "FAVORABLE",
+        evidence_class: "DERIVED",
+      },
+    ],
+    paperTrades: [
+      {
+        trade_id: "BAD_TRADE_1",
+        underlying: "BANKNIFTY",
+        direction: "BULLISH",
+        variant: "CLOSE_CONFIRMATION",
+        signal_time: bars[15].timestamp,
+        fill_time: bars[14].timestamp,
+        exit_time: bars[13].timestamp,
+        signal_price: 52000,
+        reference_entry_price: 52000,
+        simulated_fill_price: 52002,
+        invalidation_ref: 51900,
+        target_ref: 52200,
+        opposing_liquidity_ref: 52150,
+        next_structural_ref: 52200,
+        htf_target_ref: 52300,
+        target_selection_rule: "TEST",
+        expiry_context: "2026-12-31",
+        exit_price: 52100,
+        spread_cost: 2,
+        fee_cost: 3,
+        slippage_cost: 2,
+        gross_points: 100,
+        net_points: 93,
+        outcome: "TARGET",
+        split: "TRAIN",
+      },
+    ],
+  });
+  assert.equal(leakyAudit.passed, false);
+  const futureCheck = leakyAudit.checks.find((c) => c.check === "FUTURE_CANDLE_ACCESS");
+  const outcomeCheck = leakyAudit.checks.find((c) => c.check === "OUTCOME_LEAKAGE");
+  assert.equal(futureCheck?.passed, false);
+  assert.equal(outcomeCheck?.passed, false);
+
+  // Phase 14 bar-open target gap-through fill check
+  const gapBars = makeBars(35, 52000, (i) => {
+    if (i < 22) return { open: 52000, high: 52020, low: 51980, close: 52005 };
+    if (i === 22) return { open: 52000, high: 52050, low: 51910, close: 52040 }; // SSL sweep & reclaim trigger
+    if (i === 23) return { open: 52045, high: 52060, low: 52040, close: 52055 }; // fillBar
+    if (i === 24) return { open: 52800, high: 52850, low: 52790, close: 52820 }; // open gaps far past 2R targetRef
+    return { open: 52820, high: 52840, low: 52800, close: 52810 };
+  });
+  const gapSim = runChronologicalPaperSimulation(gapBars, {
+    underlying: "BANKNIFTY",
+    timeframe: "5m",
+    variant: "CLOSE_CONFIRMATION",
+    horizon_bars: 6,
+  });
+  assert.ok(gapSim.sample_size >= 1);
+  assert.ok((gapSim.gap_events_count ?? 0) >= 1, "Expected bar-open gap-through exit to increment gap_events_count");
+
+  // Strict no-order-execution boundary & stream boundary check
+  const serverSource = fs.readFileSync(path.join(process.cwd(), "server.ts"), "utf-8");
+  assert.equal(/placeOrder|\/orders\b|modifyOrder|cancelOrder/i.test(serverSource), false, "server.ts must contain zero broker execution routes");
+  const dashHtml = fs.readFileSync(path.join(process.cwd(), "src", "dashboard.html"), "utf-8");
+  assert.equal(/placeOrder|\/orders\b|modifyOrder|cancelOrder/i.test(dashHtml), false, "dashboard.html must contain zero broker execution controls");
+});
+
+test("Layer 12: EQUITY isolation, E05 multi-level depth diffs, E10 dev-POC & gap, E17 breadth, DB backtests & portable benchmark library", () => {
+  // 1. EQUITY stream support & isolation
+  const eqInstMap: Record<string, InstrumentMeta> = {
+    ...SAMPLE_INSTRUMENT_MAP,
+    "1333": {
+      token: "1333",
+      instrument: "HDFCBANK-EQ",
+      asset_class: "EQUITY",
+      underlying: "BANKNIFTY",
+      exchange: "NSE",
+    },
+  };
+  const eqCheck = validateInstrumentContract(
+    { instrument: "HDFCBANK-EQ", asset_class: "EQUITY", underlying: "BANKNIFTY", timestamp: "2026-12-15T06:00:00Z" },
+    eqInstMap
+  );
+  assert.equal(eqCheck.valid, true);
+  assert.equal(eqCheck.state, "ACTIVE");
+
+  // 2. E05 Multi-level depth bid/ask additions & cancellations
+  const depthRes = evaluateDepthResiliency([
+    {
+      instrument: "BANKNIFTY-FUT",
+      timestamp: "2026-12-15T04:00:00Z",
+      receive_time: "2026-12-15T04:00:00Z",
+      bids: [
+        { price: 52000, quantity: 100, orders: 2 },
+        { price: 51995, quantity: 200, orders: 3 },
+      ],
+      asks: [
+        { price: 52010, quantity: 150, orders: 2 },
+        { price: 52015, quantity: 100, orders: 1 },
+      ],
+    },
+    {
+      instrument: "BANKNIFTY-FUT",
+      timestamp: "2026-12-15T04:00:02Z",
+      receive_time: "2026-12-15T04:00:02Z",
+      bids: [
+        { price: 52000, quantity: 180, orders: 3 }, // +80 bid addition
+        { price: 51995, quantity: 140, orders: 2 }, // -60 bid cancellation
+      ],
+      asks: [
+        { price: 52010, quantity: 210, orders: 3 }, // +60 ask addition
+        { price: 52015, quantity: 50, orders: 1 },  // -50 ask cancellation
+      ],
+    },
+  ]);
+  assert.equal(depthRes.state, "AVAILABLE");
+  assert.equal(depthRes.bid_additions, 1);
+  assert.equal(depthRes.bid_cancellations, 1);
+  assert.equal(depthRes.ask_additions, 1);
+  assert.equal(depthRes.ask_cancellations, 1);
+  assert.equal(depthRes.net_added_qty, 140);
+  assert.equal(depthRes.net_cancelled_qty, 110);
+
+  // 3. E10 Developing POC & Gap classification
+  const bars = makeBars(40, 52000);
+  const devPoc = computeDevelopingPocSeries(bars, 20);
+  assert.equal(devPoc.length, 4);
+  assert.deepEqual(devPoc.map((d) => d.checkpoint_pct), [25, 50, 75, 100]);
+
+  const gapUp = computeGapClassification(52300, 52000, 52400, 52100);
+  assert.equal(gapUp.gap_type, "GAP_UP");
+  assert.equal(gapUp.gap_filled, false);
+
+  // 4. E17 Constituent Breadth
+  const breadth = computeConstituentBreadth([
+    {
+      symbol: "HDFCBANK",
+      instrument: "HDFCBANK-EQ",
+      exchange: "NSE",
+      starter_weight_bnf_pct: 28.5,
+      starter_weight_nifty_pct: 11.4,
+      weight_method: "STARTER_WEIGHT_APPROX",
+      last_price: 1750,
+      prev_close: 1700,
+      day_change_pct: 2.94,
+      volume: 100000,
+      bars_5m_count: 50,
+      bars_1d_count: 20,
+      last_bar_time: "2026-12-15T09:00:00Z",
+      trend_bias: "BULLISH",
+      status: "OBSERVED",
+    },
+    {
+      symbol: "ICICIBANK",
+      instrument: "ICICIBANK-EQ",
+      exchange: "NSE",
+      starter_weight_bnf_pct: 23.2,
+      starter_weight_nifty_pct: 8.1,
+      weight_method: "STARTER_WEIGHT_APPROX",
+      last_price: 1300,
+      prev_close: 1310,
+      day_change_pct: -0.76,
+      volume: 80000,
+      bars_5m_count: 50,
+      bars_1d_count: 20,
+      last_bar_time: "2026-12-15T09:00:00Z",
+      trend_bias: "BEARISH",
+      status: "OBSERVED",
+    },
+  ]);
+  assert.equal(breadth.available, true);
+  assert.equal(breadth.advancing, 1);
+  assert.equal(breadth.declining, 1);
+  assert.ok(breadth.weighted_bnf_score_pct !== null);
+
+  // 5. Portable Inbuilt Market Condition Pack validation
+  const pack = buildDefaultInbuiltConditionPack();
+  assert.equal(pack.length, 15);
+  assert.ok(pack.every((c) => c.source === "SYNTHETIC_BENCHMARK" && c.bars.length === 80));
+
+  // 6. Strategy Run SQLite save + Seed pack SQLite save + Provisional Review persistence
+  const seeded = store.seedInbuiltMarketConditions(true);
+  assert.equal(seeded.source, "SYNTHETIC_BENCHMARK");
+  assert.ok(seeded.total >= 15);
+  const loadedCond = store.getMarketConditionDetail("COND_A01_BULL_TREND");
+  assert.ok(loadedCond && loadedCond.bars.length === 80);
+
+  const syntheticRun = store.runStrategyAndSave({
+    underlying: "BANKNIFTY",
+    asset_class: "FUTURES",
+    instrument: "BANKNIFTY-TEST-FUT",
+    timeframe: "5m",
+    variant: "CLOSE_CONFIRMATION",
+    save: true,
+  });
+  assert.ok(syntheticRun.run_id.startsWith("RUN_"));
+  const runsList = store.listSavedBacktestRuns(10);
+  assert.ok(runsList.some((r) => r.run_id === syntheticRun.run_id));
+
+  // Verify config override update works cleanly and restores default threshold cleanly
+  const prevCfg = loadConfig();
+  const updatedCfg = updateResearchConfig({ swing_lookback: 4 });
+  assert.equal(updatedCfg.swing_lookback, 4);
+  updateResearchConfig({ swing_lookback: prevCfg.swing_lookback, version: prevCfg.version });
+});
+
 

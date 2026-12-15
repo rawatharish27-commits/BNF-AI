@@ -12,6 +12,8 @@ export const TARGET_SELECTION_RULE_VERSION = "RR_2_0_WITH_OPPOSING_LIQ_AND_HTF_R
 
 export interface PaperSimOptions {
   underlying: UnderlyingSymbol;
+  instrument?: string;
+  asset_class?: string;
   timeframe: TimeframeKey;
   variant?: ResearchExecutionVariant;
   spread_points?: number;
@@ -55,21 +57,24 @@ export function runChronologicalPaperSimulation(
   bars: RawRow[],
   opts: PaperSimOptions
 ): PaperSimulationReport {
-  const variant: ResearchExecutionVariant = opts.variant || "CLOSE_CONFIRMATION";
-  const spread = opts.spread_points ?? (opts.underlying === "BANKNIFTY" ? 2.5 : 1.0);
-  const feePts = opts.fee_points_roundtrip ?? (opts.underlying === "BANKNIFTY" ? 3.5 : 1.5);
-  const slippage = opts.slippage_points ?? (opts.underlying === "BANKNIFTY" ? 2.0 : 1.0);
-  const latencyBars = Math.max(1, opts.latency_bars ?? 1);
-  const horizonBars = Math.max(4, opts.horizon_bars ?? 12);
-  const lookback = Math.max(3, opts.swing_lookback ?? 8);
-  const expiryContext = opts.expiry_context || "EXPIRY_UNSPECIFIED";
-
   const sorted = bars
     .filter((b) => Number.isFinite(b.close))
     .slice()
     .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
 
+  const lastClose = sorted.length ? sorted[sorted.length - 1].close : 0;
+  const isLowNominal = lastClose > 0 && lastClose < 10000;
+  const variant: ResearchExecutionVariant = opts.variant || "CLOSE_CONFIRMATION";
+  const spread = opts.spread_points ?? (isLowNominal ? Math.max(0.2, Math.round(lastClose * 0.0004 * 100) / 100) : opts.underlying === "BANKNIFTY" ? 2.5 : 1.0);
+  const feePts = opts.fee_points_roundtrip ?? (isLowNominal ? Math.max(0.4, Math.round(lastClose * 0.0006 * 100) / 100) : opts.underlying === "BANKNIFTY" ? 3.5 : 1.5);
+  const slippage = opts.slippage_points ?? (isLowNominal ? Math.max(0.15, Math.round(lastClose * 0.0003 * 100) / 100) : opts.underlying === "BANKNIFTY" ? 2.0 : 1.0);
+  const latencyBars = Math.max(1, opts.latency_bars ?? 1);
+  const horizonBars = Math.max(4, opts.horizon_bars ?? 12);
+  const lookback = Math.max(3, opts.swing_lookback ?? 8);
+  const expiryContext = opts.expiry_context || "EXPIRY_UNSPECIFIED";
+
   const trades: PaperSimulationTrade[] = [];
+  let gapEventsCount = 0;
   const totalBars = sorted.length;
   const trainCut = Math.floor(totalBars * 0.5);
   const valCut = Math.floor(totalBars * 0.75);
@@ -170,9 +175,17 @@ export function runChronologicalPaperSimulation(
       const bOp = b.open ?? b.close;
       if (direction === "BULLISH") {
         if (bOp <= invalidationRef) {
+          gapEventsCount++;
           exitPrice = round2(bOp - halfSpread - slippage);
           exitTime = b.timestamp;
           outcome = "INVALIDATED";
+          break;
+        }
+        if (bOp >= targetRef) {
+          gapEventsCount++;
+          exitPrice = round2(bOp - halfSpread);
+          exitTime = b.timestamp;
+          outcome = "TARGET";
           break;
         }
         if (bLo <= invalidationRef) {
@@ -189,9 +202,17 @@ export function runChronologicalPaperSimulation(
         }
       } else {
         if (bOp >= invalidationRef) {
+          gapEventsCount++;
           exitPrice = round2(bOp + halfSpread + slippage);
           exitTime = b.timestamp;
           outcome = "INVALIDATED";
+          break;
+        }
+        if (bOp <= targetRef) {
+          gapEventsCount++;
+          exitPrice = round2(bOp + halfSpread);
+          exitTime = b.timestamp;
+          outcome = "TARGET";
           break;
         }
         if (bHi >= invalidationRef) {
@@ -288,6 +309,8 @@ export function runChronologicalPaperSimulation(
   return {
     generated_at: new Date().toISOString(),
     underlying: opts.underlying,
+    instrument: opts.instrument,
+    asset_class: opts.asset_class,
     timeframe: opts.timeframe,
     variant,
     expiry_context: expiryContext,
@@ -311,6 +334,7 @@ export function runChronologicalPaperSimulation(
     max_drawdown_pts: allSummary.max_drawdown_pts,
     calibration_status: trades.length >= 10 ? "CALIBRATED" : "UNKNOWN",
     coverage_pct: Math.min(100, coveragePct),
+    gap_events_count: gapEventsCount,
     ...(variantComparison ? { variant_comparison: variantComparison } : {}),
     trades: trades.slice(-40),
     limitations: [

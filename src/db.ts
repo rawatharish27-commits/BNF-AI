@@ -4,12 +4,19 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type {
   AlertDeliveryRecord,
+  AuditLogRecord,
+  BarRevisionEvent,
   DepthSnapshot,
   LifecycleTransitionRecord,
+  MarketConditionSeed,
   OutcomeAttributionRecord,
+  ProvisionalDiscoveryCandidate,
+  ProvisionalReviewStatus,
   QuarantinedRecord,
   RawRow,
+  RegimeTransitionRecord,
   ResearchEvent,
+  SavedBacktestRun,
   ScenarioMatchCandidate,
 } from "./types.js";
 
@@ -192,6 +199,91 @@ class ResearchDatabase {
           created_at TEXT NOT NULL,
           detail TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS regime_transitions (
+          transition_id TEXT PRIMARY KEY,
+          dimension TEXT NOT NULL,
+          from_regime TEXT,
+          to_regime TEXT NOT NULL,
+          timestamp TEXT NOT NULL,
+          timeframe TEXT NOT NULL,
+          evidence_class TEXT NOT NULL,
+          reason TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_regime_ts ON regime_transitions(timestamp DESC);
+
+        CREATE TABLE IF NOT EXISTS bar_revisions (
+          revision_id TEXT PRIMARY KEY,
+          instrument TEXT NOT NULL,
+          asset_class TEXT NOT NULL,
+          timeframe TEXT NOT NULL,
+          bar_time TEXT NOT NULL,
+          previous_close REAL NOT NULL,
+          revised_close REAL NOT NULL,
+          received_at TEXT NOT NULL,
+          reason TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS provisional_discoveries (
+          candidate_id TEXT PRIMARY KEY,
+          version TEXT NOT NULL,
+          pattern_fingerprint TEXT NOT NULL,
+          event_sequence_json TEXT NOT NULL,
+          event_refs_json TEXT NOT NULL,
+          sample_count INTEGER NOT NULL,
+          baseline_frequency REAL,
+          false_discovery_review TEXT,
+          review_status TEXT NOT NULL,
+          limitations_json TEXT NOT NULL,
+          first_seen TEXT NOT NULL,
+          last_seen TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS audit_logs (
+          audit_id TEXT PRIMARY KEY,
+          timestamp TEXT NOT NULL,
+          engine_id TEXT NOT NULL,
+          action TEXT NOT NULL,
+          code_version TEXT NOT NULL,
+          config_version TEXT NOT NULL,
+          detail TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_logs(timestamp DESC);
+
+        CREATE TABLE IF NOT EXISTS backtest_runs (
+          run_id TEXT PRIMARY KEY,
+          created_at TEXT NOT NULL,
+          underlying TEXT NOT NULL,
+          asset_class TEXT NOT NULL,
+          instrument TEXT NOT NULL,
+          timeframe TEXT NOT NULL,
+          variant TEXT NOT NULL,
+          sample_size INTEGER NOT NULL,
+          expectancy_pts REAL NOT NULL,
+          win_rate_pct REAL,
+          max_drawdown_pts REAL NOT NULL,
+          calibration_status TEXT NOT NULL,
+          payload_json TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_bt_runs_created ON backtest_runs(created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS market_condition_library (
+          condition_id TEXT PRIMARY KEY,
+          family TEXT NOT NULL,
+          scenario_id TEXT NOT NULL,
+          title TEXT NOT NULL,
+          regime TEXT NOT NULL,
+          direction TEXT NOT NULL,
+          source TEXT NOT NULL,
+          timeframe TEXT NOT NULL,
+          summary TEXT NOT NULL,
+          expected_outcome TEXT NOT NULL,
+          tags_json TEXT NOT NULL,
+          bars_json TEXT NOT NULL,
+          evaluation_json TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_mcond_family ON market_condition_library(family, scenario_id);
       `);
       this.migrateTables(db);
       try {
@@ -227,6 +319,20 @@ class ResearchDatabase {
     safeAlter("ALTER TABLE active_signals ADD COLUMN pnl_points REAL");
     safeAlter("ALTER TABLE active_signals ADD COLUMN telegram_status TEXT");
     safeAlter("ALTER TABLE active_signals ADD COLUMN rationale TEXT");
+    // §6 RawRow common + options/futures metadata columns
+    safeAlter("ALTER TABLE raw_events ADD COLUMN event_id TEXT");
+    safeAlter("ALTER TABLE raw_events ADD COLUMN raw_ref TEXT");
+    safeAlter("ALTER TABLE raw_events ADD COLUMN sequence TEXT");
+    safeAlter("ALTER TABLE raw_events ADD COLUMN timezone TEXT");
+    safeAlter("ALTER TABLE raw_events ADD COLUMN method TEXT");
+    safeAlter("ALTER TABLE raw_events ADD COLUMN quality TEXT");
+    safeAlter("ALTER TABLE raw_events ADD COLUMN schema_version TEXT");
+    safeAlter("ALTER TABLE raw_events ADD COLUMN underlying TEXT");
+    safeAlter("ALTER TABLE raw_events ADD COLUMN expiry TEXT");
+    safeAlter("ALTER TABLE raw_events ADD COLUMN strike REAL");
+    safeAlter("ALTER TABLE raw_events ADD COLUMN option_type TEXT");
+    safeAlter("ALTER TABLE raw_events ADD COLUMN iv REAL");
+    safeAlter("ALTER TABLE outcome_attributions ADD COLUMN regime_tag TEXT");
   }
 
   ping(): {
@@ -268,6 +374,12 @@ class ResearchDatabase {
           lifecycle_transitions: countOf("lifecycle_transitions"),
           scenario_cases: countOf("scenario_cases"),
           outcome_attributions: countOf("outcome_attributions"),
+          regime_transitions: countOf("regime_transitions"),
+          bar_revisions: countOf("bar_revisions"),
+          provisional_discoveries: countOf("provisional_discoveries"),
+          audit_logs: countOf("audit_logs"),
+          backtest_runs: countOf("backtest_runs"),
+          market_condition_library: countOf("market_condition_library"),
         },
       };
     } catch (err) {
@@ -315,12 +427,21 @@ class ResearchDatabase {
         INSERT OR IGNORE INTO raw_events (
           asset_class, instrument, timestamp, receive_time,
           open, high, low, close, volume, oi, bid, ask,
-          bid_size, ask_size, trade_price, trade_size, source, evidence
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          bid_size, ask_size, trade_price, trade_size, source, evidence,
+          event_id, raw_ref, sequence, timezone, method, quality, schema_version,
+          underlying, expiry, strike, option_type, iv
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       this.db.exec("BEGIN");
       try {
         for (const r of rows) {
+          const eventId =
+            r.event_id ||
+            crypto
+              .createHash("sha1")
+              .update(`${r.asset_class}|${r.instrument}|${r.timestamp}|${r.sequence ?? ""}`)
+              .digest("hex")
+              .slice(0, 20);
           stmt.run(
             r.asset_class,
             r.instrument,
@@ -339,7 +460,19 @@ class ResearchDatabase {
             r.trade_price ?? null,
             r.trade_size ?? null,
             r.source ?? null,
-            r.evidence ?? null
+            r.evidence ?? null,
+            eventId,
+            r.raw_ref ?? `${r.source || "STREAM"}:${r.instrument}:${r.timestamp}`,
+            r.sequence != null ? String(r.sequence) : null,
+            r.timezone ?? "Asia/Kolkata",
+            r.method ?? (r.asset_class === "SPOT" ? "INDEX_LTP" : "BROKER_STREAM"),
+            r.quality ?? "HEALTHY",
+            r.schema_version ?? "1.0.0",
+            r.underlying ?? null,
+            r.expiry ?? null,
+            r.strike ?? null,
+            r.option_type ?? null,
+            r.iv ?? null
           );
         }
         this.db.exec(
@@ -361,7 +494,9 @@ class ResearchDatabase {
       const rows = this.db
         .prepare(
           `SELECT asset_class, instrument, timestamp, receive_time, open, high, low, close,
-                  volume, oi, bid, ask, bid_size, ask_size, trade_price, trade_size, source, evidence
+                  volume, oi, bid, ask, bid_size, ask_size, trade_price, trade_size, source, evidence,
+                  event_id, raw_ref, sequence, timezone, method, quality, schema_version,
+                  underlying, expiry, strike, option_type, iv
            FROM raw_events ORDER BY id DESC LIMIT ?`
         )
         .all(limit) as Array<Record<string, unknown>>;
@@ -385,6 +520,18 @@ class ResearchDatabase {
         trade_size: r.trade_size != null ? Number(r.trade_size) : null,
         source: r.source ? String(r.source) : undefined,
         evidence: r.evidence ? String(r.evidence) : undefined,
+        event_id: r.event_id ? String(r.event_id) : undefined,
+        raw_ref: r.raw_ref ? String(r.raw_ref) : undefined,
+        sequence: r.sequence ? String(r.sequence) : null,
+        timezone: r.timezone ? String(r.timezone) : undefined,
+        method: r.method ? String(r.method) : undefined,
+        quality: r.quality ? String(r.quality) : undefined,
+        schema_version: r.schema_version ? String(r.schema_version) : undefined,
+        underlying: r.underlying ? String(r.underlying) : undefined,
+        expiry: r.expiry ? String(r.expiry) : null,
+        strike: r.strike != null ? Number(r.strike) : null,
+        option_type: r.option_type ? String(r.option_type) : null,
+        iv: r.iv != null ? Number(r.iv) : null,
       }));
     } catch {
       return [];
@@ -449,28 +596,28 @@ class ResearchDatabase {
   } | null {
     if (!this.db) return null;
     try {
-      const meta =
-        this.getKv<{
-          instrument?: string;
-          interval?: string;
-          source?: string;
-          fetched_at?: string;
-        }>(`history_meta:${instrument}:${interval}`) ||
-        this.getKv<{
-          instrument?: string;
-          interval?: string;
-          source?: string;
-          fetched_at?: string;
-        }>("history_meta");
+      const meta = this.getKv<{
+        instrument?: string;
+        interval?: string;
+        source?: string;
+        fetched_at?: string;
+      }>(`history_meta:${instrument}:${interval}`);
       const rows = this.db
         .prepare(
-          `SELECT instrument, timestamp, open, high, low, close, volume, source
+          `SELECT instrument, timestamp, open, high, low, close, volume, source, fetched_at
            FROM history_candles WHERE instrument = ? AND interval = ? ORDER BY timestamp ASC`
         )
         .all(instrument, interval) as Array<Record<string, unknown>>;
       if (!rows.length) return null;
-      const underlying = instrument.startsWith("NIFTY") ? "NIFTY" : "BANKNIFTY";
-      const assetClass = instrument.includes("FUT") ? "FUTURES" : "SPOT";
+      const instUpper = instrument.toUpperCase();
+      const underlying = instUpper.split("-")[0] || (instUpper.startsWith("NIFTY") ? "NIFTY" : "BANKNIFTY");
+      const assetClass: RawRow["asset_class"] = instUpper.includes("-FUT")
+        ? "FUTURES"
+        : instUpper.includes("-CE-") || instUpper.includes("-PE-") || instUpper.endsWith("-CE") || instUpper.endsWith("-PE")
+        ? "OPTIONS"
+        : instUpper.endsWith("-EQ") || (!instUpper.endsWith("-SPOT") && instUpper !== "INDIA-VIX")
+        ? "EQUITY"
+        : "SPOT";
       const candles: RawRow[] = rows.map((r) => ({
         timestamp: String(r.timestamp),
         instrument: String(r.instrument),
@@ -487,12 +634,61 @@ class ResearchDatabase {
       return {
         instrument: meta?.instrument || candles[0].instrument,
         interval: meta?.interval || interval,
-        source: meta?.source || "ANGEL_ONE_HISTORICAL",
-        fetched_at: meta?.fetched_at,
+        source: meta?.source || (rows[rows.length - 1].source ? String(rows[rows.length - 1].source) : "ANGEL_ONE_HISTORICAL"),
+        fetched_at: meta?.fetched_at || (rows[rows.length - 1].fetched_at ? String(rows[rows.length - 1].fetched_at) : undefined),
         candles,
       };
     } catch {
       return null;
+    }
+  }
+
+  listAvailableHistorySeries(): Array<{
+    instrument: string;
+    interval: string;
+    asset_class: string;
+    underlying: string;
+    bars_count: number;
+    from_ts: string;
+    to_ts: string;
+    source: string;
+    fetched_at: string | null;
+  }> {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare(
+          `SELECT instrument, interval, COUNT(*) AS cnt, MIN(timestamp) AS min_ts, MAX(timestamp) AS max_ts,
+                  MAX(source) AS src, MAX(fetched_at) AS f_at
+           FROM history_candles
+           GROUP BY instrument, interval
+           ORDER BY instrument ASC, interval ASC`
+        )
+        .all() as Array<Record<string, unknown>>;
+      return rows.map((r) => {
+        const inst = String(r.instrument);
+        const up = inst.toUpperCase();
+        const assetClass = up.includes("-FUT")
+          ? "FUTURES"
+          : up.includes("-CE-") || up.includes("-PE-") || up.endsWith("-CE") || up.endsWith("-PE")
+          ? "OPTIONS"
+          : up.endsWith("-EQ") || (!up.endsWith("-SPOT") && up !== "INDIA-VIX")
+          ? "EQUITY"
+          : "SPOT";
+        return {
+          instrument: inst,
+          interval: String(r.interval),
+          asset_class: assetClass,
+          underlying: up.split("-")[0] || inst,
+          bars_count: Number(r.cnt || 0),
+          from_ts: String(r.min_ts || ""),
+          to_ts: String(r.max_ts || ""),
+          source: String(r.src || "ANGEL_ONE_HISTORICAL"),
+          fetched_at: r.f_at ? String(r.f_at) : null,
+        };
+      });
+    } catch {
+      return [];
     }
   }
 
@@ -797,10 +993,10 @@ class ResearchDatabase {
     if (!this.db || !records.length) return;
     try {
       const stmt = this.db.prepare(`
-        INSERT OR IGNORE INTO outcome_attributions (
+        INSERT OR REPLACE INTO outcome_attributions (
           attribution_id, case_id, scenario_id, signal_time, outcome_window_bars, resolved_at,
-          max_favorable_excursion, max_adverse_excursion, forward_return_pts, outcome_label, evidence_class
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          max_favorable_excursion, max_adverse_excursion, forward_return_pts, outcome_label, regime_tag, evidence_class
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       this.db.exec("BEGIN");
       try {
@@ -816,9 +1012,13 @@ class ResearchDatabase {
             a.max_adverse_excursion,
             a.forward_return_pts,
             a.outcome_label,
+            a.regime_tag ?? "UNKNOWN",
             a.evidence_class
           );
         }
+        this.db.exec(
+          "DELETE FROM outcome_attributions WHERE rowid NOT IN (SELECT rowid FROM outcome_attributions ORDER BY rowid DESC LIMIT 2000)"
+        );
         this.db.exec("COMMIT");
       } catch (err) {
         this.db.exec("ROLLBACK");
@@ -846,6 +1046,7 @@ class ResearchDatabase {
         max_adverse_excursion: Number(r.max_adverse_excursion),
         forward_return_pts: Number(r.forward_return_pts),
         outcome_label: String(r.outcome_label) as OutcomeAttributionRecord["outcome_label"],
+        regime_tag: r.regime_tag ? String(r.regime_tag) : undefined,
         evidence_class: "DERIVED",
       }));
     } catch {
@@ -1026,6 +1227,445 @@ class ResearchDatabase {
     } catch {
       return [];
     }
+  }
+
+  saveRegimeTransitions(records: RegimeTransitionRecord[]): void {
+    if (!this.db || !records.length) return;
+    try {
+      const stmt = this.db.prepare(`
+        INSERT OR IGNORE INTO regime_transitions (
+          transition_id, dimension, from_regime, to_regime, timestamp, timeframe, evidence_class, reason
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      this.db.exec("BEGIN");
+      try {
+        for (const r of records) {
+          stmt.run(
+            r.transition_id,
+            r.dimension,
+            r.from_regime ?? null,
+            r.to_regime,
+            r.timestamp,
+            r.timeframe,
+            r.evidence_class,
+            r.reason
+          );
+        }
+        this.db.exec(
+          "DELETE FROM regime_transitions WHERE rowid NOT IN (SELECT rowid FROM regime_transitions ORDER BY rowid DESC LIMIT 1000)"
+        );
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
+    } catch {
+      // non-fatal
+    }
+  }
+
+  loadRegimeTransitions(limit = 100): RegimeTransitionRecord[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM regime_transitions ORDER BY rowid DESC LIMIT ?")
+        .all(limit) as Array<Record<string, unknown>>;
+      return rows.reverse().map((r) => ({
+        transition_id: String(r.transition_id),
+        dimension: String(r.dimension) as RegimeTransitionRecord["dimension"],
+        from_regime: r.from_regime ? String(r.from_regime) : null,
+        to_regime: String(r.to_regime),
+        timestamp: String(r.timestamp),
+        timeframe: String(r.timeframe),
+        evidence_class: String(r.evidence_class) as RegimeTransitionRecord["evidence_class"],
+        reason: String(r.reason),
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  saveBarRevisions(records: BarRevisionEvent[]): void {
+    if (!this.db || !records.length) return;
+    try {
+      const stmt = this.db.prepare(`
+        INSERT OR IGNORE INTO bar_revisions (
+          revision_id, instrument, asset_class, timeframe, bar_time, previous_close, revised_close, received_at, reason
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      this.db.exec("BEGIN");
+      try {
+        for (const r of records) {
+          stmt.run(
+            r.revision_id,
+            r.instrument,
+            r.asset_class,
+            r.timeframe,
+            r.bar_time,
+            r.previous_close,
+            r.revised_close,
+            r.received_at,
+            r.reason
+          );
+        }
+        this.db.exec(
+          "DELETE FROM bar_revisions WHERE rowid NOT IN (SELECT rowid FROM bar_revisions ORDER BY rowid DESC LIMIT 500)"
+        );
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
+    } catch {
+      // non-fatal
+    }
+  }
+
+  loadBarRevisions(limit = 100): BarRevisionEvent[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM bar_revisions ORDER BY rowid DESC LIMIT ?")
+        .all(limit) as Array<Record<string, unknown>>;
+      return rows.reverse().map((r) => ({
+        revision_id: String(r.revision_id),
+        instrument: String(r.instrument),
+        asset_class: String(r.asset_class),
+        timeframe: String(r.timeframe) as BarRevisionEvent["timeframe"],
+        bar_time: String(r.bar_time),
+        previous_close: Number(r.previous_close),
+        revised_close: Number(r.revised_close),
+        received_at: String(r.received_at),
+        reason: String(r.reason),
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  saveProvisionalDiscoveries(records: ProvisionalDiscoveryCandidate[]): void {
+    if (!this.db || !records.length) return;
+    try {
+      const stmt = this.db.prepare(`
+        INSERT INTO provisional_discoveries (
+          candidate_id, version, pattern_fingerprint, event_sequence_json, event_refs_json,
+          sample_count, baseline_frequency, false_discovery_review, review_status, limitations_json,
+          first_seen, last_seen
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(candidate_id) DO UPDATE SET
+          sample_count = MAX(provisional_discoveries.sample_count, excluded.sample_count),
+          event_refs_json = excluded.event_refs_json,
+          baseline_frequency = COALESCE(excluded.baseline_frequency, provisional_discoveries.baseline_frequency),
+          false_discovery_review = COALESCE(excluded.false_discovery_review, provisional_discoveries.false_discovery_review),
+          last_seen = excluded.last_seen
+      `);
+      this.db.exec("BEGIN");
+      try {
+        for (const r of records) {
+          stmt.run(
+            r.candidate_id,
+            r.version,
+            r.pattern_fingerprint,
+            JSON.stringify(r.event_sequence || []),
+            JSON.stringify(r.event_refs || []),
+            r.sample_count,
+            r.baseline_frequency ?? null,
+            r.false_discovery_review ?? null,
+            r.review_status || "PROVISIONAL",
+            JSON.stringify(r.limitations || []),
+            r.first_seen,
+            r.last_seen
+          );
+        }
+        this.db.exec(
+          "DELETE FROM provisional_discoveries WHERE rowid NOT IN (SELECT rowid FROM provisional_discoveries ORDER BY rowid DESC LIMIT 250)"
+        );
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
+    } catch {
+      // non-fatal
+    }
+  }
+
+  updateProvisionalReviewStatus(
+    candidateId: string,
+    reviewStatus: ProvisionalReviewStatus,
+    reviewNote?: string
+  ): ProvisionalDiscoveryCandidate | null {
+    if (!this.db) return null;
+    try {
+      const existing = this.db
+        .prepare("SELECT * FROM provisional_discoveries WHERE candidate_id = ?")
+        .get(candidateId) as Record<string, unknown> | undefined;
+      if (!existing) return null;
+      const nextNote = reviewNote
+        ? `${reviewStatus}: ${reviewNote}`
+        : String(existing.false_discovery_review || `${reviewStatus} via operator review`);
+      this.db
+        .prepare(
+          "UPDATE provisional_discoveries SET review_status = ?, false_discovery_review = ? WHERE candidate_id = ?"
+        )
+        .run(reviewStatus, nextNote, candidateId);
+      const updated = this.loadProvisionalDiscoveries(250).find((c) => c.candidate_id === candidateId) || null;
+      return updated;
+    } catch {
+      return null;
+    }
+  }
+
+  loadProvisionalDiscoveries(limit = 50): ProvisionalDiscoveryCandidate[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM provisional_discoveries ORDER BY last_seen DESC LIMIT ?")
+        .all(limit) as Array<Record<string, unknown>>;
+      return rows.map((r) => {
+        const rawStatus = String(r.review_status || "PROVISIONAL");
+        const validStatus: ProvisionalReviewStatus =
+          rawStatus === "REVIEWED_APPROVED" || rawStatus === "REJECTED_NOISE"
+            ? rawStatus
+            : "PROVISIONAL";
+        return {
+          candidate_id: String(r.candidate_id),
+          version: String(r.version),
+          pattern_fingerprint: String(r.pattern_fingerprint),
+          event_sequence: JSON.parse(String(r.event_sequence_json || "[]")),
+          event_refs: JSON.parse(String(r.event_refs_json || "[]")),
+          sample_count: Number(r.sample_count),
+          baseline_frequency: r.baseline_frequency != null ? Number(r.baseline_frequency) : null,
+          false_discovery_review: r.false_discovery_review ? String(r.false_discovery_review) : undefined,
+          review_status: validStatus,
+          limitations: JSON.parse(String(r.limitations_json || "[]")),
+          first_seen: String(r.first_seen),
+          last_seen: String(r.last_seen),
+        };
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  saveBacktestRun(run: SavedBacktestRun): void {
+    if (!this.db) return;
+    try {
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO backtest_runs (
+            run_id, created_at, underlying, asset_class, instrument, timeframe, variant,
+            sample_size, expectancy_pts, win_rate_pct, max_drawdown_pts, calibration_status, payload_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          run.run_id,
+          run.created_at,
+          run.underlying,
+          run.asset_class,
+          run.instrument,
+          run.timeframe,
+          run.variant,
+          run.sample_size,
+          run.expectancy_pts,
+          run.win_rate_pct,
+          run.max_drawdown_pts,
+          run.calibration_status,
+          JSON.stringify(run)
+        );
+      this.db.exec(
+        "DELETE FROM backtest_runs WHERE rowid NOT IN (SELECT rowid FROM backtest_runs ORDER BY created_at DESC LIMIT 300)"
+      );
+    } catch {
+      // non-fatal
+    }
+  }
+
+  loadBacktestRuns(limit = 50): SavedBacktestRun[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT payload_json FROM backtest_runs ORDER BY created_at DESC LIMIT ?")
+        .all(limit) as Array<{ payload_json: string }>;
+      return rows.map((r) => JSON.parse(r.payload_json) as SavedBacktestRun);
+    } catch {
+      return [];
+    }
+  }
+
+  saveMarketConditions(seeds: MarketConditionSeed[]): number {
+    if (!this.db || !seeds.length) return 0;
+    try {
+      const stmt = this.db.prepare(`
+        INSERT OR REPLACE INTO market_condition_library (
+          condition_id, family, scenario_id, title, regime, direction, source, timeframe,
+          summary, expected_outcome, tags_json, bars_json, evaluation_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      this.db.exec("BEGIN");
+      let count = 0;
+      try {
+        for (const s of seeds) {
+          stmt.run(
+            s.condition_id,
+            s.family,
+            s.scenario_id,
+            s.title,
+            s.regime,
+            s.direction,
+            s.source,
+            s.timeframe,
+            s.summary,
+            s.expected_outcome,
+            JSON.stringify(s.tags || []),
+            JSON.stringify(s.bars || []),
+            JSON.stringify(s.evaluation || {}),
+            s.created_at
+          );
+          count++;
+        }
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
+      return count;
+    } catch {
+      return 0;
+    }
+  }
+
+  loadMarketConditions(includeBars = false): MarketConditionSeed[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM market_condition_library ORDER BY family ASC, scenario_id ASC")
+        .all() as Array<Record<string, unknown>>;
+      return rows.map((r) => ({
+        condition_id: String(r.condition_id),
+        family: String(r.family),
+        scenario_id: String(r.scenario_id),
+        title: String(r.title),
+        regime: String(r.regime),
+        direction: String(r.direction) as MarketConditionSeed["direction"],
+        source: String(r.source) as MarketConditionSeed["source"],
+        timeframe: String(r.timeframe) as MarketConditionSeed["timeframe"],
+        summary: String(r.summary),
+        expected_outcome: String(r.expected_outcome),
+        tags: JSON.parse(String(r.tags_json || "[]")),
+        bars: includeBars ? JSON.parse(String(r.bars_json || "[]")) : [],
+        evaluation: JSON.parse(String(r.evaluation_json || "{}")),
+        created_at: String(r.created_at),
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  getMarketConditionById(conditionId: string): MarketConditionSeed | null {
+    if (!this.db) return null;
+    try {
+      const r = this.db
+        .prepare("SELECT * FROM market_condition_library WHERE condition_id = ?")
+        .get(conditionId) as Record<string, unknown> | undefined;
+      if (!r) return null;
+      return {
+        condition_id: String(r.condition_id),
+        family: String(r.family),
+        scenario_id: String(r.scenario_id),
+        title: String(r.title),
+        regime: String(r.regime),
+        direction: String(r.direction) as MarketConditionSeed["direction"],
+        source: String(r.source) as MarketConditionSeed["source"],
+        timeframe: String(r.timeframe) as MarketConditionSeed["timeframe"],
+        summary: String(r.summary),
+        expected_outcome: String(r.expected_outcome),
+        tags: JSON.parse(String(r.tags_json || "[]")),
+        bars: JSON.parse(String(r.bars_json || "[]")),
+        evaluation: JSON.parse(String(r.evaluation_json || "{}")),
+        created_at: String(r.created_at),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  appendAuditLog(entry: Omit<AuditLogRecord, "audit_id" | "timestamp"> & { timestamp?: string }): void {
+    if (!this.db) return;
+    try {
+      const ts = entry.timestamp || new Date().toISOString();
+      const auditId = crypto
+        .createHash("sha1")
+        .update(`${entry.engine_id}|${entry.action}|${ts}|${entry.detail}`)
+        .digest("hex")
+        .slice(0, 20);
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO audit_logs (
+            audit_id, timestamp, engine_id, action, code_version, config_version, detail
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          auditId,
+          ts,
+          entry.engine_id,
+          entry.action,
+          entry.code_version,
+          entry.config_version,
+          entry.detail
+        );
+      this.db.exec(
+        "DELETE FROM audit_logs WHERE rowid NOT IN (SELECT rowid FROM audit_logs ORDER BY rowid DESC LIMIT 2000)"
+      );
+    } catch {
+      // non-fatal
+    }
+  }
+
+  loadAuditLogs(limit = 100): AuditLogRecord[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM audit_logs ORDER BY rowid DESC LIMIT ?")
+        .all(limit) as Array<Record<string, unknown>>;
+      return rows.reverse().map((r) => ({
+        audit_id: String(r.audit_id),
+        timestamp: String(r.timestamp),
+        engine_id: String(r.engine_id),
+        action: String(r.action),
+        code_version: String(r.code_version),
+        config_version: String(r.config_version),
+        detail: String(r.detail),
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  compact(): {
+    ok: boolean;
+    size_before_bytes: number;
+    size_after_bytes: number;
+    reclaimed_bytes: number;
+    integrity: string;
+    compacted_at: string;
+  } {
+    if (!this.db) this.connect();
+    if (!this.db) throw new Error("Database unavailable for compaction.");
+    const before = fs.existsSync(DB_PATH) ? fs.statSync(DB_PATH).size : 0;
+    this.db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+    this.db.exec("VACUUM;");
+    this.db.exec("PRAGMA optimize;");
+    const after = fs.existsSync(DB_PATH) ? fs.statSync(DB_PATH).size : 0;
+    const integrity = this.integrityCheck();
+    return {
+      ok: integrity.ok,
+      size_before_bytes: before,
+      size_after_bytes: after,
+      reclaimed_bytes: Math.max(0, before - after),
+      integrity: integrity.result,
+      compacted_at: new Date().toISOString(),
+    };
   }
 
   close(): void {

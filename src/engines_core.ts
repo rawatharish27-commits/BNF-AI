@@ -4,11 +4,15 @@ import type {
   BarRevisionEvent,
   BehaviourHypothesisRecord,
   CandleAttributionRecord,
+  ConstituentBreadthSummary,
+  ConstituentStockSnapshot,
   DepthResiliencySummary,
   DepthSnapshot,
+  DevelopingPocPoint,
   EngineContractSpec,
   EvidenceLabel,
   FootprintLevelProxy,
+  GapClassification,
   InstrumentMeta,
   LifecycleTransitionRecord,
   LiquidityLevelObject,
@@ -535,11 +539,14 @@ export function validateInstrumentContract(
   if (!inst) {
     return { valid: false, instrument: inst, asset_class: row.asset_class, state: "REJECTED", reason: "Empty instrument symbol." };
   }
-  if (!["SPOT", "FUTURES", "OPTIONS"].includes(row.asset_class)) {
+  if (!["SPOT", "FUTURES", "OPTIONS", "EQUITY"].includes(row.asset_class)) {
     return { valid: false, instrument: inst, asset_class: row.asset_class, state: "REJECTED", reason: "Unsupported asset_class." };
   }
-  if (row.asset_class === "SPOT" && (inst.includes("-FUT") || inst.includes("-CE") || inst.includes("-PE"))) {
-    return { valid: false, instrument: inst, asset_class: row.asset_class, state: "REJECTED", reason: "Spot identity contaminated with derivative suffix." };
+  if (row.asset_class === "SPOT" && (inst.includes("-FUT") || inst.includes("-CE") || inst.includes("-PE") || inst.endsWith("-EQ"))) {
+    return { valid: false, instrument: inst, asset_class: row.asset_class, state: "REJECTED", reason: "Spot identity contaminated with derivative or equity suffix." };
+  }
+  if (row.asset_class === "EQUITY" && (inst.includes("-FUT") || inst.includes("-CE") || inst.includes("-PE") || inst.endsWith("-SPOT"))) {
+    return { valid: false, instrument: inst, asset_class: row.asset_class, state: "REJECTED", reason: "Equity identity contaminated with index/derivative suffix." };
   }
   if (row.asset_class === "FUTURES" && inst.endsWith("-SPOT")) {
     return { valid: false, instrument: inst, asset_class: row.asset_class, state: "REJECTED", reason: "Futures identity cannot merge with Spot identity." };
@@ -730,28 +737,32 @@ export interface ZoneLifecycleObject {
 
 export function evaluateZoneLifecycles(
   bars: RawRow[],
-  expiryBars = 60
+  expiryBars = 60,
+  opts?: { fvgMinGap?: number; obMinimumBody?: number }
 ): ZoneLifecycleObject[] {
   if (bars.length < 5) return [];
   const zones: ZoneLifecycleObject[] = [];
+  const minFvgGap = opts?.fvgMinGap ?? 0;
+  const minObBody = opts?.obMinimumBody ?? 0;
 
   for (let i = 2; i < bars.length; i++) {
     const b0 = bars[i - 2], b1 = bars[i - 1], b2 = bars[i];
     const h0 = b0.high ?? b0.close, l0 = b0.low ?? b0.close;
     const h2 = b2.high ?? b2.close, l2 = b2.low ?? b2.close;
     const o1 = b1.open ?? b1.close, c1 = b1.close;
+    const obBody = Math.abs(c1 - o1);
 
     const candidates: Array<Pick<ZoneLifecycleObject, "zone_type" | "lower" | "upper" | "origin_time">> = [];
-    if (l2 > h0) {
+    if (l2 > h0 && (l2 - h0) >= minFvgGap) {
       candidates.push({ zone_type: "BULLISH_FVG", lower: h0, upper: l2, origin_time: b2.timestamp });
     }
-    if (h2 < l0) {
+    if (h2 < l0 && (l0 - h2) >= minFvgGap) {
       candidates.push({ zone_type: "BEARISH_FVG", lower: h2, upper: l0, origin_time: b2.timestamp });
     }
-    if (c1 < o1 && b2.close > (b1.high ?? b1.close)) {
+    if (c1 < o1 && obBody >= minObBody && b2.close > (b1.high ?? b1.close)) {
       candidates.push({ zone_type: "BULLISH_OB", lower: b1.low ?? b1.close, upper: b1.high ?? b1.close, origin_time: b1.timestamp });
     }
-    if (c1 > o1 && b2.close < (b1.low ?? b1.close)) {
+    if (c1 > o1 && obBody >= minObBody && b2.close < (b1.low ?? b1.close)) {
       candidates.push({ zone_type: "BEARISH_OB", lower: b1.low ?? b1.close, upper: b1.high ?? b1.close, origin_time: b1.timestamp });
     }
 
@@ -1105,7 +1116,7 @@ export function ingestWithQuarantine(
       reason = "Missing or unparseable timestamp";
     } else if (typeof r.close !== "number" || !Number.isFinite(r.close) || r.close <= 0) {
       reason = "Invalid non-positive or non-finite close price";
-    } else if (!["SPOT", "FUTURES", "OPTIONS"].includes(String(r.asset_class))) {
+    } else if (!["SPOT", "FUTURES", "OPTIONS", "EQUITY"].includes(String(r.asset_class))) {
       reason = `Unsupported asset_class '${String(r.asset_class)}'`;
     } else if (!String(r.instrument || "").trim()) {
       reason = "Missing instrument identifier";
@@ -1137,11 +1148,13 @@ export function buildCapabilityMatrix(params: {
   spotCount: number;
   futCount: number;
   optCount: number;
+  equityCount?: number;
   depthCount: number;
   hasGreeks: boolean;
   hasIntermarket: boolean;
   hasVix?: boolean;
 }): StreamCapabilityEntry[] {
+  const eqCount = params.equityCount ?? 0;
   return [
     {
       stream: "SPOT",
@@ -1164,14 +1177,22 @@ export function buildCapabilityMatrix(params: {
       available: params.optCount > 0,
       evidence_class: params.optCount > 0 ? "OBSERVED" : "UNKNOWN",
       supported_fields: ["strike", "expiry", "option_type", "ltp", "oi", "volume"],
-      unavailable_fields: ["historical_strike_oi_bar_replay"],
-      limitation: "Options chain quotes reflect subscribed ATM +/- strikes on nearest expiry.",
+      unavailable_fields: ["full_historical_option_oi_tick_replay"],
+      limitation: "Options chain quotes and 5m/1D historical candles cover ATM +/- strikes on nearest expiry.",
+    },
+    {
+      stream: "EQUITY",
+      available: eqCount > 0,
+      evidence_class: eqCount > 0 ? "OBSERVED" : "UNKNOWN",
+      supported_fields: ["ltp", "ohlc", "volume", "day_change_pct"],
+      unavailable_fields: ["official_exchange_real_time_index_weight_feed"],
+      limitation: "Constituent NSE cash equities use STARTER_WEIGHT_APPROX weights until official weight feed is configured.",
     },
     {
       stream: "DEPTH",
       available: params.depthCount > 0,
       evidence_class: params.depthCount > 0 ? "OBSERVED" : "UNKNOWN",
-      supported_fields: ["best_5_bids", "best_5_asks", "level_qty", "orders_count"],
+      supported_fields: ["best_5_bids", "best_5_asks", "level_qty", "orders_count", "additions_cancellations"],
       unavailable_fields: ["hidden_iceberg_liquidity", "full_market_by_order_l3"],
       limitation: "Displayed depth is cancellable limit quantity; missing depth disables depth metrics (never zero-filled).",
     },
@@ -1185,10 +1206,15 @@ export function buildCapabilityMatrix(params: {
     },
     {
       stream: "INTERMARKET",
-      available: params.hasIntermarket,
-      evidence_class: params.hasIntermarket || params.hasVix ? "DERIVED" : "UNKNOWN",
-      supported_fields: ["BANKNIFTY_SPOT", "NIFTY_SPOT", ...(params.hasVix ? ["INDIA_VIX"] : [])],
-      unavailable_fields: ["GIFT_NIFTY", "USDINR", "DXY", "CRUDE_OIL", "CONSTITUENT_WEIGHTS", "FII_DII"],
+      available: params.hasIntermarket || eqCount > 0,
+      evidence_class: params.hasIntermarket || params.hasVix || eqCount > 0 ? "DERIVED" : "UNKNOWN",
+      supported_fields: [
+        "BANKNIFTY_SPOT",
+        "NIFTY_SPOT",
+        ...(params.hasVix ? ["INDIA_VIX"] : []),
+        ...(eqCount > 0 ? ["CONSTITUENT_STOCKS"] : []),
+      ],
+      unavailable_fields: ["GIFT_NIFTY", "USDINR", "DXY", "US_YIELDS", "CRUDE_OIL", "FII_DII"],
       limitation: "Unentitled external macro feeds stay explicitly UNKNOWN.",
     },
   ];
@@ -1404,7 +1430,7 @@ export function evaluateLiquidityLevels(
   return levels;
 }
 
-// E05 Displayed Depth Concentration, Withdrawal, Replenishment & Persistence
+// E05 Displayed Depth Concentration, Withdrawal, Replenishment & Persistence (all 5 book levels)
 export function evaluateDepthResiliency(snapshots: DepthSnapshot[]): DepthResiliencySummary {
   if (!snapshots.length) {
     return {
@@ -1412,6 +1438,12 @@ export function evaluateDepthResiliency(snapshots: DepthSnapshot[]): DepthResili
       snapshots_analyzed: 0,
       replenishment_events: 0,
       withdrawal_events: 0,
+      bid_additions: 0,
+      bid_cancellations: 0,
+      ask_additions: 0,
+      ask_cancellations: 0,
+      net_added_qty: 0,
+      net_cancelled_qty: 0,
       persistence_ratio: null,
       top_bid_concentration: null,
       top_ask_concentration: null,
@@ -1421,25 +1453,49 @@ export function evaluateDepthResiliency(snapshots: DepthSnapshot[]): DepthResili
 
   let replenishment = 0;
   let withdrawal = 0;
+  let bidAdditions = 0;
+  let bidCancellations = 0;
+  let askAdditions = 0;
+  let askCancellations = 0;
+  let netAddedQty = 0;
+  let netCancelledQty = 0;
   let persistentSteps = 0;
 
   for (let i = 1; i < snapshots.length; i++) {
     const prev = snapshots[i - 1];
     const cur = snapshots[i];
-    const prevBid0 = prev.bids[0];
-    const curBid0 = cur.bids[0];
-    const prevAsk0 = prev.asks[0];
-    const curAsk0 = cur.asks[0];
     let stepWithdrawn = false;
 
-    if (prevBid0 && curBid0 && prevBid0.price === curBid0.price) {
-      if (curBid0.quantity > prevBid0.quantity) replenishment++;
-      else if (curBid0.quantity < prevBid0.quantity) { withdrawal++; stepWithdrawn = true; }
-    }
-    if (prevAsk0 && curAsk0 && prevAsk0.price === curAsk0.price) {
-      if (curAsk0.quantity > prevAsk0.quantity) replenishment++;
-      else if (curAsk0.quantity < prevAsk0.quantity) { withdrawal++; stepWithdrawn = true; }
-    }
+    const compareSide = (
+      prevLevels: DepthSnapshot["bids"],
+      curLevels: DepthSnapshot["bids"],
+      isBid: boolean
+    ) => {
+      const prevMap = new Map<number, number>();
+      const curMap = new Map<number, number>();
+      for (const lv of prevLevels.slice(0, 5)) prevMap.set(lv.price, (prevMap.get(lv.price) || 0) + lv.quantity);
+      for (const lv of curLevels.slice(0, 5)) curMap.set(lv.price, (curMap.get(lv.price) || 0) + lv.quantity);
+      const prices = new Set<number>([...prevMap.keys(), ...curMap.keys()]);
+      for (const px of prices) {
+        const pq = prevMap.get(px) ?? 0;
+        const cq = curMap.get(px) ?? 0;
+        if (cq > pq) {
+          replenishment++;
+          netAddedQty += cq - pq;
+          if (isBid) bidAdditions++;
+          else askAdditions++;
+        } else if (cq < pq) {
+          withdrawal++;
+          netCancelledQty += pq - cq;
+          stepWithdrawn = true;
+          if (isBid) bidCancellations++;
+          else askCancellations++;
+        }
+      }
+    };
+
+    compareSide(prev.bids || [], cur.bids || [], true);
+    compareSide(prev.asks || [], cur.asks || [], false);
     if (!stepWithdrawn) persistentSteps++;
   }
 
@@ -1456,11 +1512,17 @@ export function evaluateDepthResiliency(snapshots: DepthSnapshot[]): DepthResili
     snapshots_analyzed: snapshots.length,
     replenishment_events: replenishment,
     withdrawal_events: withdrawal,
+    bid_additions: bidAdditions,
+    bid_cancellations: bidCancellations,
+    ask_additions: askAdditions,
+    ask_cancellations: askCancellations,
+    net_added_qty: Math.round(netAddedQty),
+    net_cancelled_qty: Math.round(netCancelledQty),
     persistence_ratio:
       snapshots.length > 1 ? Math.round((persistentSteps / (snapshots.length - 1)) * 100) / 100 : 1,
     top_bid_concentration: topBid ? { price: topBid.price, qty: topBid.quantity } : null,
     top_ask_concentration: topAsk ? { price: topAsk.price, qty: topAsk.quantity } : null,
-    limitation: "Displayed order book reflects modifiable/cancellable visible quotes, not executed trades or hidden liquidity.",
+    limitation: "Displayed order book reflects modifiable/cancellable visible quotes across top 5 levels, not executed trades or hidden liquidity.",
   };
 }
 
@@ -2011,4 +2073,136 @@ export function evaluateOrderFlowExtras(params: {
     order_flow_divergence: divergence,
   };
 }
+
+// E10 Developing POC checkpoint progression (25%, 50%, 75%, 100%)
+export function computeDevelopingPocSeries(bars: RawRow[], binCount = 20): DevelopingPocPoint[] {
+  if (bars.length < 4) return [];
+  const vpMin = Math.min(...bars.map((r) => r.low ?? r.close));
+  const vpMax = Math.max(...bars.map((r) => r.high ?? r.close));
+  const binStep = vpMax > vpMin ? (vpMax - vpMin) / binCount : 0;
+  if (binStep <= 0) return [];
+  const round2 = (v: number) => Math.round(v * 100) / 100;
+  const checkpoints = [25, 50, 75, 100];
+  const out: DevelopingPocPoint[] = [];
+
+  for (const pct of checkpoints) {
+    const endIdx = Math.max(1, Math.min(bars.length, Math.round((bars.length * pct) / 100)));
+    const slice = bars.slice(0, endIdx);
+    const bins = new Array<number>(binCount).fill(0);
+    let totalVol = 0;
+    for (const r of slice) {
+      const vol = typeof r.volume === "number" && r.volume > 0 ? r.volume : 1;
+      const idx = Math.min(binCount - 1, Math.max(0, Math.floor(((r.close - vpMin) / (vpMax - vpMin)) * binCount)));
+      bins[idx] += vol;
+      totalVol += vol;
+    }
+    const pocBin = bins.indexOf(Math.max(...bins));
+    const poc = round2(vpMin + (pocBin + 0.5) * binStep);
+    let vaLowBin = pocBin;
+    let vaHighBin = pocBin;
+    let vaVol = bins[pocBin] || 0;
+    const vaTarget = totalVol * 0.7;
+    while (vaVol < vaTarget && (vaLowBin > 0 || vaHighBin < binCount - 1)) {
+      const lv = vaLowBin > 0 ? bins[vaLowBin - 1] : -1;
+      const rv = vaHighBin < binCount - 1 ? bins[vaHighBin + 1] : -1;
+      if (rv >= lv && vaHighBin < binCount - 1) {
+        vaHighBin++;
+        vaVol += bins[vaHighBin];
+      } else if (vaLowBin > 0) {
+        vaLowBin--;
+        vaVol += bins[vaLowBin];
+      } else {
+        break;
+      }
+    }
+    out.push({
+      checkpoint_pct: pct,
+      bar_count: slice.length,
+      time: slice[slice.length - 1].timestamp,
+      poc,
+      vah: round2(vpMin + (vaHighBin + 1) * binStep),
+      val: round2(vpMin + vaLowBin * binStep),
+    });
+  }
+  return out;
+}
+
+// E10 Gap Classification (Checklist §1 / §7)
+export function computeGapClassification(
+  sessionOpen: number | null,
+  prevClose: number | null,
+  dayHigh: number | null,
+  dayLow: number | null
+): GapClassification {
+  if (sessionOpen == null || prevClose == null || prevClose <= 0) {
+    return {
+      gap_type: "UNKNOWN",
+      gap_pts: null,
+      gap_pct: null,
+      gap_filled: null,
+      prev_close: prevClose,
+      session_open: sessionOpen,
+      evidence_class: "UNKNOWN",
+    };
+  }
+  const round2 = (v: number) => Math.round(v * 100) / 100;
+  const gapPts = round2(sessionOpen - prevClose);
+  const gapPct = round2((gapPts / prevClose) * 100);
+  const gapType: GapClassification["gap_type"] =
+    gapPct >= 0.15 ? "GAP_UP" : gapPct <= -0.15 ? "GAP_DOWN" : "FLAT_OPEN";
+  let gapFilled: boolean | null = null;
+  if (gapType === "GAP_UP" && dayLow != null) gapFilled = dayLow <= prevClose;
+  else if (gapType === "GAP_DOWN" && dayHigh != null) gapFilled = dayHigh >= prevClose;
+  else if (gapType === "FLAT_OPEN") gapFilled = true;
+
+  return {
+    gap_type: gapType,
+    gap_pts: gapPts,
+    gap_pct: gapPct,
+    gap_filled: gapFilled,
+    prev_close: round2(prevClose),
+    session_open: round2(sessionOpen),
+    evidence_class: "DERIVED",
+  };
+}
+
+// E17 Constituent Stock Breadth Calculator
+export function computeConstituentBreadth(stocks: ConstituentStockSnapshot[]): ConstituentBreadthSummary {
+  const known = stocks.filter((s) => s.status === "OBSERVED" && s.day_change_pct != null);
+  const advancing = known.filter((s) => (s.day_change_pct || 0) > 0.05).length;
+  const declining = known.filter((s) => (s.day_change_pct || 0) < -0.05).length;
+  const unchanged = known.length - advancing - declining;
+  const unknown = stocks.length - known.length;
+
+  let bnfNum = 0;
+  let bnfDen = 0;
+  let ntyNum = 0;
+  let ntyDen = 0;
+  for (const s of known) {
+    const chg = s.day_change_pct || 0;
+    if (s.starter_weight_bnf_pct > 0) {
+      bnfNum += chg * s.starter_weight_bnf_pct;
+      bnfDen += s.starter_weight_bnf_pct;
+    }
+    if (s.starter_weight_nifty_pct > 0) {
+      ntyNum += chg * s.starter_weight_nifty_pct;
+      ntyDen += s.starter_weight_nifty_pct;
+    }
+  }
+
+  return {
+    available: known.length > 0,
+    total_tracked: stocks.length,
+    advancing,
+    declining,
+    unchanged,
+    unknown,
+    weighted_bnf_score_pct: bnfDen > 0 ? Math.round((bnfNum / bnfDen) * 100) / 100 : null,
+    weighted_nifty_score_pct: ntyDen > 0 ? Math.round((ntyNum / ntyDen) * 100) / 100 : null,
+    evidence_class: known.length > 0 ? "DERIVED" : "UNKNOWN",
+    weight_note: "Starter constituent weights tagged STARTER_WEIGHT_APPROX (exchange live free-float weights not streamed).",
+    stocks,
+  };
+}
+
 

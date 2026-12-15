@@ -321,6 +321,87 @@ function cmdBenchmark() {
   process.exit(run.status ?? 0);
 }
 
+function cmdCompact() {
+  if (!fs.existsSync(DB_PATH)) {
+    console.error("SQLite database does not exist yet at", DB_PATH);
+    process.exit(1);
+  }
+  const before = fs.statSync(DB_PATH).size;
+  const db = new DatabaseSync(DB_PATH);
+  let integrity = "unknown";
+  try {
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA optimize;");
+    const row = db.prepare("PRAGMA integrity_check").get();
+    integrity = String(row?.integrity_check || "unknown");
+  } finally {
+    db.close();
+  }
+  const after = fs.statSync(DB_PATH).size;
+  console.log(JSON.stringify({ ok: integrity.toLowerCase() === "ok", integrity, before_bytes: before, after_bytes: after }, null, 2));
+}
+
+function cmdSeed() {
+  const code = `
+    import { store } from "./src/store.ts";
+    const result = store.seedInbuiltMarketConditions(args.includes("--force"));
+    console.log(JSON.stringify(result, null, 2));
+  `;
+  const run = spawnSync("npx", ["tsx", "-e", code.replace('args.includes("--force")', JSON.stringify(args.includes("--force")))], {
+    cwd: ROOT,
+    stdio: "inherit",
+  });
+  process.exit(run.status ?? 0);
+}
+
+function cmdBacktest() {
+  const code = `
+    import { store } from "./src/store.ts";
+    const res = store.runFullStrategySuiteAndSave();
+    console.log(JSON.stringify({
+      summary: res.summary,
+      saved_runs: res.runs.map((r) => ({
+        run_id: r.run_id,
+        instrument: r.instrument,
+        asset_class: r.asset_class,
+        timeframe: r.timeframe,
+        variant: r.variant,
+        sample_size: r.sample_size,
+        expectancy_pts: r.expectancy_pts,
+        win_rate_pct: r.win_rate_pct,
+        calibration_status: r.calibration_status
+      }))
+    }, null, 2));
+  `;
+  const run = spawnSync("npx", ["tsx", "-e", code], { cwd: ROOT, stdio: "inherit" });
+  process.exit(run.status ?? 0);
+}
+
+function cmdFetchAll() {
+  const scope = (args[1] || "ALL").toUpperCase();
+  const code = `
+    import { store } from "./src/store.ts";
+    import { startHistorySyncWorker } from "./src/smartapi.ts";
+    if (!store.credentialsConfigured()) {
+      console.log(JSON.stringify({ ok: false, reason: "Angel One credentials are not configured in .env or credentials.env." }, null, 2));
+      process.exit(0);
+    }
+    startHistorySyncWorker(${JSON.stringify(scope)});
+    const started = Date.now();
+    const timer = setInterval(() => {
+      if (!store.historyWorkerInFlight || Date.now() - started > 180000) {
+        clearInterval(timer);
+        console.log(JSON.stringify({
+          ok: store.historyStatus.state === "READY",
+          history_status: store.historyStatus
+        }, null, 2));
+        process.exit(store.historyStatus.state === "READY" ? 0 : 1);
+      }
+    }, 1000);
+  `;
+  const run = spawnSync("npx", ["tsx", "-e", code], { cwd: ROOT, stdio: "inherit" });
+  process.exit(run.status ?? 0);
+}
+
 if (cmd === "install") {
   cmdInstall();
 } else if (cmd === "start") {
@@ -329,6 +410,8 @@ if (cmd === "install") {
   cmdStop();
 } else if (cmd === "status" || cmd === "integrity") {
   cmdStatus();
+} else if (cmd === "compact") {
+  cmdCompact();
 } else if (cmd === "backup") {
   cmdBackup();
 } else if (cmd === "restore") {
@@ -341,7 +424,14 @@ if (cmd === "install") {
   cmdReplay();
 } else if (cmd === "benchmark") {
   cmdBenchmark();
+} else if (cmd === "seed") {
+  cmdSeed();
+} else if (cmd === "backtest") {
+  cmdBacktest();
+} else if (cmd === "fetch-all") {
+  cmdFetchAll();
 } else {
   console.log("BNF-AI Ops CLI (Read-Only Research Platform)");
-  console.log("Commands: install | start [--daemon] | stop | status | integrity | backup | restore <path> | update | cleanup --confirm | replay | benchmark");
+  console.log("Commands: install | start [--daemon] | stop | status | integrity | compact | backup | restore <path> | update | cleanup --confirm | replay | benchmark | seed [--force] | backtest | fetch-all [ALL|SPOT|FUTURES|OPTIONS|STOCKS]");
 }
+

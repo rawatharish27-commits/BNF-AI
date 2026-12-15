@@ -9,6 +9,9 @@ import {
   buildCapabilityMatrix,
   buildTransitionId,
   CODE_VERSION,
+  computeConstituentBreadth,
+  computeDevelopingPocSeries,
+  computeGapClassification,
   computeMarketImpactRecords,
   emitBarRevisionEvent,
   evaluateBehaviourHypotheses,
@@ -29,6 +32,7 @@ import { getRecentLogs, logEvent } from "./logger.js";
 import { runChronologicalPaperSimulation } from "./paper_sim.js";
 import {
   attributeCaseOutcome,
+  buildDefaultInbuiltConditionPack,
   buildEventRelationships,
   detectRegimeTransitions,
   discoverProvisionalPatterns,
@@ -40,6 +44,8 @@ import {
 import type {
   BarRevisionEvent,
   CompiledDecision,
+  ConstituentBreadthSummary,
+  ConstituentStockSnapshot,
   CredentialsMap,
   DecisionPillar,
   DepthSnapshot,
@@ -48,10 +54,12 @@ import type {
   EngineStatus,
   InstrumentMeta,
   LifecycleTransitionRecord,
+  MarketConditionSeed,
   MarketSeries,
   MultiTimeframeRow,
   OptionsRiskSummary,
   ProvisionalDiscoveryCandidate,
+  ProvisionalReviewStatus,
   QuarantinedRecord,
   RawRow,
   RegimeTransitionRecord,
@@ -59,11 +67,13 @@ import type {
   ResearchEvent,
   ResearchExecutionVariant,
   RiskSettings,
+  SavedBacktestRun,
   SignalAnalytics,
   SignalRecord,
   TimeframeKey,
   TokenGroup,
   UnderlyingSymbol,
+  VolatilitySkewPoint,
 } from "./types.js";
 
 export const ROOT = process.cwd();
@@ -145,43 +155,43 @@ const DEFAULT_CONFIG: ResearchConfig = {
 };
 
 const ENGINE_SPECS: Array<[string, string, string, string | null]> = [
-  ["E00", "Instrument registry", "bnf_agent.instruments.registry", null],
-  ["E01", "Ingestion and normalization", "bnf_agent.ingestion.csv_reader", "source_coverage"],
-  ["E02", "Quality and synchronization", "bnf_agent.quality.validator", "quality_issues"],
-  ["E03", "Multi-timeframe bars", "bnf_agent.bars.builder", "bars"],
-  ["E04", "Liquidity references", "bnf_agent.liquidity.references", "liquidity"],
-  ["E05", "Liquidity depth and resiliency", "bnf_agent.liquidity_depth.engine", "depth_snapshots"],
-  ["E06", "Sweep research", "bnf_agent.sweep_research.engine", "sweep_observations"],
-  ["E07", "Market structure", "bnf_agent.structure.engine", "structure"],
-  ["E08", "FVG and order-block zones", "bnf_agent.zones.engine", "zones"],
-  ["E09", "Displacement", "bnf_agent.displacement.engine", "displacement"],
-  ["E10", "Auction context", "bnf_agent.auction.engine", "auction"],
-  ["E11", "Futures execution/orderflow", "bnf_agent.execution.engine", "execution_observations"],
-  ["E12", "Microstructure", "bnf_agent.microstructure.engine", "microstructure"],
-  ["E13", "Market impact", "bnf_agent.market_impact.engine", "market_impact"],
-  ["E14", "Volatility regime", "bnf_agent.volatility.engine", "volatility"],
-  ["E15", "Futures positioning", "bnf_agent.positioning.engine", "positioning"],
-  ["E16", "Options context", "bnf_agent.options_context.engine", "options"],
-  ["E17", "Cross-market basis", "bnf_agent.cross_market.engine", "basis"],
-  ["E18", "Session/event context", "bnf_agent.app.session", "session_states"],
-  ["E19", "Participant behaviour research", "bnf_agent.participant_research.engine", "participant_hypotheses"],
-  ["E20", "Evidence governance", "bnf_agent.evidence.governance", "evidence_summary"],
-  ["E21", "Research classification", "bnf_agent.classification.engine", "classification"],
-  ["E22", "Lifecycle and alert ledger", "bnf_agent.lifecycle.state", "lifecycle"],
-  ["E23", "Candle/event attribution", "bnf_agent.analytics.attribution", "attribution"],
-  ["E24", "Dashboard/API", "bnf_agent.api", null],
-  ["E25", "Replay and analytics", "bnf_agent.analytics.replay", "events"],
-  ["E26", "Storage/audit/configuration", "bnf_agent.storage.sqlite_store", "config"],
-  ["E27", "Scenario registry*", "bnf_agent.scenarios.registry", "scenario_registry"],
-  ["E28", "Event relationship*", "bnf_agent.scenarios.relationships", "scenario_registry"],
-  ["E29", "Scenario matcher*", "bnf_agent.scenarios.matcher", "scenario_registry"],
-  ["E30", "Scenario discovery*", "bnf_agent.scenarios.discovery", "scenario_registry"],
-  ["E31", "Scenario competition*", "bnf_agent.scenarios.competition", "scenario_registry"],
-  ["E32", "Regime transition*", "bnf_agent.scenarios.regime", "scenario_registry"],
-  ["E33", "Outcome attribution*", "bnf_agent.scenarios.attribution", "scenario_registry"],
-  ["E34", "Probability calibration*", "bnf_agent.scenarios.calibration", "scenario_registry"],
-  ["E35", "No-lookahead auditor*", "bnf_agent.scenarios.no_lookahead", "scenario_registry"],
-  ["E36", "Scenario dashboard*", "bnf_agent.scenarios.dashboard", null],
+  ["E00", "Instrument registry", "src/engines_core.ts#ingestWithQuarantine", null],
+  ["E01", "Ingestion and normalization", "src/smartapi.ts#recordQuoteSample", "source_coverage"],
+  ["E02", "Quality and synchronization", "src/engines_core.ts#evaluateQualityGate", "quality_issues"],
+  ["E03", "Multi-timeframe bars", "src/store.ts#resampleBars", "bars"],
+  ["E04", "Liquidity references", "src/engines_core.ts#evaluateLiquidityLevels", "liquidity"],
+  ["E05", "Liquidity depth and resiliency", "src/engines_core.ts#evaluateDepthResiliency", "depth_snapshots"],
+  ["E06", "Sweep research", "src/engines_core.ts#evaluateSweepLifecycle", "sweep_observations"],
+  ["E07", "Market structure", "src/engines_core.ts#evaluateStructureWithProtectedSwings", "structure"],
+  ["E08", "FVG and order-block zones", "src/engines_core.ts#evaluateZoneLifecycles", "zones"],
+  ["E09", "Displacement", "src/store.ts#displacementSeries", "displacement"],
+  ["E10", "Auction context", "src/store.ts#auctionContext", "auction"],
+  ["E11", "Futures execution/orderflow", "src/engines_core.ts#evaluateOrderFlowExtras", "execution_observations"],
+  ["E12", "Microstructure", "src/store.ts#microstructureSeries", "microstructure"],
+  ["E13", "Market impact", "src/engines_core.ts#computeMarketImpactRecords", "market_impact"],
+  ["E14", "Volatility regime", "src/store.ts#volRegimeState", "volatility"],
+  ["E15", "Futures positioning", "src/store.ts#ingestCandlesToPipeline", "positioning"],
+  ["E16", "Options context", "src/store.ts#getIndexAnalytics", "options"],
+  ["E17", "Cross-market basis", "src/store.ts#getIndexAnalytics", "basis"],
+  ["E18", "Session/event context", "src/store.ts#marketState", "session_states"],
+  ["E19", "Participant behaviour research", "src/engines_core.ts#evaluateBehaviourHypotheses", "participant_hypotheses"],
+  ["E20", "Evidence governance", "src/store.ts#ingestCandlesToPipeline", "evidence_summary"],
+  ["E21", "Research classification", "src/engines_core.ts#evaluateFourFamilies", "classification"],
+  ["E22", "Lifecycle and alert ledger", "src/store.ts#recordLifecycleTransition", "lifecycle"],
+  ["E23", "Candle/event attribution", "src/engines_core.ts#buildCandleAttributions", "attribution"],
+  ["E24", "Dashboard/API", "server.ts + src/dashboard.html", null],
+  ["E25", "Replay and analytics", "src/engines_core.ts#runDeterministicReplayCheck", "events"],
+  ["E26", "Storage/audit/configuration", "src/db.ts", "config"],
+  ["E27", "Scenario registry*", "src/scenario_engine.ts#SCENARIO_CATALOGUE", "scenario_registry"],
+  ["E28", "Event relationship*", "src/scenario_engine.ts#buildEventRelationships", "scenario_registry"],
+  ["E29", "Scenario matcher*", "src/scenario_engine.ts#matchScenariosAndCompete", "scenario_registry"],
+  ["E30", "Scenario discovery*", "src/scenario_engine.ts#discoverProvisionalPatterns", "scenario_registry"],
+  ["E31", "Scenario competition*", "src/scenario_engine.ts#matchScenariosAndCompete", "scenario_registry"],
+  ["E32", "Regime transition*", "src/scenario_engine.ts#detectRegimeTransitions", "scenario_registry"],
+  ["E33", "Outcome attribution*", "src/scenario_engine.ts#attributeCaseOutcome", "scenario_registry"],
+  ["E34", "Probability calibration*", "src/scenario_engine.ts#computeProbabilityCalibrations", "scenario_registry"],
+  ["E35", "No-lookahead auditor*", "src/scenario_engine.ts#runNoLookaheadAudit", "scenario_registry"],
+  ["E36", "Scenario dashboard*", "src/dashboard.html#view-scenarios", null],
 ];
 
 function safeReadJson<T>(filePath: string): T | null {
@@ -236,16 +246,32 @@ function parseLocalEnvFile(filePath: string): Partial<CredentialsMap> {
   return out;
 }
 
+export const INBUILT_PACK_FILE = path.join(DATA_DIR, "inbuilt_scenario_pack.json");
+
+const STARTER_CONSTITUENT_STOCKS = [
+  { symbol: "HDFCBANK", instrument: "HDFCBANK-EQ", bnfWeight: 28.5, niftyWeight: 11.4 },
+  { symbol: "ICICIBANK", instrument: "ICICIBANK-EQ", bnfWeight: 23.2, niftyWeight: 8.1 },
+  { symbol: "SBIN", instrument: "SBIN-EQ", bnfWeight: 10.6, niftyWeight: 3.1 },
+  { symbol: "KOTAKBANK", instrument: "KOTAKBANK-EQ", bnfWeight: 9.8, niftyWeight: 2.5 },
+  { symbol: "AXISBANK", instrument: "AXISBANK-EQ", bnfWeight: 9.4, niftyWeight: 3.0 },
+  { symbol: "INDUSINDBK", instrument: "INDUSINDBK-EQ", bnfWeight: 5.5, niftyWeight: 0.9 },
+  { symbol: "RELIANCE", instrument: "RELIANCE-EQ", bnfWeight: 0, niftyWeight: 9.2 },
+  { symbol: "INFY", instrument: "INFY-EQ", bnfWeight: 0, niftyWeight: 6.1 },
+  { symbol: "TCS", instrument: "TCS-EQ", bnfWeight: 0, niftyWeight: 3.9 },
+  { symbol: "LT", instrument: "LT-EQ", bnfWeight: 0, niftyWeight: 4.1 },
+];
+
 export function loadConfig(): ResearchConfig {
   const cfgPath = process.env.BNF_CONFIG
     ? path.resolve(ROOT, process.env.BNF_CONFIG)
     : path.join(ROOT, "config/research.json");
   const loaded = safeReadJson<Partial<ResearchConfig>>(cfgPath);
-  const prelim = { ...DEFAULT_CONFIG, ...(loaded || {}) };
+  const override = db.getKv<Partial<ResearchConfig>>("research_config_override") || {};
+  const prelim = { ...DEFAULT_CONFIG, ...(loaded || {}), ...override };
   const { configured } = loadHolidays(prelim);
   const merged: ResearchConfig = {
     ...prelim,
-    session_calendar: configured ? "NSE_FO_2026" : (loaded?.session_calendar || DEFAULT_CONFIG.session_calendar),
+    session_calendar: configured ? "NSE_FO_2026" : (prelim.session_calendar || DEFAULT_CONFIG.session_calendar),
   };
   const sortedKeys = Object.keys(merged).sort();
   const canonical: Record<string, unknown> = {};
@@ -257,6 +283,68 @@ export function loadConfig(): ResearchConfig {
     .update(JSON.stringify(canonical))
     .digest("hex");
   return { ...merged, config_hash: hash };
+}
+
+export function updateResearchConfig(input: Record<string, unknown>): ResearchConfig {
+  const current = loadConfig();
+  const nextOverride: Record<string, unknown> = {
+    ...(db.getKv<Record<string, unknown>>("research_config_override") || {}),
+  };
+
+  const numRules: Array<[keyof ResearchConfig, number, number]> = [
+    ["equal_level_tolerance", 0.00001, 0.05],
+    ["equal_level_min_touches", 2, 10],
+    ["swing_lookback", 2, 15],
+    ["fvg_min_gap", 0, 500],
+    ["ob_lookback", 1, 15],
+    ["ob_minimum_body", 0, 500],
+    ["displacement_range_multiple", 1.0, 5.0],
+    ["auction_bins", 8, 60],
+    ["max_timestamp_skew_seconds", 5, 600],
+    ["sweep_followup_bars", 2, 30],
+    ["opening_range_minutes", 5, 60],
+  ];
+  for (const [key, minVal, maxVal] of numRules) {
+    if (input[key] !== undefined) {
+      const val = Number(input[key]);
+      if (!Number.isFinite(val) || val < minVal || val > maxVal) {
+        throw new Error(`${String(key)} must be between ${minVal} and ${maxVal}.`);
+      }
+      nextOverride[key] = key === "swing_lookback" || key === "equal_level_min_touches" || key === "ob_lookback" || key === "auction_bins" || key === "sweep_followup_bars" || key === "opening_range_minutes"
+        ? Math.round(val)
+        : val;
+    }
+  }
+  if (typeof input.threshold_profile === "string" && input.threshold_profile.trim()) {
+    nextOverride.threshold_profile = input.threshold_profile.trim().slice(0, 80);
+  }
+  if (typeof input.classification_mode === "string" && input.classification_mode.trim()) {
+    nextOverride.classification_mode = input.classification_mode.trim().slice(0, 80);
+  }
+  if (typeof input.version === "string" && input.version.trim()) {
+    nextOverride.version = input.version.trim().slice(0, 40);
+  } else {
+    const baseVer = String(current.version || "2.3.3").split("-mod")[0];
+    nextOverride.version = `${baseVer}-mod${Date.now().toString().slice(-4)}`;
+  }
+
+  db.setKv("research_config_override", nextOverride);
+  const updated = loadConfig();
+  if (updated.config_hash) {
+    db.saveConfigVersion(updated.version, updated.config_hash);
+  }
+  db.appendAuditLog({
+    engine_id: "E26_CONFIG",
+    action: "UPDATE_RESEARCH_CONFIG",
+    code_version: CODE_VERSION,
+    config_version: updated.version,
+    detail: JSON.stringify(nextOverride),
+  });
+  logEvent("AUDIT", "E26_CONFIG", "Updated ResearchConfig overrides", {
+    version: updated.version,
+    keys: Object.keys(nextOverride),
+  });
+  return updated;
 }
 
 export function loadHolidays(cfg?: Partial<ResearchConfig>): { configured: boolean; holidays: string[]; invalid?: string } {
@@ -500,7 +588,15 @@ function engineStatusFor(code: string, d: Record<string, unknown>): [EngineStatu
     return ["PASS", `Scenario intelligence dashboard active (${SCENARIO_CATALOGUE.length} definitions across 10 families).`];
   }
   if (["E27", "E28", "E29", "E30", "E31", "E32", "E33", "E34", "E35"].includes(code)) {
-    return ["PASS", `Proposed blueprint extension ${code} active (${SCENARIO_CATALOGUE.length} scenarios, no-lookahead audit & provisional discovery).`];
+    const hasBars = Array.isArray(d.bars) && d.bars.length > 0;
+    const hasEvents = Array.isArray(d.events) && d.events.length > 0;
+    if (code === "E27") {
+      return ["PASS", `Scenario registry active (${SCENARIO_CATALOGUE.length} canonical versioned definitions).`];
+    }
+    if (!hasBars && !hasEvents) {
+      return ["PARTIAL", `Proposed extension ${code} standing by (awaiting bars/events).`];
+    }
+    return ["PASS", `Proposed blueprint extension ${code} active on ${Array.isArray(d.bars) ? d.bars.length : 0} bars (${SCENARIO_CATALOGUE.length} scenarios).`];
   }
   return ["PASS", "Pipeline output present; inspect source coverage and engine limitations."];
 }
@@ -551,7 +647,7 @@ export function validateRows(rows: RawRow[], maxSkewSeconds: number | null = nul
 
   for (const r of rows) {
     const n = r.row_number;
-    if (!["SPOT", "FUTURES", "OPTIONS"].includes(r.asset_class)) {
+    if (!["SPOT", "FUTURES", "OPTIONS", "EQUITY"].includes(r.asset_class)) {
       issues.push({ row: n, code: "BAD_ASSET_CLASS", severity: "ERROR" });
     }
     const key = JSON.stringify([r.asset_class, r.instrument, r.timestamp, r.sequence ?? null]);
@@ -851,6 +947,7 @@ class MemoryStore {
   quarantinedRecords: QuarantinedRecord[] = [];
   barRevisions: BarRevisionEvent[] = [];
   alertsPaused = false;
+  private lastObjectState = new Map<string, string>();
   prevOptionChainBySym: Record<
     string,
     {
@@ -892,6 +989,13 @@ class MemoryStore {
     this.depthEvents = db.loadRecentDepthEvents(500);
     this.researchEvents = db.loadRecentResearchEvents(1000);
     this.quarantinedRecords = db.loadQuarantinedRecords(100);
+    this.lifecycleTransitions = db.loadLifecycleTransitions(200);
+    for (const tr of this.lifecycleTransitions) {
+      this.lastObjectState.set(`${tr.object_type}:${tr.object_id}`, tr.next_state);
+    }
+    this.regimeTransitions = db.loadRegimeTransitions(100);
+    this.barRevisions = db.loadBarRevisions(100);
+    this.provisionalPatterns = db.loadProvisionalDiscoveries(50);
     this.alertsPaused = Boolean(db.getKv<boolean>("alerts_paused"));
     this.activeSignals = db.loadActiveSignals();
     for (const sig of this.activeSignals) {
@@ -937,16 +1041,20 @@ class MemoryStore {
       this.tokensList = savedTokens;
     }
 
-    // Hydrate persisted multi-timeframe candles for BANKNIFTY & NIFTY Spot + Futures
-    const hydrateList: string[] = ["BANKNIFTY-SPOT", "NIFTY-SPOT"];
+    // Hydrate ALL persisted historical series (Spot, Near/Next Futures, Options & Equities)
+    const seriesIndex = db.listAvailableHistorySeries();
+    const hydrateSet = new Set<string>(["BANKNIFTY-SPOT", "NIFTY-SPOT"]);
     for (const meta of Object.values(this.instrumentMap)) {
-      if (meta.asset_class === "FUTURES" && !meta.instrument.includes("-FUT-NEXT-")) {
-        hydrateList.push(meta.instrument);
-      }
+      hydrateSet.add(meta.instrument);
     }
-    for (const inst of Array.from(new Set(hydrateList))) {
+    for (const s of seriesIndex) {
+      hydrateSet.add(s.instrument);
+    }
+    for (const inst of hydrateSet) {
       const c1 = db.loadHistoryCandles(inst, "ONE_MINUTE")?.candles;
       if (c1?.length) this.setMtfHistory(inst, "1m", c1);
+      const c3 = db.loadHistoryCandles(inst, "THREE_MINUTE")?.candles;
+      if (c3?.length) this.setMtfHistory(inst, "3m", c3);
       const c5 = db.loadHistoryCandles(inst, "FIVE_MINUTE")?.candles;
       if (c5?.length) {
         this.setMtfHistory(inst, "5m", c5);
@@ -955,8 +1063,6 @@ class MemoryStore {
         this.setMtfHistory(inst, "1h", resampleBars(c5, 60));
         this.setMtfHistory(inst, "4h", resampleBars(c5, 240));
       }
-      const c3 = db.loadHistoryCandles(inst, "THREE_MINUTE")?.candles;
-      if (c3?.length) this.setMtfHistory(inst, "3m", c3);
       const c1d = db.loadHistoryCandles(inst, "ONE_DAY")?.candles;
       if (c1d?.length) {
         this.setMtfHistory(inst, "1D", c1d);
@@ -969,6 +1075,39 @@ class MemoryStore {
       safeReadJson<Record<string, unknown>>(path.join(DATA_DIR, "live/option_greeks.json"));
     if (savedGreeks && Array.isArray(savedGreeks.contracts)) {
       this.greeksSnapshot = { state: "AVAILABLE", ...savedGreeks };
+    }
+
+    const savedIvHist = db.getKv<Record<string, number[]>>("iv_history_by_sym");
+    if (savedIvHist && typeof savedIvHist === "object") {
+      this.ivHistoryBySym = savedIvHist;
+    }
+    const savedPrevChain = db.getKv<
+      Record<
+        string,
+        {
+          rows: Array<[number, { ce_oi: number | null; pe_oi: number | null }]>;
+          max_ce_strike: number | null;
+          max_pe_strike: number | null;
+          atm_iv: number | null;
+        }
+      >
+    >("prev_option_chain_by_sym");
+    if (savedPrevChain && typeof savedPrevChain === "object") {
+      for (const [symKey, val] of Object.entries(savedPrevChain)) {
+        if (val && Array.isArray(val.rows)) {
+          this.prevOptionChainBySym[symKey] = {
+            map: new Map(val.rows),
+            max_ce_strike: val.max_ce_strike ?? null,
+            max_pe_strike: val.max_pe_strike ?? null,
+            atm_iv: val.atm_iv ?? null,
+          };
+        }
+      }
+    }
+
+    // Auto-seed portable inbuilt market condition library if empty on fresh install
+    if (db.loadMarketConditions(false).length === 0) {
+      this.seedInbuiltMarketConditions(false);
     }
   }
 
@@ -985,6 +1124,13 @@ class MemoryStore {
       paused ? "Operator paused Telegram alert dispatch" : "Operator resumed Telegram alert dispatch",
       new Date().toISOString()
     );
+    db.appendAuditLog({
+      engine_id: "E22_ALERTS",
+      action: paused ? "ALERTS_PAUSED" : "ALERTS_RESUMED",
+      code_version: CODE_VERSION,
+      config_version: loadConfig().version,
+      detail: JSON.stringify({ target: "TELEGRAM_DISPATCH", paused: this.alertsPaused }),
+    });
     logEvent("INFO", "E22_ALERTS", `Telegram alerts ${next}`, { paused: this.alertsPaused });
     return this.alertsPaused;
   }
@@ -1061,6 +1207,13 @@ class MemoryStore {
     this.riskSettings = updated;
     safePrivateWrite(RISK_SETTINGS_FILE, JSON.stringify(updated));
     db.setKv("risk_settings", updated);
+    db.appendAuditLog({
+      engine_id: "E26_CONFIG",
+      action: "UPDATE_RISK_SETTINGS",
+      code_version: CODE_VERSION,
+      config_version: loadConfig().version,
+      detail: JSON.stringify({ ...updated }),
+    });
     return updated;
   }
 
@@ -1107,7 +1260,7 @@ class MemoryStore {
     }
 
     const counts: Record<string, { series: number; contracts: number }> = {};
-    for (const asset of ["SPOT", "FUTURES", "OPTIONS"]) {
+    for (const asset of ["SPOT", "FUTURES", "OPTIONS", "EQUITY"]) {
       const matching = allSeries.filter((s) => s.asset_class === asset);
       counts[asset] = {
         series: matching.length,
@@ -1195,41 +1348,45 @@ class MemoryStore {
     }
 
     const newlyAdded: RawRow[] = [];
+    const newRevisions: BarRevisionEvent[] = [];
     for (const r of numbered) {
       const k = `${r.asset_class}:${r.instrument}:${r.timestamp}`;
       const existing = existingMap.get(k);
       if (!existing) {
         const prevTs = latestTsByInst.get(r.instrument);
         if (!isHistory && prevTs && r.timestamp < prevTs) {
-          this.barRevisions.push(
-            emitBarRevisionEvent({
-              instrument: r.instrument,
-              assetClass: r.asset_class,
-              timeframe: "5m",
-              barTime: r.timestamp,
-              prevClose: r.close,
-              nextClose: r.close,
-              receivedAt: r.receive_time,
-            })
-          );
+          const rev = emitBarRevisionEvent({
+            instrument: r.instrument,
+            assetClass: r.asset_class,
+            timeframe: "5m",
+            barTime: r.timestamp,
+            prevClose: r.close,
+            nextClose: r.close,
+            receivedAt: r.receive_time,
+          });
+          this.barRevisions.push(rev);
+          newRevisions.push(rev);
         }
         this.rawEvents.push(r);
         newlyAdded.push(r);
         existingMap.set(k, r);
         if (!prevTs || r.timestamp > prevTs) latestTsByInst.set(r.instrument, r.timestamp);
       } else if (!isHistory && Math.abs(existing.close - r.close) > 0.001) {
-        this.barRevisions.push(
-          emitBarRevisionEvent({
-            instrument: r.instrument,
-            assetClass: r.asset_class,
-            timeframe: "5m",
-            barTime: r.timestamp,
-            prevClose: existing.close,
-            nextClose: r.close,
-            receivedAt: r.receive_time,
-          })
-        );
+        const rev = emitBarRevisionEvent({
+          instrument: r.instrument,
+          assetClass: r.asset_class,
+          timeframe: "5m",
+          barTime: r.timestamp,
+          prevClose: existing.close,
+          nextClose: r.close,
+          receivedAt: r.receive_time,
+        });
+        this.barRevisions.push(rev);
+        newRevisions.push(rev);
       }
+    }
+    if (newRevisions.length) {
+      db.saveBarRevisions(newRevisions);
     }
     if (this.barRevisions.length > 100) {
       this.barRevisions = this.barRevisions.slice(-100);
@@ -1797,7 +1954,10 @@ class MemoryStore {
     }
 
     // Selective E08 zone lifecycle persistence to append-only transition log
-    const evaluatedZones = evaluateZoneLifecycles(analysisBars.slice(-120), 60);
+    const evaluatedZones = evaluateZoneLifecycles(analysisBars.slice(-120), 60, {
+      fvgMinGap: cfg.fvg_min_gap,
+      obMinimumBody: cfg.ob_minimum_body,
+    });
     const knownTids = new Set(this.lifecycleTransitions.map((t) => t.transition_id));
     for (const ez of evaluatedZones.slice(-8)) {
       const lastT = ez.transitions[ez.transitions.length - 1];
@@ -1815,6 +1975,30 @@ class MemoryStore {
         );
         knownTids.add(tid);
       }
+    }
+
+    // E22 lifecycle transitions for LIQUIDITY and SWEEP objects (deduped via lastObjectState)
+    const pipeLiquidityLevels = evaluateLiquidityLevels(analysisBars.slice(-120), cfg.equal_level_tolerance, "SPOT");
+    for (const lvl of pipeLiquidityLevels.slice(-6)) {
+      this.emitStateChangeTransition(
+        "LIQUIDITY",
+        lvl.level_id,
+        lvl.state,
+        `${lvl.liquidity_type} ${lvl.state} at ${lvl.price}`,
+        lvl.source_bar_time,
+        [lvl.level_id]
+      );
+    }
+    const pipeSweepLifecycles = evaluateSweepLifecycle(analysisBars.slice(-120), cfg.swing_lookback, cfg.sweep_followup_bars);
+    for (const sw of pipeSweepLifecycles.slice(-4)) {
+      this.emitStateChangeTransition(
+        "SWEEP",
+        sw.sweep_id,
+        sw.lifecycle_state,
+        sw.detail,
+        sw.breach_time,
+        [sw.sweep_id]
+      );
     }
 
     // Lifecycle & Attribution records for E22 / E23
@@ -1886,13 +2070,47 @@ class MemoryStore {
     };
     const depthSnapshots = this.depthEvents.slice(-50);
 
+    // Populate options_expiry_summary grouped by expiry
+    const expiryGroups = new Map<string, { expiry: string; contracts: number; total_ce_oi: number; total_pe_oi: number; total_ce_vol: number; total_pe_vol: number }>();
+    for (const opt of optionsRows) {
+      const exp = String(opt.expiry || "UNKNOWN");
+      const g = expiryGroups.get(exp) || { expiry: exp, contracts: 0, total_ce_oi: 0, total_pe_oi: 0, total_ce_vol: 0, total_pe_vol: 0 };
+      g.contracts += 1;
+      const oiVal = typeof opt.oi === "number" ? opt.oi : 0;
+      const volVal = typeof opt.volume === "number" ? opt.volume : 0;
+      if (opt.option_type === "CE") {
+        g.total_ce_oi += oiVal;
+        g.total_ce_vol += volVal;
+      } else if (opt.option_type === "PE") {
+        g.total_pe_oi += oiVal;
+        g.total_pe_vol += volVal;
+      }
+      expiryGroups.set(exp, g);
+    }
+    const optionsExpirySummary = Array.from(expiryGroups.values()).map((g) => ({
+      ...g,
+      oi_pcr: g.total_ce_oi > 0 ? round2(g.total_pe_oi / g.total_ce_oi) : null,
+      rho_status: "UNKNOWN",
+      evidence: "OBSERVED",
+    }));
+
     const sections: Record<string, unknown> = {
       opening_range: openingRangeSection,
       session_states: sessionStates,
       liquidity: { status: "OK", references: liquidityRefs },
       depth_snapshots: depthSnapshots,
       sweep_observations: sweepObservations,
-      sweep_resolutions: { resolutions: [] },
+      sweep_resolutions: {
+        resolutions: pipeSweepLifecycles.slice(-20).map((s) => ({
+          sweep_id: s.sweep_id,
+          direction: s.direction,
+          level: s.reference_level,
+          state: s.lifecycle_state,
+          breach_time: s.breach_time,
+          detail: s.detail,
+          evidence_class: s.evidence_class,
+        })),
+      },
       structure: {
         status: "OK",
         events: structureEvents,
@@ -1900,7 +2118,14 @@ class MemoryStore {
         latest_protected_high: structAnalysis.latest_protected_high,
         latest_protected_low: structAnalysis.latest_protected_low,
       },
-      structure_labels: [],
+      structure_labels: structAnalysis.external_swings.slice(-30).map((s) => ({
+        time: s.time,
+        label: s.type,
+        price: s.price,
+        hierarchy: "EXTERNAL",
+        protected_reference: structAnalysis.protected_swings.some((p) => p.time === s.time && p.price === s.price),
+        evidence: "DERIVED",
+      })),
       structure_breaks: structureBreaks,
       zones,
       fvg_zones: separatedPipelineZones.fvg_zones,
@@ -1913,7 +2138,7 @@ class MemoryStore {
       market_impact: marketImpact,
       positioning,
       options: optionsRows,
-      options_expiry_summary: [],
+      options_expiry_summary: optionsExpirySummary,
       basis: basisSection,
       participant_hypotheses: participantHypotheses,
       classification: classificationFamilies,
@@ -1971,8 +2196,9 @@ class MemoryStore {
 
   getBarsForTimeframe(
     underlying: UnderlyingSymbol,
-    assetClass: "SPOT" | "FUTURES",
-    tf: TimeframeKey
+    assetClass: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY",
+    tf: TimeframeKey,
+    customInstrument?: string
   ): RawRow[] {
     const tfMinutes: Record<TimeframeKey, number> = {
       "1m": 1,
@@ -1985,31 +2211,56 @@ class MemoryStore {
       "1D": 1440,
       "1W": 10080,
     };
-    let targetInst = `${underlying}-SPOT`;
-    if (assetClass === "FUTURES") {
-      const futMeta = Object.values(this.instrumentMap).find(
-        (m) => m.asset_class === "FUTURES" && m.underlying === underlying && !m.instrument.includes("-FUT-NEXT-")
-      );
-      if (futMeta) targetInst = futMeta.instrument;
+    let targetInst = customInstrument || `${underlying}-SPOT`;
+    if (!customInstrument) {
+      if (assetClass === "FUTURES") {
+        const futMeta = Object.values(this.instrumentMap).find(
+          (m) => m.asset_class === "FUTURES" && m.underlying === underlying && !m.instrument.includes("-FUT-NEXT-")
+        );
+        if (futMeta) targetInst = futMeta.instrument;
+      } else if (assetClass === "OPTIONS") {
+        const optInst = Object.keys(this.mtfHistory).find(
+          (k) => k.startsWith(`${underlying}-`) && (k.includes("-CE-") || k.includes("-PE-"))
+        );
+        if (optInst) {
+          targetInst = optInst;
+        } else {
+          const optMeta = Object.values(this.instrumentMap).find(
+            (m) => m.asset_class === "OPTIONS" && m.underlying === underlying
+          );
+          if (optMeta) targetInst = optMeta.instrument;
+        }
+      } else if (assetClass === "EQUITY") {
+        targetInst = underlying === "NIFTY" ? "RELIANCE-EQ" : "HDFCBANK-EQ";
+      }
     }
 
     let histBars: RawRow[] = this.mtfHistory[targetInst]?.[tf] || [];
     if (!histBars.length) {
-      const base5 =
-        this.mtfHistory[targetInst]?.["5m"] ||
-        (underlying === "BANKNIFTY" && assetClass === "SPOT" ? this.historyPayload?.candles : undefined) ||
-        (underlying === "BANKNIFTY" && assetClass === "FUTURES" ? this.futuresHistoryCandles : undefined) ||
-        [];
-      if (base5.length && tf !== "1m") {
-        histBars = tf === "5m" ? base5 : resampleBars(base5, tfMinutes[tf]);
+      if (tf === "1D" || tf === "1W") {
+        const d1 = db.loadHistoryCandles(targetInst, "ONE_DAY")?.candles || [];
+        if (d1.length) histBars = tf === "1W" ? resampleBars(d1, 7 * 24 * 60) : d1;
+      }
+      if (!histBars.length) {
+        const base5 =
+          this.mtfHistory[targetInst]?.["5m"] ||
+          db.loadHistoryCandles(targetInst, "FIVE_MINUTE")?.candles ||
+          (underlying === "BANKNIFTY" && assetClass === "SPOT" ? this.historyPayload?.candles : undefined) ||
+          (underlying === "BANKNIFTY" && assetClass === "FUTURES" && !targetInst.includes("-FUT-NEXT-") ? this.futuresHistoryCandles : undefined) ||
+          [];
+        if (base5.length && tf !== "1m") {
+          histBars = tf === "5m" ? base5 : resampleBars(base5, tfMinutes[tf]);
+        }
       }
     }
 
     const livePoints = this.liveSeries
       .filter((s) => {
         if (s.asset_class !== assetClass) return false;
+        if (customInstrument) return s.instrument === customInstrument;
         if (assetClass === "SPOT") return s.instrument === `${underlying}-SPOT`;
-        return s.instrument.startsWith(`${underlying}-FUT`) && !s.instrument.includes("-FUT-NEXT-");
+        if (assetClass === "FUTURES") return s.instrument.startsWith(`${underlying}-FUT`) && !s.instrument.includes("-FUT-NEXT-");
+        return s.instrument === targetInst;
       })
       .sort((a, b) => (a.source === "ANGEL_ONE_SMARTAPI_WEBSOCKET" ? -1 : 1) - (b.source === "ANGEL_ONE_SMARTAPI_WEBSOCKET" ? -1 : 1) || b.points.length - a.points.length)
       .flatMap((s) => s.points);
@@ -2161,64 +2412,27 @@ class MemoryStore {
     const structRes = evaluateStructureWithProtectedSwings(bars, lb);
     const breaks: Array<Record<string, unknown>> = structRes.breaks.map((b) => ({ ...b }));
 
-    const zones: Array<Record<string, unknown>> = [];
-    for (let i = 2; i < bars.length; i++) {
-      const a = bars[i - 2];
-      const b = bars[i - 1];
-      const c = bars[i];
-      const aH = a.high ?? a.close;
-      const aL = a.low ?? a.close;
-      const cH = c.high ?? c.close;
-      const cL = c.low ?? c.close;
-      const subsequent = bars.slice(i + 1);
-      if (cL > aH) {
-        const tested = subsequent.some((x) => (x.low ?? x.close) <= cL);
-        const mitigated = subsequent.some((x) => x.close < aH);
-        zones.push({
-          zone_type: "BULLISH_FVG",
-          lower: round2(aH),
-          upper: round2(cL),
-          time: c.timestamp,
-          status: mitigated ? "INVALIDATED" : tested ? "TESTED" : "FRESH",
-        });
-      } else if (aL > cH) {
-        const tested = subsequent.some((x) => (x.high ?? x.close) >= cH);
-        const mitigated = subsequent.some((x) => x.close > aL);
-        zones.push({
-          zone_type: "BEARISH_FVG",
-          lower: round2(cH),
-          upper: round2(aL),
-          time: c.timestamp,
-          status: mitigated ? "INVALIDATED" : tested ? "TESTED" : "FRESH",
-        });
-      }
-      const bO = b.open ?? b.close;
-      const bH = b.high ?? b.close;
-      const bL = b.low ?? b.close;
-      const bBody = Math.abs(b.close - bO);
-      const cBody = Math.abs(c.close - (c.open ?? c.close));
-      if (b.close < bO && c.close > bH && cBody > bBody * 1.4 && bBody > 0) {
-        const tested = subsequent.some((x) => (x.low ?? x.close) <= bH);
-        const mitigated = subsequent.some((x) => x.close < bL);
-        zones.push({
-          zone_type: "BULLISH_OB",
-          lower: round2(bL),
-          upper: round2(bH),
-          time: b.timestamp,
-          status: mitigated ? "INVALIDATED" : tested ? "TESTED" : "FRESH",
-        });
-      } else if (b.close > bO && c.close < bL && cBody > bBody * 1.4 && bBody > 0) {
-        const tested = subsequent.some((x) => (x.high ?? x.close) >= bL);
-        const mitigated = subsequent.some((x) => x.close > bH);
-        zones.push({
-          zone_type: "BEARISH_OB",
-          lower: round2(bL),
-          upper: round2(bH),
-          time: b.timestamp,
-          status: mitigated ? "INVALIDATED" : tested ? "TESTED" : "FRESH",
-        });
-      }
-    }
+    const analyticsZoneLifecycles = evaluateZoneLifecycles(bars, 60, {
+      fvgMinGap: cfg.fvg_min_gap,
+      obMinimumBody: cfg.ob_minimum_body,
+    });
+    const zones: Array<Record<string, unknown>> = analyticsZoneLifecycles.map((z) => ({
+      zone_id: z.zone_id,
+      zone_type: z.zone_type,
+      lower: z.lower,
+      upper: z.upper,
+      midpoint: z.midpoint,
+      time: z.origin_time,
+      origin_time: z.origin_time,
+      status: z.lifecycle_state,
+      lifecycle_state: z.lifecycle_state,
+      touches: z.touches,
+      first_tested_time: z.first_tested_time,
+      invalidated_time: z.invalidated_time,
+      transitions: z.transitions,
+      source_candle_ids: z.source_candle_ids,
+      evidence_class: z.evidence_class,
+    }));
 
     // Dealing range & Premium/Discount
     const rangeBars = bars.slice(-60);
@@ -2578,6 +2792,18 @@ class MemoryStore {
         max_pe_strike: maxPeStrikeVal,
         atm_iv: atmIv,
       };
+      // Persist option chain baseline + IV history cleanly so iv_percentile & strike_migration survive restarts
+      db.setKv("iv_history_by_sym", this.ivHistoryBySym);
+      const serializedChains: Record<string, unknown> = {};
+      for (const [kSym, vSnap] of Object.entries(this.prevOptionChainBySym)) {
+        serializedChains[kSym] = {
+          rows: Array.from(vSnap.map.entries()),
+          max_ce_strike: vSnap.max_ce_strike,
+          max_pe_strike: vSnap.max_pe_strike,
+          atm_iv: vSnap.atm_iv,
+        };
+      }
+      db.setKv("prev_option_chain_by_sym", serializedChains);
     }
     const expectedMoveDaily = spotLtp && atmIv ? round2(spotLtp * (atmIv / 100) * Math.sqrt(1 / 252)) : null;
     const expectedMovePct = spotLtp && expectedMoveDaily ? round2((expectedMoveDaily / spotLtp) * 100) : null;
@@ -2595,12 +2821,29 @@ class MemoryStore {
       nearestExpiry && Number.isFinite(Date.parse(nearestExpiry))
         ? Math.max(0, Math.round((Date.parse(nearestExpiry) - Date.now()) / 86_400_000))
         : null;
+    const optLotSize =
+      Object.values(this.instrumentMap).find((m) => m.asset_class === "OPTIONS" && m.underlying === underlying)?.lot_size ||
+      (underlying === "BANKNIFTY" ? 30 : 75);
+    const optUnitCost =
+      (this.riskSettings.slippage_per_unit || 0) +
+      (this.riskSettings.estimated_cost_per_lot ? this.riskSettings.estimated_cost_per_lot / Math.max(1, optLotSize) : 0);
+    const expectedMoveExpiry =
+      spotLtp && atmIv
+        ? round2(spotLtp * (atmIv / 100) * Math.sqrt(Math.max(1, expiryProximityDays ?? 1) / 252))
+        : null;
+    const volatilitySkewCurve: VolatilitySkewPoint[] = optionChain.map((r) => ({
+      strike: r.strike,
+      ce_iv: r.ce_iv,
+      pe_iv: r.pe_iv,
+      skew_diff: r.pe_iv != null && r.ce_iv != null ? round2(r.pe_iv - r.ce_iv) : null,
+    }));
+
     const optionsRisk: OptionsRiskSummary = {
       expiry: nearestExpiry,
       expiry_proximity_days: expiryProximityDays,
       atm_strike: atmStrike,
-      atm_breakeven_ce: atmStrike != null && atmRow?.ce_ltp != null ? round2(atmStrike + atmRow.ce_ltp) : null,
-      atm_breakeven_pe: atmStrike != null && atmRow?.pe_ltp != null ? round2(atmStrike - atmRow.pe_ltp) : null,
+      atm_breakeven_ce: atmStrike != null && atmRow?.ce_ltp != null ? round2(atmStrike + atmRow.ce_ltp + optUnitCost) : null,
+      atm_breakeven_pe: atmStrike != null && atmRow?.pe_ltp != null ? round2(atmStrike - atmRow.pe_ltp - optUnitCost) : null,
       iv_crush_risk:
         atmIv == null || realizedVolPct == null
           ? "UNKNOWN"
@@ -2619,7 +2862,7 @@ class MemoryStore {
           : "Theta decay unavailable until Option Greeks refresh.",
       spread_liquidity_note:
         atmRow?.ce_ltp != null && atmRow?.pe_ltp != null
-          ? `ATM straddle premium ₹${round2(atmRow.ce_ltp + atmRow.pe_ltp)}`
+          ? `ATM straddle ₹${round2(atmRow.ce_ltp + atmRow.pe_ltp)}${expectedMoveExpiry ? ` · Expiry EM ±${expectedMoveExpiry} pts` : ""}${optUnitCost > 0 ? ` · Cost adj ${round2(optUnitCost)}/unit` : ""}`
           : "Option spread/liquidity unavailable until chain quotes stream.",
     };
 
@@ -3057,8 +3300,50 @@ class MemoryStore {
       futBars,
       latestDepth,
       vwapSeries,
-      bins: vpBins,
+      bins: vpBins.length,
     });
+    const depthResiliencyAnalytics = evaluateDepthResiliency(
+      (futDepthEntry?.snapshots || this.depthEvents).slice(-50)
+    );
+    const developingPocSeries = computeDevelopingPocSeries(vpBars, binCount);
+    const gapClassification = computeGapClassification(
+      latestDayInfo ? latestDayInfo.open : null,
+      prevDayInfo ? prevDayInfo.close : null,
+      latestDayInfo ? latestDayInfo.high : null,
+      latestDayInfo ? latestDayInfo.low : null
+    );
+    const auctionState = failedHigh
+      ? "FAILED_AUCTION_HIGH"
+      : failedLow
+      ? "FAILED_AUCTION_LOW"
+      : vpRef != null && vahPrice != null && vpRef > vahPrice
+      ? "IMBALANCED_UP"
+      : vpRef != null && valPrice != null && vpRef < valPrice
+      ? "IMBALANCED_DOWN"
+      : "BALANCED";
+
+    // Next-month futures calendar spread series aligned by timestamp
+    const nextFutMeta = Object.values(this.instrumentMap).find(
+      (m) => m.asset_class === "FUTURES" && m.underlying === underlying && m.instrument.includes("-FUT-NEXT-")
+    );
+    const nextFutBars = nextFutMeta ? this.getBarsForTimeframe(underlying, "FUTURES", tf, nextFutMeta.instrument) : [];
+    const nextFutByTs = new Map<string, number>();
+    for (const nb of nextFutBars.slice(-140)) {
+      nextFutByTs.set(nb.timestamp, nb.close);
+    }
+    const calendarSpreadSeries: Array<{ time: string; near: number; next: number; calendar_spread: number }> = [];
+    for (const fb of futBars.slice(-140)) {
+      const np = nextFutByTs.get(fb.timestamp);
+      if (np != null) {
+        calendarSpreadSeries.push({
+          time: fb.timestamp,
+          near: round2(fb.close),
+          next: round2(np),
+          calendar_spread: round2(np - fb.close),
+        });
+      }
+    }
+    const constituentBreadth = this.getConstituentStocksReport();
 
     return {
       underlying,
@@ -3068,11 +3353,13 @@ class MemoryStore {
       candles: bars.slice(-140),
       spot_ltp: spotLtp,
       futures_ltp: futLtp,
-      next_futures_ltp: nextFutLtp,
+      next_futures_ltp: nextFutLtp ?? (nextFutBars.length ? nextFutBars[nextFutBars.length - 1].close : null),
       basis,
       basis_pct: basisPct,
       basis_context: basisContext,
-      calendar_spread: calendarSpread,
+      calendar_spread:
+        calendarSpread ??
+        (calendarSpreadSeries.length ? calendarSpreadSeries[calendarSpreadSeries.length - 1].calendar_spread : null),
       india_vix: vixVal,
       structure: {
         swings: swings.slice(-24),
@@ -3101,6 +3388,7 @@ class MemoryStore {
           gap: openingGap,
           gap_pct: openingGapPct,
         },
+        gap_classification: gapClassification,
         gap_range_expansion: gapRangeExpansion,
         auction_context: auctionContext,
       },
@@ -3112,10 +3400,13 @@ class MemoryStore {
         oi_regime: oiRegime,
         oi_series: oiHistory,
         basis_series: basisSeries.slice(-50),
+        calendar_spread_series: calendarSpreadSeries.slice(-50),
         basis_context: basisContext,
         microstructure_series: microstructureSeries,
         depth_imbalance: depthImbalance,
         depth: latestDepth,
+        depth_resiliency: depthResiliencyAnalytics,
+        auction_state: auctionState,
         trade_side_method: orderFlowExtras.trade_side_method,
         footprint_proxy: orderFlowExtras.footprint_proxy,
         stacked_imbalance: orderFlowExtras.stacked_imbalance,
@@ -3126,6 +3417,7 @@ class MemoryStore {
           high: round2(vpMax),
           poc: pocPrice,
           developing_poc: priorDevelopingPoc,
+          developing_poc_series: developingPocSeries,
           vah: vahPrice,
           val: valPrice,
           total_volume: Math.round(vpTotalVol),
@@ -3153,6 +3445,7 @@ class MemoryStore {
         atm_iv_change: atmIvChange,
         iv_percentile: ivPercentile,
         iv_percentile_status: ivPercentileStatus,
+        volatility_skew_curve: volatilitySkewCurve,
         spot_reference_note: "Option strikes & ATM referenced strictly against Spot LTP (isolated from Futures LTP)",
         chain: optionChain,
       },
@@ -3166,6 +3459,7 @@ class MemoryStore {
         atm_iv: atmIv,
         iv_rv_spread: ivRvSpread,
         expected_move_daily: expectedMoveDaily,
+        expected_move_expiry: expectedMoveExpiry,
         expected_move_pct: expectedMovePct,
         gap_range_expansion: gapRangeExpansion,
       },
@@ -3173,6 +3467,8 @@ class MemoryStore {
         banknifty_day_pct: bnfDayRet,
         nifty_day_pct: ntyDayRet,
         relative_strength_diff: rsDiff,
+        constituent_breadth: constituentBreadth,
+        unknown_feeds: ["GIFT_NIFTY", "USDINR", "DXY", "US_YIELDS", "CRUDE_OIL", "FII_DII", "BROKER_RHO"],
       },
       chart_biases: {
         smc_structure: smcBias,
@@ -3712,7 +4008,22 @@ class MemoryStore {
     if (this.lifecycleTransitions.length > 500) {
       this.lifecycleTransitions = this.lifecycleTransitions.slice(-500);
     }
+    this.lastObjectState.set(`${objectType}:${objectId}`, nextState);
     db.appendLifecycleTransitions([rec]);
+  }
+
+  emitStateChangeTransition(
+    objectType: LifecycleTransitionRecord["object_type"],
+    objectId: string,
+    nextState: string,
+    reason: string,
+    eventTime: string,
+    evidenceIds: string[] = []
+  ): void {
+    const key = `${objectType}:${objectId}`;
+    const prevState = this.lastObjectState.get(key) ?? null;
+    if (prevState === nextState) return;
+    this.recordLifecycleTransition(objectType, objectId, prevState, nextState, reason, eventTime, evidenceIds);
   }
 
   getScenarioIntelligence(underlying: UnderlyingSymbol = "BANKNIFTY", tf: TimeframeKey = "5m") {
@@ -3724,7 +4035,7 @@ class MemoryStore {
     const lastDepth = this.depthEvents[this.depthEvents.length - 1];
     const hasGreeks = Array.isArray(this.greeksSnapshot?.contracts) && (this.greeksSnapshot.contracts as unknown[]).length > 0;
 
-    // E02 Quality Gate
+    // E02 Quality Gate + E22 QUALITY transition tracking
     const quality = evaluateQualityGate({
       rows: this.rawEvents.slice(-500),
       lastQuoteIso: liveData.live_as_of ?? liveData.source_as_of ?? (bars.length ? bars[bars.length - 1].timestamp : null),
@@ -3734,10 +4045,20 @@ class MemoryStore {
       maxSkewSeconds: cfg.max_timestamp_skew_seconds,
       staleThresholdSeconds: 120,
     });
+    this.emitStateChangeTransition(
+      "QUALITY",
+      `${underlying}:${tf}:GATE`,
+      quality.overall_state,
+      String(quality.issues[0]?.detail || quality.issues[0]?.type || `Quality gate evaluated as ${quality.overall_state}`),
+      new Date().toISOString()
+    );
 
     // E06 Sweep & E08 Zone 7-stage Lifecycles
     const sweepLifecycles = evaluateSweepLifecycle(bars.slice(-140), 12, cfg.sweep_followup_bars);
-    const zoneLifecycles = evaluateZoneLifecycles(bars.slice(-140), 60);
+    const zoneLifecycles = evaluateZoneLifecycles(bars.slice(-140), 60, {
+      fvgMinGap: cfg.fvg_min_gap,
+      obMinimumBody: cfg.ob_minimum_body,
+    });
 
     // E21 4 Independent Research Families
     const lastSweep = an.structure.sweeps[an.structure.sweeps.length - 1] as Record<string, unknown> | undefined;
@@ -3763,7 +4084,7 @@ class MemoryStore {
       qualityState: quality.overall_state,
     });
 
-    // E28 Event Relationships across sweeps & breaks
+    // E28 Event Relationships across sweeps & breaks (filters INVALID & future events)
     const rawRelEvents = [
       ...an.structure.sweeps.map((s: Record<string, unknown>, idx: number) => ({
         event_id: `SWP_${idx}_${String(s.time)}`,
@@ -3772,6 +4093,7 @@ class MemoryStore {
         price: Number(s.level || 0),
         timeframe: tf,
         instrument: an.instrument,
+        quality: "HEALTHY" as const,
       })),
       ...an.structure.breaks.map((b: Record<string, unknown>, idx: number) => ({
         event_id: `BRK_${idx}_${String(b.time)}`,
@@ -3780,19 +4102,27 @@ class MemoryStore {
         price: Number(b.price || 0),
         timeframe: tf,
         instrument: an.instrument,
+        quality: "HEALTHY" as const,
       })),
     ];
-    const relationships = buildEventRelationships(rawRelEvents, tf === "15m" ? 15 : tf === "3m" ? 3 : 5);
+    const relationships = buildEventRelationships(
+      rawRelEvents,
+      tf === "15m" ? 15 : tf === "3m" ? 3 : 5,
+      bars.length ? bars[bars.length - 1].timestamp : new Date().toISOString()
+    );
 
-    // E30 Provisional Pattern Discovery
+    // E30 Provisional Pattern Discovery + SQLite persistence
     this.provisionalPatterns = discoverProvisionalPatterns(rawRelEvents, this.provisionalPatterns);
+    if (this.provisionalPatterns.length) {
+      db.saveProvisionalDiscoveries(this.provisionalPatterns);
+    }
 
-    // E32 Regime Transitions
+    // E32 Regime Transitions + SQLite persistence
     const { holidays } = loadHolidays();
     const curRegime = {
       trend: dec.htf_trend,
       range: an.structure.premium_discount,
-      volatility: an.chart_biases.volatility.bias,
+      volatility: an.volatility.volatility_regime_state,
       session: marketState(new Date(), holidays),
     };
     const prevRegime = this.lastRegimeSnapshot[underlying] || null;
@@ -3807,10 +4137,13 @@ class MemoryStore {
       if (this.regimeTransitions.length > 200) {
         this.regimeTransitions = this.regimeTransitions.slice(-200);
       }
+      db.saveRegimeTransitions(newTransitions);
+      this.lastRegimeSnapshot[underlying] = curRegime;
+    } else if (!prevRegime) {
       this.lastRegimeSnapshot[underlying] = curRegime;
     }
 
-    // Precompute Liquidity Levels, Depth Resiliency & No-Lookahead Audit so all 10 families A-J match cleanly
+    // Precompute Liquidity Levels, Depth Resiliency & No-Lookahead Audit
     const spotBars = this.getBarsForTimeframe(underlying, "SPOT", tf);
     const futBars = this.getBarsForTimeframe(underlying, "FUTURES", tf);
     const liquidityLevels = evaluateLiquidityLevels(bars.slice(-140), cfg.equal_level_tolerance, an.primary_asset);
@@ -3818,20 +4151,48 @@ class MemoryStore {
     const dbTransitions = this.lifecycleTransitions.length
       ? this.lifecycleTransitions
       : db.loadLifecycleTransitions(100);
+    const existingAttribs = db.loadOutcomeAttributions(400);
+    const simPaper = runChronologicalPaperSimulation(bars.slice(-140), {
+      underlying,
+      timeframe: tf,
+      variant: "CLOSE_CONFIRMATION",
+      slippage_points: this.riskSettings.slippage_per_unit ?? (underlying === "BANKNIFTY" ? 2.0 : 1.0),
+      swing_lookback: cfg.swing_lookback,
+    });
     const audit = runNoLookaheadAudit({
       bars: bars.slice(-140),
       swings: an.structure.swings as Array<{ time: string; price: number; type: string }>,
       transitions: dbTransitions,
       swingLookback: cfg.swing_lookback,
+      attributions: existingAttribs,
+      paperTrades: simPaper.trades,
     });
     const alertLedger = db.loadAlertLedger(30);
     const duplicateAlertCount = alertLedger.filter((a) => a.state === "SUPPRESSED_DUPLICATE").length;
 
     // E29 Matcher + E31 Competing Hypotheses + E33 Attribution + E34 Calibration
-    const existingAttribs = db.loadOutcomeAttributions(400);
     const cvdSeries = an.futures_flow.vwap_series;
     const cvdSlope = cvdSeries.length >= 2 ? cvdSeries[cvdSeries.length - 1].cvd - cvdSeries[Math.max(0, cvdSeries.length - 6)].cvd : 0;
+    const priceChangeWindow =
+      bars.length >= 2
+        ? round2(bars[bars.length - 1].close - bars[Math.max(0, bars.length - 6)].close)
+        : 0;
     const holidayInfo = loadHolidays(cfg);
+    const lastPriceVal = an.futures_ltp ?? an.spot_ltp ?? (bars.length ? bars[bars.length - 1].close : null);
+    const atmOptionRow = an.options.chain.find((r) => r.strike === an.options.atm_strike);
+    const netAtmDeltaVal =
+      atmOptionRow?.ce_delta != null && atmOptionRow?.pe_delta != null
+        ? round2(atmOptionRow.ce_delta + atmOptionRow.pe_delta)
+        : null;
+    const atmGammaVal = atmOptionRow?.ce_gamma ?? atmOptionRow?.pe_gamma ?? null;
+    const maxCeDistOk =
+      lastPriceVal != null && an.options.max_ce_oi_strike != null && lastPriceVal > 0
+        ? Math.abs(an.options.max_ce_oi_strike - lastPriceVal) / lastPriceVal <= 0.01
+        : false;
+    const maxPeDistOk =
+      lastPriceVal != null && an.options.max_pe_oi_strike != null && lastPriceVal > 0
+        ? Math.abs(an.options.max_pe_oi_strike - lastPriceVal) / lastPriceVal <= 0.01
+        : false;
 
     const matched = matchScenariosAndCompete({
       underlying,
@@ -3843,24 +4204,39 @@ class MemoryStore {
       breaks: an.structure.breaks as Array<{ time: string; event: string; reference: number; price: number }>,
       zones: an.structure.zones as Array<{ time: string; zone_type: string; lower: number; upper: number; status: string }>,
       displacements: an.structure.displacement_series,
-      lastPrice: an.futures_ltp ?? an.spot_ltp ?? (bars.length ? bars[bars.length - 1].close : null),
+      lastPrice: lastPriceVal,
       hasDepth: an.futures_flow.depth !== null,
       hasGreeks,
       oiPcr: an.options.oi_pcr,
+      volPcr: an.options.vol_pcr,
       cvdSlope,
+      priceChangeWindow,
       rangePosPct: an.structure.position_pct,
       attributions: existingAttribs,
+      protectedHigh: an.structure.latest_protected_high?.price ?? null,
+      protectedLow: an.structure.latest_protected_low?.price ?? null,
+      vah: an.futures_flow.volume_profile.vah,
+      val: an.futures_flow.volume_profile.val,
+      ibHigh: an.structure.auction_context.initial_balance.ib_high,
+      ibLow: an.structure.auction_context.initial_balance.ib_low,
       volRegimeState: an.volatility.volatility_regime_state,
       oiRegime: an.futures_flow.oi_regime,
+      oiDelta: an.futures_flow.oi_delta,
       basisPct: an.basis_pct,
       basisSkewExceeded: an.basis_context.skew_exceeded,
       depthImbalance: an.futures_flow.depth_imbalance,
-      depthWithdrawals: depthResiliency.withdrawals,
-      depthReplenishments: depthResiliency.replenishments,
+      depthWithdrawals: depthResiliency.withdrawal_events,
+      depthReplenishments: depthResiliency.replenishment_events,
       failedAuctionHigh: an.structure.auction_context.failed_auction.failed_high,
       failedAuctionLow: an.structure.auction_context.failed_auction.failed_low,
-      indiaVix: an.india_vix,
+      atmIv: an.volatility.atm_iv,
+      ivChange: an.options.atm_iv_change,
       ivRvSpread: an.volatility.iv_rv_spread,
+      netAtmDelta: netAtmDeltaVal,
+      atmGamma: atmGammaVal,
+      expiryProximityDays: an.options_risk.expiry_proximity_days,
+      hasMaxOiProximity: maxCeDistOk || maxPeDistOk,
+      indiaVix: an.india_vix,
       relativeStrengthDiff: an.cross_market.relative_strength_diff,
       openingGapPct: an.structure.opening_range.gap_pct,
       orHigh: an.structure.opening_range.or_high,
@@ -3868,24 +4244,80 @@ class MemoryStore {
       marketState: marketState(new Date(), holidayInfo.holidays),
       holidayConfigured: holidayInfo.configured,
       quarantineCount: this.quarantinedRecords.length,
-      noLookaheadViolations: audit.swing_lookahead_violations.length + audit.transition_repaint_violations.length,
+      noLookaheadViolations: audit.violations.length,
       duplicateAlertCount,
       regimeTransitionCount: this.regimeTransitions.length,
-      swingLabels: (an.structure.swings as Array<{ type: string }>).map((s) => s.type),
-      eqhCount: liquidityLevels.filter((l) => l.kind === "EQH").length,
-      eqlCount: liquidityLevels.filter((l) => l.kind === "EQL").length,
+      swingLabels: an.structure.swings as Array<{ type: string }>,
+      eqhCount: liquidityLevels.filter((l) => l.liquidity_type === "EQH").length,
+      eqlCount: liquidityLevels.filter((l) => l.liquidity_type === "EQL").length,
       maxLevelTouches: liquidityLevels.reduce((m, l) => Math.max(m, l.touches || 0), 0),
     });
 
+    for (const c of matched.candidates.slice(0, 12)) {
+      this.emitStateChangeTransition(
+        "RESEARCH_CASE",
+        `${c.scenario_id}:${underlying}:${tf}`,
+        c.lifecycle_state,
+        `Scenario ${c.scenario_id} transitioned to ${c.lifecycle_state}`,
+        c.detected_at,
+        c.supporting_evidence.map((e) => e.label)
+      );
+    }
+
+    const regimeTag = `${curRegime.trend}_${curRegime.volatility}_${tf}`;
     if (matched.candidates.length) {
       db.saveScenarioCases(matched.candidates);
       const newAttribs = matched.candidates
-        .map((c) => attributeCaseOutcome(c, bars, 12))
+        .map((c) => attributeCaseOutcome(c, bars, 12, regimeTag))
         .filter((x): x is NonNullable<typeof x> => x !== null);
       if (newAttribs.length) {
         db.saveOutcomeAttributions(newAttribs);
       }
     }
+    const refreshedAttribs = db.loadOutcomeAttributions(400);
+    const invalidatedHistory = matched.candidates
+      .filter((c) => c.lifecycle_state === "INVALIDATED" || c.lifecycle_state === "EXPIRED")
+      .concat(
+        dbTransitions
+          .filter((t) => (t.next_state === "INVALIDATED" || t.next_state === "EXPIRED") && (t.object_type === "ZONE" || t.object_type === "RESEARCH_CASE" || t.object_type === "SWEEP"))
+          .map((t) => ({
+            case_id: t.transition_id,
+            scenario_id: t.object_id,
+            semantic_version: CODE_VERSION,
+            name: `${t.object_type} ${t.object_id}`,
+            family: "FAILURE_SPECIAL" as const,
+            direction: "NEUTRAL" as const,
+            lifecycle_state: t.next_state as "INVALIDATED" | "EXPIRED",
+            supporting_evidence: [],
+            contradictory_evidence: [{ label: t.object_type, evidence_class: "DERIVED" as const, reason: t.reason }],
+            missing_evidence: [],
+            evidence_completeness: 0,
+            confirmation_count: 0,
+            probability_status: "UNKNOWN" as const,
+            calibrated_probability: null,
+            invalidation_ref: null,
+            detected_at: t.event_time,
+            limitations: [t.reason],
+          }))
+      )
+      .slice(-25);
+
+    const openDecisions = [
+      { id: "OD-01", decision: "Source capability/entitlements", status: "OPEN", resolution: "Verify SmartAPI historical depth/footprint entitlements & macro feeds" },
+      { id: "OD-02", decision: "Swing/pivot confirmation", status: "STARTER_PROFILE", resolution: "Versioned swing_lookback=3 with delayed-confirmation test" },
+      { id: "OD-03", decision: "EQH/EQL tolerance", status: "STARTER_PROFILE", resolution: "equal_level_tolerance=0.0005 requires historical sensitivity calibration" },
+      { id: "OD-04", decision: "Sweep/reclaim/rejection", status: "STARTER_PROFILE", resolution: "sweep_followup_bars=6 with explicit UNRESOLVED state" },
+      { id: "OD-05", decision: "FVG/OB lifecycle thresholds", status: "STARTER_PROFILE", resolution: "fvg_min_gap=0 / ob_minimum_body=0 require fixture sign-off" },
+      { id: "OD-06", decision: "Displacement thresholds", status: "STARTER_PROFILE", resolution: "displacement_range_multiple=1.5 vs normalized ATR regimes" },
+      { id: "OD-07", decision: "Auction acceptance/rejection", status: "PROXY", resolution: "Bar-close vs VAH/VAL/IB proxy; L3 volume-at-price requires tick feed" },
+      { id: "OD-08", decision: "Aggressor-side classification", status: "PROXY", resolution: "Labeled PROXY (BAR_DIRECTION) until true trade-side tick flag available" },
+      { id: "OD-09", decision: "OI interpretation", status: "DESCRIPTIVE_ONLY", resolution: "No participant/institutional identity inference from OI" },
+      { id: "OD-10", decision: "Greeks source/formula", status: "OBSERVED_NO_RHO", resolution: "Angel One optionGreek Delta/Gamma/Theta/Vega/IV; Rho stays UNKNOWN" },
+      { id: "OD-11", decision: "Outcome horizon", status: "STARTER_PROFILE", resolution: "12-bar evaluation horizon requires per-scenario sensitivity study" },
+      { id: "OD-12", decision: "Fill/cost model", status: "DOCUMENTED", resolution: "20 INR/lot commission + slippage + spread + bar-open gaps modeled" },
+      { id: "OD-13", decision: "Retention/resource budget", status: "MONITORED", resolution: "SQLite bounded retention + bnf-ops compact/benchmark" },
+      { id: "OD-14", decision: "Calendar/macro sources", status: "UNKNOWN_EXTERNAL", resolution: "GIFT NIFTY, USD/INR, DXY, US Yields, Crude, Constituents, FII/DII marked UNKNOWN" },
+    ];
 
     // Original P1-P5 Implementation Priorities (strictly distinguished from Strategy P1-P6)
     const implementationPriorities = [
@@ -3925,10 +4357,12 @@ class MemoryStore {
       }),
     ];
 
+    const constituentSnapshot = this.getConstituentStocksReport();
     const capabilityMatrix = buildCapabilityMatrix({
       spotCount: liveData.coverage.SPOT?.contracts || (spotBars.length ? 1 : 0),
       futCount: liveData.coverage.FUTURES?.contracts || (futBars.length ? 1 : 0),
       optCount: liveData.coverage.OPTIONS?.contracts || an.options.chain.length,
+      equityCount: liveData.coverage.EQUITY?.contracts || constituentSnapshot.stocks.filter((s) => s.status === "OBSERVED").length,
       depthCount: this.depthEvents.length,
       hasGreeks,
       hasIntermarket: an.cross_market.relative_strength_diff !== null,
@@ -3952,7 +4386,7 @@ class MemoryStore {
       nowIso: new Date().toISOString(),
     });
     const holdoutValidations = this.provisionalPatterns.map((p) =>
-      validateProvisionalPattern(p, rawRelEvents.slice(-20))
+      validateProvisionalPattern(p, rawRelEvents.slice(-20), rawRelEvents)
     );
     const separatedZoneLifecycles = splitSeparatedZones(zoneLifecycles);
 
@@ -4010,6 +4444,8 @@ class MemoryStore {
       scenario_catalogue: SCENARIO_CATALOGUE,
       active_candidates: matched.candidates,
       competing_hypotheses: matched.competing_hypotheses,
+      invalidated_history: invalidatedHistory,
+      outcome_attributions: refreshedAttribs.slice(0, 30),
       provisional_discoveries: this.provisionalPatterns,
       holdout_validations: holdoutValidations,
       event_relationships: relationships.slice(-20),
@@ -4017,6 +4453,8 @@ class MemoryStore {
       probability_calibrations: matched.calibrations,
       no_lookahead_audit: audit,
       lifecycle_transitions: dbTransitions.slice(-25),
+      audit_logs: db.loadAuditLogs(30),
+      open_decisions: openDecisions,
       engine_contracts: ALL_ENGINE_CONTRACTS,
       evidence_taxonomy: {
         OBSERVED: "Direct source field (Spot LTP, Futures Price/OI, Mode 3 Depth, Angel Greeks)",
@@ -4053,7 +4491,7 @@ class MemoryStore {
       slippage_points: this.riskSettings.slippage_per_unit ?? (underlying === "BANKNIFTY" ? 2.0 : 1.0),
       swing_lookback: cfg.swing_lookback,
       expiry_context: expStr
-        ? { expiry: expStr, days_to_expiry: dte, is_expiry_day: dte === 0 }
+        ? `${expStr}${dte != null ? ` (DTE ${dte}${dte === 0 ? ", EXPIRY_DAY" : ""})` : ""}`
         : undefined,
       include_variant_comparison: includeVariantComparison,
     });
@@ -4071,11 +4509,27 @@ class MemoryStore {
       sweep_followup_bars: Math.max(2, cfg.sweep_followup_bars + 2),
     });
     const an = this.getIndexAnalytics(underlying, tf);
+    const simPaper = runChronologicalPaperSimulation(bars.slice(-200), {
+      underlying,
+      timeframe: tf,
+      variant: "CLOSE_CONFIRMATION",
+      slippage_points: this.riskSettings.slippage_per_unit ?? (underlying === "BANKNIFTY" ? 2.0 : 1.0),
+      swing_lookback: cfg.swing_lookback,
+    });
     const audit = runNoLookaheadAudit({
       bars: bars.slice(-200),
       swings: an.structure.swings as Array<{ time: string; price: number; type: string }>,
       transitions: this.lifecycleTransitions.length ? this.lifecycleTransitions : db.loadLifecycleTransitions(100),
       swingLookback: cfg.swing_lookback,
+      attributions: db.loadOutcomeAttributions(200),
+      paperTrades: simPaper.trades,
+    });
+    db.appendAuditLog({
+      engine_id: "E25_E35_REPLAY_AUDIT",
+      action: "REPLAY_AND_AUDIT",
+      code_version: CODE_VERSION,
+      config_version: cfg.version,
+      detail: JSON.stringify({ target: `${underlying}:${tf}`, deterministic: replay.deterministic, audit_passed: audit.passed, violations: audit.violations.length }),
     });
     logEvent("AUDIT", "E25_E35", "Executed deterministic replay and no-lookahead audit", {
       underlying,
@@ -4229,6 +4683,317 @@ class MemoryStore {
       },
       recent_logs: getRecentLogs(30),
     };
+  }
+
+  getConstituentStocksReport(): ConstituentBreadthSummary {
+    const stocks: ConstituentStockSnapshot[] = STARTER_CONSTITUENT_STOCKS.map((cfg) => {
+      const liveQ = this.liveLatest.find((q) => q.instrument === cfg.instrument);
+      const bars5m = this.mtfHistory[cfg.instrument]?.["5m"] || db.loadHistoryCandles(cfg.instrument, "FIVE_MINUTE")?.candles || [];
+      const bars1d = this.mtfHistory[cfg.instrument]?.["1D"] || db.loadHistoryCandles(cfg.instrument, "ONE_DAY")?.candles || [];
+
+      const last5 = bars5m.length ? bars5m[bars5m.length - 1] : null;
+      const last1d = bars1d.length ? bars1d[bars1d.length - 1] : null;
+      const prev1d = bars1d.length >= 2 ? bars1d[bars1d.length - 2] : null;
+
+      const lastPrice = liveQ?.last_price != null
+        ? round2(Number(liveQ.last_price))
+        : last5?.close != null
+        ? round2(last5.close)
+        : last1d?.close != null
+        ? round2(last1d.close)
+        : null;
+      const prevClose = prev1d?.close != null ? round2(prev1d.close) : null;
+      const dayChangePct =
+        lastPrice != null && prevClose != null && prevClose > 0
+          ? round2(((lastPrice - prevClose) / prevClose) * 100)
+          : null;
+      const trendBias: ConstituentStockSnapshot["trend_bias"] =
+        dayChangePct == null
+          ? "UNKNOWN"
+          : dayChangePct > 0.15
+          ? "BULLISH"
+          : dayChangePct < -0.15
+          ? "BEARISH"
+          : "NEUTRAL";
+
+      return {
+        symbol: cfg.symbol,
+        instrument: cfg.instrument,
+        exchange: "NSE",
+        starter_weight_bnf_pct: cfg.bnfWeight,
+        starter_weight_nifty_pct: cfg.niftyWeight,
+        weight_method: "STARTER_WEIGHT_APPROX",
+        last_price: lastPrice,
+        prev_close: prevClose,
+        day_change_pct: dayChangePct,
+        volume:
+          liveQ?.volume != null
+            ? Number(liveQ.volume)
+            : last5?.volume != null
+            ? Number(last5.volume)
+            : last1d?.volume != null
+            ? Number(last1d.volume)
+            : null,
+        bars_5m_count: bars5m.length,
+        bars_1d_count: bars1d.length,
+        last_bar_time: liveQ?.timestamp ? String(liveQ.timestamp) : last5?.timestamp || last1d?.timestamp || null,
+        trend_bias: trendBias,
+        status: lastPrice != null ? "OBSERVED" : "UNKNOWN",
+      };
+    });
+    return computeConstituentBreadth(stocks);
+  }
+
+  runStrategyAndSave(params: {
+    underlying?: UnderlyingSymbol;
+    asset_class?: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY";
+    instrument?: string;
+    timeframe?: TimeframeKey;
+    variant?: ResearchExecutionVariant;
+    spread_points?: number;
+    fee_points_roundtrip?: number;
+    slippage_points?: number;
+    horizon_bars?: number;
+    include_variant_comparison?: boolean;
+    save?: boolean;
+  }): SavedBacktestRun {
+    const cfg = loadConfig();
+    const underlying = params.underlying || "BANKNIFTY";
+    const assetClass = params.asset_class || "FUTURES";
+    const tf = params.timeframe || "5m";
+    const variant = params.variant || "CLOSE_CONFIRMATION";
+    const bars = this.getBarsForTimeframe(underlying, assetClass, tf, params.instrument);
+    const resolvedInst = params.instrument || bars[0]?.instrument || `${underlying}-${assetClass}`;
+
+    const futMeta = Object.values(this.instrumentMap).find(
+      (m) => m.instrument === resolvedInst || (m.asset_class === assetClass && m.underlying === underlying && m.expiry)
+    );
+    const expStr = futMeta?.expiry || null;
+    const dte =
+      expStr && Number.isFinite(Date.parse(expStr))
+        ? Math.max(0, Math.round((Date.parse(expStr) - Date.now()) / 86_400_000))
+        : null;
+
+    const report = runChronologicalPaperSimulation(bars, {
+      underlying,
+      instrument: resolvedInst,
+      asset_class: assetClass,
+      timeframe: tf,
+      variant,
+      spread_points: params.spread_points,
+      fee_points_roundtrip: params.fee_points_roundtrip,
+      slippage_points: params.slippage_points ?? this.riskSettings.slippage_per_unit ?? undefined,
+      horizon_bars: params.horizon_bars,
+      swing_lookback: cfg.swing_lookback,
+      expiry_context: expStr
+        ? `${expStr}${dte != null ? ` (DTE ${dte}${dte === 0 ? ", EXPIRY_DAY" : ""})` : ""}`
+        : undefined,
+      include_variant_comparison: Boolean(params.include_variant_comparison),
+    });
+
+    const createdAt = new Date().toISOString();
+    const runId = `RUN_${crypto
+      .createHash("sha1")
+      .update(`${resolvedInst}|${tf}|${variant}|${bars.length}|${createdAt}`)
+      .digest("hex")
+      .slice(0, 14)}`;
+    const closedCount = report.trades.length;
+    const winsCount = report.trades.filter((t) => t.outcome === "TARGET").length;
+    const computedWinRate = closedCount > 0 ? round2((winsCount / closedCount) * 100) : null;
+    const run: SavedBacktestRun = {
+      run_id: runId,
+      created_at: createdAt,
+      underlying,
+      asset_class: assetClass,
+      instrument: resolvedInst,
+      timeframe: tf,
+      variant,
+      sample_size: report.sample_size,
+      expectancy_pts: report.expectancy_pts,
+      win_rate_pct: computedWinRate,
+      max_drawdown_pts: report.max_drawdown_pts,
+      calibration_status: report.calibration_status,
+      report,
+    };
+
+    if (params.save !== false) {
+      db.saveBacktestRun(run);
+      db.appendAuditLog({
+        engine_id: "PHASE14_STRATEGY",
+        action: "SAVE_BACKTEST_RUN",
+        code_version: CODE_VERSION,
+        config_version: cfg.version,
+        detail: JSON.stringify({
+          run_id: run.run_id,
+          instrument: run.instrument,
+          tf,
+          variant,
+          sample_size: run.sample_size,
+          expectancy_pts: run.expectancy_pts,
+        }),
+      });
+    }
+    return run;
+  }
+
+  runFullStrategySuiteAndSave(): {
+    runs: SavedBacktestRun[];
+    summary: { total_runs: number; avg_expectancy_pts: number; total_trades: number };
+  } {
+    const runs: SavedBacktestRun[] = [];
+    const variants: ResearchExecutionVariant[] = ["CLOSE_CONFIRMATION", "RETEST_ZONE", "ZONE_RESPONSE"];
+    const targets: Array<{ underlying: UnderlyingSymbol; asset_class: "SPOT" | "FUTURES"; tf: TimeframeKey }> = [
+      { underlying: "BANKNIFTY", asset_class: "SPOT", tf: "5m" },
+      { underlying: "BANKNIFTY", asset_class: "SPOT", tf: "15m" },
+      { underlying: "BANKNIFTY", asset_class: "FUTURES", tf: "5m" },
+      { underlying: "NIFTY", asset_class: "SPOT", tf: "5m" },
+      { underlying: "NIFTY", asset_class: "SPOT", tf: "15m" },
+      { underlying: "NIFTY", asset_class: "FUTURES", tf: "5m" },
+    ];
+
+    for (const t of targets) {
+      const bars = this.getBarsForTimeframe(t.underlying, t.asset_class, t.tf);
+      if (bars.length < 30) continue;
+      for (const variant of variants) {
+        runs.push(
+          this.runStrategyAndSave({
+            underlying: t.underlying,
+            asset_class: t.asset_class,
+            timeframe: t.tf,
+            variant,
+            include_variant_comparison: variant === "CLOSE_CONFIRMATION",
+            save: true,
+          })
+        );
+      }
+    }
+
+    // Also evaluate top available Option contract and top Constituent Equity if historical bars exist
+    const optInst = Object.keys(this.mtfHistory).find((k) => k.includes("-CE-") || k.includes("-PE-"));
+    if (optInst && (this.mtfHistory[optInst]?.["5m"]?.length || 0) >= 30) {
+      const u: UnderlyingSymbol = optInst.startsWith("NIFTY") ? "NIFTY" : "BANKNIFTY";
+      runs.push(
+        this.runStrategyAndSave({
+          underlying: u,
+          asset_class: "OPTIONS",
+          instrument: optInst,
+          timeframe: "5m",
+          variant: "CLOSE_CONFIRMATION",
+          save: true,
+        })
+      );
+    }
+    const eqInst = Object.keys(this.mtfHistory).find((k) => k.endsWith("-EQ"));
+    if (eqInst && (this.mtfHistory[eqInst]?.["5m"]?.length || 0) >= 30) {
+      runs.push(
+        this.runStrategyAndSave({
+          underlying: "BANKNIFTY",
+          asset_class: "EQUITY",
+          instrument: eqInst,
+          timeframe: "5m",
+          variant: "CLOSE_CONFIRMATION",
+          save: true,
+        })
+      );
+    }
+
+    const totalTrades = runs.reduce((acc, r) => acc + r.sample_size, 0);
+    const avgExp = runs.length ? round2(runs.reduce((acc, r) => acc + r.expectancy_pts, 0) / runs.length) : 0;
+    return {
+      runs,
+      summary: {
+        total_runs: runs.length,
+        avg_expectancy_pts: avgExp,
+        total_trades: totalTrades,
+      },
+    };
+  }
+
+  listSavedBacktestRuns(limit = 50): SavedBacktestRun[] {
+    return db.loadBacktestRuns(limit);
+  }
+
+  seedInbuiltMarketConditions(force = false): {
+    seeded: number;
+    total: number;
+    pack_path: string;
+    source: "SYNTHETIC_BENCHMARK";
+  } {
+    let seeds: MarketConditionSeed[] | null = null;
+    if (!force && fs.existsSync(INBUILT_PACK_FILE)) {
+      const parsed = safeReadJson<{ conditions?: MarketConditionSeed[] }>(INBUILT_PACK_FILE);
+      if (parsed && Array.isArray(parsed.conditions) && parsed.conditions.length > 0) {
+        seeds = parsed.conditions;
+      }
+    }
+    if (!seeds) {
+      seeds = buildDefaultInbuiltConditionPack();
+      safePrivateWrite(
+        INBUILT_PACK_FILE,
+        JSON.stringify(
+          {
+            schema_version: "1.0.0",
+            source: "SYNTHETIC_BENCHMARK",
+            note: "Portable inbuilt BNF-AI market-condition library across Scenarios A-J & Core Families. Never presented as live exchange data.",
+            generated_at: new Date().toISOString(),
+            conditions: seeds,
+          },
+          null,
+          2
+        )
+      );
+    }
+    const seeded = db.saveMarketConditions(seeds);
+    return {
+      seeded,
+      total: db.loadMarketConditions(false).length,
+      pack_path: INBUILT_PACK_FILE,
+      source: "SYNTHETIC_BENCHMARK",
+    };
+  }
+
+  listMarketConditions(includeBars = false): MarketConditionSeed[] {
+    const existing = db.loadMarketConditions(includeBars);
+    if (!existing.length) {
+      this.seedInbuiltMarketConditions(false);
+      return db.loadMarketConditions(includeBars);
+    }
+    return existing;
+  }
+
+  getMarketConditionDetail(conditionId: string): MarketConditionSeed | null {
+    return db.getMarketConditionById(conditionId);
+  }
+
+  reviewProvisionalDiscovery(
+    candidateId: string,
+    reviewStatus: ProvisionalReviewStatus,
+    note?: string
+  ): ProvisionalDiscoveryCandidate | null {
+    const updated = db.updateProvisionalReviewStatus(candidateId, reviewStatus, note);
+    if (!updated) return null;
+    const idx = this.provisionalPatterns.findIndex((p) => p.candidate_id === candidateId);
+    if (idx >= 0) {
+      this.provisionalPatterns[idx] = updated;
+    }
+    const cfg = loadConfig();
+    this.recordLifecycleTransition(
+      "RESEARCH_CASE",
+      candidateId,
+      "PROVISIONAL",
+      reviewStatus,
+      note || `Operator reviewed provisional pattern as ${reviewStatus}`,
+      new Date().toISOString(),
+      updated.event_refs
+    );
+    db.appendAuditLog({
+      engine_id: "E30_DISCOVERY",
+      action: "PROVISIONAL_PATTERN_REVIEW",
+      code_version: CODE_VERSION,
+      config_version: cfg.version,
+      detail: JSON.stringify({ candidate_id: candidateId, review_status: reviewStatus, note: note || "" }),
+    });
+    return updated;
   }
 }
 

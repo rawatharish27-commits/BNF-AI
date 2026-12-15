@@ -52,7 +52,7 @@ export interface RawRow {
   timestamp: string;
   receive_time?: string;
   instrument: string;
-  asset_class: "SPOT" | "FUTURES" | "OPTIONS" | string;
+  asset_class: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | string;
   open?: number | null;
   high?: number | null;
   low?: number | null;
@@ -74,6 +74,11 @@ export interface RawRow {
   source?: string;
   raw_ref?: string;
   evidence?: string;
+  event_id?: string;
+  timezone?: string;
+  method?: string;
+  quality?: QualityState | string;
+  schema_version?: string;
 }
 
 export interface ResearchEvent {
@@ -105,7 +110,7 @@ export interface CredentialsMap {
 export interface InstrumentMeta {
   token?: string;
   instrument: string;
-  asset_class: "SPOT" | "FUTURES" | "OPTIONS";
+  asset_class: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY";
   underlying: string;
   expiry?: string;
   strike?: number;
@@ -407,6 +412,8 @@ export interface ScenarioMatchCandidate {
   limitations: string[];
 }
 
+export type ProvisionalReviewStatus = "PROVISIONAL" | "REVIEWED_APPROVED" | "REJECTED_NOISE";
+
 export interface ProvisionalDiscoveryCandidate {
   candidate_id: string;
   version: string;
@@ -414,7 +421,9 @@ export interface ProvisionalDiscoveryCandidate {
   event_sequence: string[];
   event_refs: string[];
   sample_count: number;
-  review_status: "PROVISIONAL";
+  baseline_frequency?: number | null;
+  false_discovery_review?: string;
+  review_status: ProvisionalReviewStatus;
   limitations: string[];
   first_seen: string;
   last_seen: string;
@@ -442,6 +451,7 @@ export interface OutcomeAttributionRecord {
   max_adverse_excursion: number;
   forward_return_pts: number;
   outcome_label: "FAVORABLE" | "ADVERSE" | "FLAT" | "UNRESOLVED";
+  regime_tag?: string;
   evidence_class: "DERIVED";
 }
 
@@ -454,6 +464,8 @@ export interface ProbabilityCalibrationSummary {
   uncertainty_interval_95: [number, number] | null;
   calibration_error: number | null;
   regime_coverage: string[];
+  documented_horizon?: string;
+  split_hit_rates?: { train: number | null; validation: number | null; test: number | null };
   note: string;
 }
 
@@ -512,6 +524,8 @@ export interface PaperSimulationVariantSummary {
 export interface PaperSimulationReport {
   generated_at: string;
   underlying: UnderlyingSymbol;
+  instrument?: string;
+  asset_class?: string;
   timeframe: TimeframeKey;
   variant: ResearchExecutionVariant;
   expiry_context: string;
@@ -535,6 +549,7 @@ export interface PaperSimulationReport {
   max_drawdown_pts: number;
   calibration_status: "CALIBRATED" | "UNKNOWN";
   coverage_pct: number;
+  gap_events_count?: number;
   variant_comparison?: PaperSimulationVariantSummary[];
   trades: PaperSimulationTrade[];
   limitations: string[];
@@ -551,7 +566,7 @@ export interface QuarantinedRecord {
 }
 
 export interface StreamCapabilityEntry {
-  stream: "SPOT" | "FUTURES" | "OPTIONS" | "DEPTH" | "GREEKS" | "INTERMARKET";
+  stream: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | "DEPTH" | "GREEKS" | "INTERMARKET";
   available: boolean;
   evidence_class: EvidenceLabel;
   supported_fields: string[];
@@ -599,6 +614,12 @@ export interface DepthResiliencySummary {
   snapshots_analyzed: number;
   replenishment_events: number;
   withdrawal_events: number;
+  bid_additions?: number;
+  bid_cancellations?: number;
+  ask_additions?: number;
+  ask_cancellations?: number;
+  net_added_qty?: number;
+  net_cancelled_qty?: number;
   persistence_ratio: number | null;
   top_bid_concentration: { price: number; qty: number } | null;
   top_ask_concentration: { price: number; qty: number } | null;
@@ -719,4 +740,114 @@ export interface OrderFlowDivergenceSummary {
   trade_side_method: TradeSideMethod;
   evidence_class: EvidenceLabel;
   detail: string;
+}
+
+export interface AuditLogRecord {
+  audit_id: string;
+  timestamp: string;
+  engine_id: string;
+  action: string;
+  code_version: string;
+  config_version: string;
+  detail: string;
+}
+
+export interface ConstituentStockSnapshot {
+  symbol: string;
+  instrument: string;
+  exchange: "NSE";
+  starter_weight_bnf_pct: number;
+  starter_weight_nifty_pct: number;
+  weight_method: "STARTER_WEIGHT_APPROX";
+  last_price: number | null;
+  prev_close: number | null;
+  day_change_pct: number | null;
+  volume: number | null;
+  bars_5m_count: number;
+  bars_1d_count: number;
+  last_bar_time: string | null;
+  trend_bias: "BULLISH" | "BEARISH" | "NEUTRAL" | "UNKNOWN";
+  status: "OBSERVED" | "UNKNOWN";
+}
+
+export interface ConstituentBreadthSummary {
+  available: boolean;
+  total_tracked: number;
+  advancing: number;
+  declining: number;
+  unchanged: number;
+  unknown: number;
+  weighted_bnf_score_pct: number | null;
+  weighted_nifty_score_pct: number | null;
+  evidence_class: EvidenceLabel;
+  weight_note: string;
+  stocks: ConstituentStockSnapshot[];
+}
+
+export interface DevelopingPocPoint {
+  checkpoint_pct: number;
+  bar_count: number;
+  time: string;
+  poc: number;
+  vah: number | null;
+  val: number | null;
+}
+
+export interface GapClassification {
+  gap_type: "GAP_UP" | "GAP_DOWN" | "FLAT_OPEN" | "UNKNOWN";
+  gap_pts: number | null;
+  gap_pct: number | null;
+  gap_filled: boolean | null;
+  prev_close: number | null;
+  session_open: number | null;
+  evidence_class: EvidenceLabel;
+}
+
+export interface VolatilitySkewPoint {
+  strike: number;
+  ce_iv: number | null;
+  pe_iv: number | null;
+  skew_diff: number | null;
+}
+
+export interface SavedBacktestRun {
+  run_id: string;
+  created_at: string;
+  underlying: string;
+  asset_class: string;
+  instrument: string;
+  timeframe: TimeframeKey;
+  variant: ResearchExecutionVariant;
+  sample_size: number;
+  expectancy_pts: number;
+  win_rate_pct: number | null;
+  max_drawdown_pts: number;
+  calibration_status: "CALIBRATED" | "UNKNOWN";
+  report: PaperSimulationReport;
+}
+
+export interface MarketConditionSeed {
+  condition_id: string;
+  family: ScenarioFamilyCode | string;
+  scenario_id: string;
+  title: string;
+  regime: string;
+  direction: "BULLISH" | "BEARISH" | "NEUTRAL" | "CONFLICT";
+  source: "SYNTHETIC_BENCHMARK" | "HISTORICAL_ARCHIVE";
+  timeframe: TimeframeKey;
+  summary: string;
+  expected_outcome: string;
+  tags: string[];
+  bars: RawRow[];
+  evaluation: {
+    swings_count: number;
+    sweeps_count: number;
+    breaks_count: number;
+    zones_count: number;
+    paper_trades: number;
+    paper_expectancy_pts: number;
+    last_break: string | null;
+    last_sweep: string | null;
+  };
+  created_at: string;
 }

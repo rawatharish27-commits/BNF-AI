@@ -1,39 +1,51 @@
-# 27-engine implementation matrix — v2.1
+# BNF-AI Engine Matrix — 27 Core (E00–E26) + 10 Proposed Extensions (E27–E36)
 
-| ID | Engine | Implementation/status |
-|---|---|---|
-| E00 | Instrument registry/contract manager | Registry, expiry validation, explicit rollover record |
-| E01 | Ingestion/normalization | CSV parser, typed adapters, ISO timestamps, parse quarantine |
-| E02 | Quality/synchronization | OHLC, duplicates, out-of-order, skew, crossed quote, negative quantities, coverage |
-| E03 | Multi-timeframe bars | Independent 1m/5m/15m per stream |
-| E04 | Liquidity references | Configurable EQH/EQL clusters, PDH/PDL; opening range separate |
-| E05 | Liquidity distribution/resiliency | Depth snapshot and displayed quantity changes; hidden liquidity unknown |
-| E06 | Sweep/interaction research | Breach/close-back records and configured fixed-window historical follow-up |
-| E07 | Market structure | Confirmed pivots, HH/HL/LH/LL, retrospective close-through-pivot observations |
-| E08 | FVG/OB/zone lifecycle | Configurable FVG and last-opposite-candle OB heuristic; test/mitigation states |
-| E09 | Displacement/price response | Configurable rolling range expansion |
-| E10 | Auction context | Bar-close volume allocation proxy; not true tick-level volume-at-price; zero-volume-only input is marked PARTIAL |
-| E11 | Futures orderflow/execution | Supplied trade price/size and source-provided side only |
-| E12 | Microstructure | Futures spread, midpoint, displayed size imbalance |
-| E13 | Market impact | Fixed-window descriptive excursions; causality not established |
-| E14 | Volatility/regime | Rolling range mean and standard deviation |
-| E15 | Futures positioning | Supplied OI, volume and OI change by contract/expiry |
-| E16 | Options context | Contract summaries, expiry/type aggregation, supplied IV/Greeks only |
-| E17 | Cross-market | Explicit-underlying, max-skew basis join; requires mapping |
-| E18 | Session/event context | Configurable session status, holidays and opening range; calendar not bundled |
-| E19 | Participant behaviour | Observable-fact organizer; refuses unsupported identity/intent attribution |
-| E20 | Evidence governance | Evidence taxonomy, unknowns and contradiction detection |
-| E21 | Research classification | Four archival research family labels; no forward recommendation |
-| E22 | Lifecycle/alerts | Append-only lifecycle state machine and delivery dedup/retry ledger |
-| E23 | Candle/event attribution | Source-row provenance; recording time remains assigned by storage |
-| E24 | Dashboard/operator interface | Read-only FastAPI endpoints; install optional API extra |
-| E25 | Replay/analytics | Deterministic content hashes, coverage and CSV/JSON export |
-| E26 | Storage/audit/configuration | SQLite append-only tables, config fingerprint and exports |
+Runtime: Node.js + TypeScript modular monolith (`server.ts`, `src/*.ts`, `src/dashboard.html`, `node:sqlite` WAL).
+Execution Boundary: Read-only market research, event intelligence, deterministic replay, and paper simulation only. Zero broker order placement or trade execution routes exist.
 
-## Method limits
-OB detection uses an explicit configurable last-opposite-candle heuristic, not a universal institutional order-block definition. Auction profile allocates bar volume to close-price bins and is labelled PROXY. Depth changes describe displayed quantity only. Market impact is descriptive, not causal. Session calendars and thresholds remain user-configured.
+## Core Engines (E00–E26)
 
-## Optional operational integrations
-- `alerts/telegram_health.py` sends only allow-listed application/data-health/backup messages, using environment variables. It rejects arbitrary research-event messages.
-- `app/event_calendar.py` reads a user-supplied, source-labelled calendar file. No calendar data is bundled or fabricated.
-- `dashboard/page.py` provides a lightweight read-only browser dashboard over the API.
+| ID | Engine | TypeScript Module(s) | Implementation / Boundary Notes |
+|---|---|---|---|
+| E00 | Instrument Registry | `src/engines_core.ts`, `src/store.ts` | Isolated Spot, Futures, Options identities/tokens/expiry/strike/CE-PE; rollover tracking; rejects ambiguous symbols & wrong expiry |
+| E01 | Ingestion & Normalization | `src/smartapi.ts`, `src/engines_core.ts`, `src/store.ts` | Separate typed Spot, Futures, Options & Mode 3 Depth adapters; full §6 metadata (`event_id`, `raw_ref`, `sequence`, `timezone`, `method`, `quality`, `schema_version`); quarantine store + capability matrix |
+| E02 | Data Quality & Sync | `src/engines_core.ts`, `src/store.ts` | Checks freshness, gaps, duplicates, out-of-order, invalid OHLC, cross-stream skew; tracks quote & depth age independently; `HEALTHY/DEGRADED/INVALID/UNKNOWN` gates |
+| E03 | Multi-Timeframe Bars | `src/store.ts`, `src/engines_core.ts`, `src/smartapi.ts` | Independent Spot & Futures `1m`/`3m`/`5m`/`15m`/`30m`/`1h`/`4h`/`1D`/`1W` bars; completeness & forming-bar audit; late-arrival `bar_revisions` ledger |
+| E04 | Liquidity References | `src/engines_core.ts`, `src/store.ts` | Configurable `EQH`/`EQL` clusters, `BSL`/`SSL` levels, `PDH`/`PDL`, opening range & `ACTIVE/INTERACTED/CONSUMED/EXPIRED/INVALID` state |
+| E05 | Liquidity Distribution | `src/engines_core.ts`, `src/store.ts` | Mode 3 displayed 5-level bid/ask concentration, withdrawal, replenishment & persistence; missing depth explicitly disables (`DISABLED_MISSING_DEPTH`), never zero-filled |
+| E06 | Sweep Research | `src/engines_core.ts`, `src/store.ts` | 7-stage sweep lifecycle (`CANDIDATE -> BREACH_OBSERVED -> RECLAIM_OR_REJECTION -> RESOLVED/FAILED/EXPIRED/UNRESOLVED`); never assumes sweep alone reverses trend |
+| E07 | Market Structure | `src/engines_core.ts`, `src/store.ts` | External & internal pivots (`HH/HL/LH/LL`), `BOS` vs `CHoCH`, protected highs/lows tracking; no-lookahead pivot delay |
+| E08 | FVG / OB Lifecycle | `src/engines_core.ts`, `src/store.ts` | Strictly separated `FVG` and `OB` objects honoring `fvg_min_gap` and `ob_minimum_body`; 7-stage lifecycle (`CREATED/ACTIVE/TESTED/PARTIAL_MITIGATION/FULL_MITIGATION/INVALIDATED/EXPIRED`) + `source_candle_ids` |
+| E09 | Displacement & Response | `src/store.ts` | Bar range vs configurable `displacement_range_multiple * ATR(20)` descriptor |
+| E10 | Auction Context | `src/store.ts` | 20-bin bar-close volume profile (`POC/VAH/VAL`), developing POC, `HVN`/`LVN`, `RVOL`, Initial Balance (`09:15–10:15 IST`), failed-auction hypothesis; labeled `PROXY` |
+| E11 | Order Flow | `src/engines_core.ts`, `src/store.ts` | Futures trade/bar CVD & footprint bins explicitly labeled `PROXY`/`UNKNOWN` (`trade_side_method`), stacked displayed-depth imbalance, proxy divergence |
+| E12 | Microstructure | `src/store.ts` | Bid-ask spread, midpoint & displayed quote imbalance over live Mode 3 ticks |
+| E13 | Market Impact | `src/engines_core.ts`, `src/store.ts` | Fixed-window descriptive price delta vs volume; `causal_claim: false` always enforced |
+| E14 | Volatility & Regime | `src/store.ts` | `ATR(20)`, 5-bar expansion/compression, annualized realized vol (all 9 TFs), `IV-RV` spread, daily expected move, India VIX |
+| E15 | Futures Positioning | `src/store.ts` | Futures `OI`, `dOI`, volume, Spot–Futures basis, calendar spread/rollover; descriptive regimes only (never infers participant identity) |
+| E16 | Options Context & Risk | `src/store.ts`, `src/smartapi.ts` | Separate CE/PE contracts, OI/Vol PCR, `ATM/ITM/OTM` moneyness, strike migration, expiry summary, observed Angel One Greeks (`Delta/Gamma/Theta/Vega/IV`); missing strikes/`Rho` stay `UNKNOWN` |
+| E17 | Cross-Market | `src/store.ts` | Synchronized BANKNIFTY vs NIFTY relative strength; unentitled `GIFT NIFTY`, `USD/INR`, `DXY`, `Crude`, `Constituents`, `FII/DII` marked `UNKNOWN` |
+| E18 | Session & Event Context | `src/store.ts`, `server.ts` | Fixed `UTC+05:30` IST session boundaries, NSE F&O 2026 holiday calendar, user-supplied `event_calendar_file` provenance |
+| E19 | Behaviour Hypotheses | `src/engines_core.ts`, `src/store.ts` | Separates observable evidence from `URGENCY`, `HESITATION`, `ABSORPTION_LIKE`, `TRAPPED_POSITION`, `FAILED_PROGRESSION` hypotheses |
+| E20 | Evidence Governance | `src/engines_core.ts`, `src/scenario_engine.ts` | Separates `OBSERVED`, `DERIVED`, `PROXY`, `HYPOTHESIS`, `UNKNOWN`; keeps completeness independent of calibrated probability |
+| E21 | Classification & Families | `src/engines_core.ts`, `src/store.ts` | Four independent research families (`BULLISH_REVERSAL`, `BEARISH_REVERSAL`, `BULLISH_CONTINUATION`, `BEARISH_CONTINUATION`) + `TIMEFRAME_CONFLICT` & `UNRESOLVED` |
+| E22 | Lifecycle & Alerts | `src/store.ts`, `src/smartapi.ts`, `src/db.ts` | Append-only state machines across all 7 Blueprint objects (`FEED`, `QUALITY`, `LIQUIDITY`, `SWEEP`, `ZONE`, `RESEARCH_CASE`, `ALERT` incl. `RETRYING` & `SUPPRESSED_DUPLICATE`) + pause toggle |
+| E23 | Candle Attribution | `src/engines_core.ts`, `src/store.ts` | Links derived labels to `source_candle_ids`, `raw_ref`, and all 5 Blueprint timestamps (`event`, `receive`, `detection`, `recording`, `confirmation`) |
+| E24 | Read-Only Dashboard & API | `server.ts`, `src/dashboard.html` | Read-only Express API + lightweight dark terminal dashboard consuming stored research & analytics events |
+| E25 | Replay & Version Compare | `src/engines_core.ts`, `src/store.ts` | Dual-run SHA-256 deterministic replay check & identical-input `ResearchConfig` version comparison (`GET /scenarios/replay`) |
+| E26 | Storage, Audit & Ops | `src/db.ts`, `src/logger.ts`, `scripts/bnf-ops.mjs` | Bounded SQLite WAL persistence, schema migrations, secret-redacted structured logs, SHA-256 verified backup/restore/compaction (`compact`), signed replay exports, graceful shutdown |
+
+## Proposed Scenario-Intelligence Extensions (E27–E36)
+
+| ID | Engine | TypeScript Module(s) | Implementation / Boundary Notes |
+|---|---|---|---|
+| E27 | Scenario Registry | `src/scenario_engine.ts`, `server.ts` | Canonical 96 IDs across 10 families (`A01–J12`) + 6 screenshot `VIS_*` visual observations; synthetic fixtures (`GET /scenarios/fixtures`) explicitly tagged `SYNTHETIC` |
+| E28 | Event Relationship Engine | `src/scenario_engine.ts` | Chronology, interval, bar distance & % separation over quality-passed events (rejects `INVALID` and future-dated events) |
+| E29 | Deterministic Matcher | `src/scenario_engine.ts` | Matches versioned definitions only; enforces prerequisite order; preserves `WATCH`/`CANDIDATE`/`UNRESOLVED` |
+| E30 | Provisional Discovery | `src/scenario_engine.ts`, `src/db.ts` | Flags recurring multi-event sequences as `PROVISIONAL` only; computes holdout vs baseline frequency & false-discovery review; never auto-promotes |
+| E31 | Scenario Competition | `src/scenario_engine.ts` | Preserves simultaneous competing hypotheses with independent supporting/contradictory/missing evidence |
+| E32 | Regime Transition Tracker | `src/scenario_engine.ts`, `src/db.ts` | Persists append-only trend/range/volatility/session regime shifts (`regime_transitions` SQLite table) |
+| E33 | Outcome Attribution | `src/scenario_engine.ts`, `src/db.ts` | Append-only `outcome_attributions` with explicit `UNRESOLVED` for incomplete horizons, `MFE`/`MAE`, `forward_return_pts`, `regime_tag` |
+| E34 | Probability Calibration | `src/scenario_engine.ts` | Excludes `UNRESOLVED`; returns `UNKNOWN` if `sample_size < 10`; computes Wilson 95% CI, chronological `train/validation/test` hit rates & `regime_coverage` |
+| E35 | No-Lookahead Auditor | `src/scenario_engine.ts`, `src/store.ts` | Audits pivot lookback delay, close-vs-extremes consistency (`REPAINT_CHECK`), backdated transitions, `FUTURE_CANDLE_ACCESS`, and `OUTCOME_LEAKAGE` |
+| E36 | Scenario UI & Paper Eval | `src/dashboard.html`, `src/paper_sim.ts` | Read-only Scenario Intelligence tab + Phase 14 chronological paper sim (`signal_price`, `reference_entry_price`, `simulated_fill_price`, bar-open gaps, 3-variant comparison) |

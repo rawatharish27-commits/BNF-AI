@@ -2,8 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import express, { type Request, type Response } from "express";
 import { db } from "./src/db.js";
-import { evaluateQualityGate } from "./src/engines_core.js";
+import { CODE_VERSION, evaluateQualityGate } from "./src/engines_core.js";
 import { getRecentLogs, logEvent } from "./src/logger.js";
+import { buildScenarioFixtures } from "./src/scenario_engine.js";
 import {
   auctionReadiness,
   buildEngineReport,
@@ -15,6 +16,7 @@ import {
   RESEARCH_SECTIONS,
   ROOT,
   store,
+  updateResearchConfig,
   validateRows,
 } from "./src/store.js";
 import {
@@ -24,10 +26,13 @@ import {
   SmartAPIError,
   startConnectionWorker,
   startHistorySyncWorker,
+  startStockSyncWorker,
   stopLiveCollector,
+  type HistorySyncScope,
 } from "./src/smartapi.js";
 import type {
   CredentialsMap,
+  ProvisionalReviewStatus,
   ResearchExecutionVariant,
   TimeframeKey,
   UnderlyingSymbol,
@@ -35,7 +40,7 @@ import type {
 
 const app = express();
 app.set("trust proxy", true);
-app.use(express.json({ limit: "32kb" }));
+app.use(express.json({ limit: "64kb" }));
 
 const DASHBOARD_HTML_PATH = path.join(ROOT, "src", "dashboard.html");
 
@@ -74,8 +79,12 @@ function parseTimeframe(value: unknown): TimeframeKey {
   return valid.includes(raw) ? raw : "5m";
 }
 
-function parseAsset(value: unknown): "SPOT" | "FUTURES" {
-  return String(value || "").toUpperCase() === "FUTURES" ? "FUTURES" : "SPOT";
+function parseAsset(value: unknown): "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" {
+  const v = String(value || "").toUpperCase();
+  if (v === "FUTURES") return "FUTURES";
+  if (v === "OPTIONS") return "OPTIONS";
+  if (v === "EQUITY") return "EQUITY";
+  return "SPOT";
 }
 
 function parseVariant(value: unknown): ResearchExecutionVariant {
@@ -132,10 +141,12 @@ app.get("/candles", (req, res) => {
   const sym = parseUnderlying(req.query.underlying);
   const asset = parseAsset(req.query.asset);
   const tf = parseTimeframe(req.query.tf);
-  const bars = store.getBarsForTimeframe(sym, asset, tf);
+  const customInstrument = req.query.instrument ? String(req.query.instrument).trim() : undefined;
+  const bars = store.getBarsForTimeframe(sym, asset, tf, customInstrument);
   res.json({
     underlying: sym,
     asset_class: asset,
+    instrument: customInstrument || bars[0]?.instrument || `${sym}-${asset}`,
     timeframe: tf,
     count: bars.length,
     candles: bars.slice(-400),
@@ -160,6 +171,38 @@ app.post("/risk-settings", (req, res) => {
     res.json(updated);
   } catch (err) {
     res.status(400).json({ detail: err instanceof Error ? err.message : "Invalid risk settings." });
+  }
+});
+
+app.get("/config", (_req, res) => {
+  res.json(loadConfig());
+});
+
+app.post("/config", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  try {
+    const updated = updateResearchConfig((req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>);
+    res.json(updated);
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : "Invalid research configuration." });
+  }
+});
+
+app.get("/stocks", (_req, res) => {
+  res.json(store.getConstituentStocksReport());
+});
+
+app.post("/stocks/sync", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  try {
+    return res.status(202).json(startStockSyncWorker());
+  } catch (err) {
+    if (err instanceof Error && err.name === "ValidationError") {
+      return res.status(400).json({ detail: err.message });
+    }
+    return res.status(409).json({
+      detail: err instanceof Error ? err.message : "Unable to start constituent stocks sync.",
+    });
   }
 });
 
@@ -328,12 +371,138 @@ app.get("/scenarios/replay", (req, res) => {
   res.json(store.runReplayAndAudit(sym, tf));
 });
 
+app.get("/scenarios/fixtures", (req, res) => {
+  const includeBars = req.query.include_bars === "1" || req.query.include_bars === "true";
+  const fixtures = buildScenarioFixtures();
+  res.json({
+    source: "SYNTHETIC",
+    note: "Synthetic test fixtures only; never presented as live market data.",
+    count: fixtures.length,
+    fixtures: fixtures.map((f) => ({
+      fixture_id: f.fixture_id,
+      family: f.family,
+      scenario_id: f.scenario_id,
+      source: f.source,
+      bars_count: f.bars.length,
+      bars: includeBars ? f.bars : undefined,
+      description: f.description,
+    })),
+  });
+});
+
+app.post("/scenarios/provisional/review", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  const candidateId = typeof req.body?.candidate_id === "string" ? req.body.candidate_id.trim() : "";
+  const statusRaw = String(req.body?.review_status || "").toUpperCase();
+  const validStatuses: ProvisionalReviewStatus[] = ["PROVISIONAL", "REVIEWED_APPROVED", "REJECTED_NOISE"];
+  if (!candidateId || !validStatuses.includes(statusRaw as ProvisionalReviewStatus)) {
+    return res.status(400).json({ detail: "candidate_id and valid review_status (PROVISIONAL | REVIEWED_APPROVED | REJECTED_NOISE) are required." });
+  }
+  const note = typeof req.body?.note === "string" ? req.body.note.trim().slice(0, 240) : undefined;
+  const updated = store.reviewProvisionalDiscovery(candidateId, statusRaw as ProvisionalReviewStatus, note);
+  if (!updated) {
+    return res.status(404).json({ detail: `Provisional pattern ${candidateId} not found.` });
+  }
+  return res.json(updated);
+});
+
+app.get("/strategy/runs", (req, res) => {
+  const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 50));
+  res.json({ runs: store.listSavedBacktestRuns(limit) });
+});
+
+app.post("/strategy/run", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  try {
+    const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+    const sym = parseUnderlying(body.underlying ?? req.query.underlying);
+    const assetClass = parseAsset(body.asset_class ?? req.query.asset_class ?? "FUTURES");
+    const tf = parseTimeframe(body.timeframe ?? req.query.timeframe ?? "5m");
+    const variant = parseVariant(body.variant ?? req.query.variant);
+    const instrument = typeof body.instrument === "string" && body.instrument.trim() ? body.instrument.trim() : undefined;
+    const numOrUndef = (v: unknown) => {
+      if (v === undefined || v === null || v === "") return undefined;
+      const n = Number(v);
+      return Number.isFinite(n) && n >= 0 ? n : undefined;
+    };
+    const run = store.runStrategyAndSave({
+      underlying: sym,
+      asset_class: assetClass,
+      instrument,
+      timeframe: tf,
+      variant,
+      spread_points: numOrUndef(body.spread_points),
+      fee_points_roundtrip: numOrUndef(body.fee_points_roundtrip),
+      slippage_points: numOrUndef(body.slippage_points),
+      horizon_bars: numOrUndef(body.horizon_bars),
+      include_variant_comparison: Boolean(body.include_variant_comparison),
+      save: body.save !== false,
+    });
+    res.json(run);
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : "Strategy simulation failed." });
+  }
+});
+
+app.post("/strategy/run-suite", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  try {
+    res.json(store.runFullStrategySuiteAndSave());
+  } catch (err) {
+    res.status(500).json({ detail: err instanceof Error ? err.message : "Strategy suite run failed." });
+  }
+});
+
+app.get("/library/conditions", (req, res) => {
+  const includeBars = req.query.include_bars === "1" || req.query.include_bars === "true";
+  res.json({
+    source: "SYNTHETIC_BENCHMARK",
+    conditions: store.listMarketConditions(includeBars),
+  });
+});
+
+app.get("/library/conditions/:id", (req, res) => {
+  const cond = store.getMarketConditionDetail(req.params.id);
+  if (!cond) {
+    return res.status(404).json({ detail: "Market condition benchmark not found." });
+  }
+  return res.json(cond);
+});
+
+app.post("/library/seed", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  try {
+    const force = Boolean(req.body?.force);
+    res.json(store.seedInbuiltMarketConditions(force));
+  } catch (err) {
+    res.status(500).json({ detail: err instanceof Error ? err.message : "Failed to seed market condition library." });
+  }
+});
+
 app.get("/system/resources", (_req, res) => {
   res.json(store.getSystemResources());
 });
 
 app.get("/system/logs", (_req, res) => {
   res.json({ logs: getRecentLogs(100) });
+});
+
+app.post("/system/compact", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  try {
+    const result = db.compact();
+    db.appendAuditLog({
+      engine_id: "E26_STORAGE",
+      action: "COMPACT_SQLITE",
+      code_version: CODE_VERSION,
+      config_version: loadConfig().version,
+      detail: JSON.stringify(result),
+    });
+    logEvent("AUDIT", "E26_COMPACT", "Compacted SQLite database (WAL checkpoint + VACUUM)", result);
+    return res.json(result);
+  } catch (err) {
+    return res.status(500).json({ detail: err instanceof Error ? err.message : "Compaction failed." });
+  }
 });
 
 app.post("/system/backup", (req, res) => {
@@ -542,10 +711,22 @@ app.get("/history/engines", (_req, res) => {
   return res.json(report);
 });
 
+app.get("/history/catalog", (_req, res) => {
+  res.json({
+    series: db.listAvailableHistorySeries(),
+    instruments: Object.values(store.instrumentMap),
+  });
+});
+
 app.post("/history/sync", (req, res) => {
   if (!requireDashboardRequest(req, res)) return;
+  const rawScope = String(req.body?.scope ?? req.query.scope ?? "ALL").toUpperCase();
+  const validScopes: HistorySyncScope[] = ["ALL", "SPOT", "FUTURES", "OPTIONS", "STOCKS"];
+  const scope: HistorySyncScope = validScopes.includes(rawScope as HistorySyncScope)
+    ? (rawScope as HistorySyncScope)
+    : "ALL";
   try {
-    return res.status(202).json(startHistorySyncWorker());
+    return res.status(202).json(startHistorySyncWorker(scope));
   } catch (err) {
     if (err instanceof Error && err.name === "ValidationError") {
       return res.status(400).json({ detail: err.message });

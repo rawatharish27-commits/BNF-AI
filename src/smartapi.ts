@@ -48,6 +48,38 @@ let stopRequested = false;
 const prevCumVolByInstrument = new Map<string, number>();
 const lastDepthSaveMs = new Map<string, number>();
 const lastTickRawSaveMs = new Map<string, number>();
+let feedSequenceCounter = 0;
+let currentFeedState: "STARTING" | "CONNECTED" | "DEGRADED" | "DISCONNECTED" | "RECOVERING" = "STARTING";
+
+function transitionFeedState(
+  nextState: "STARTING" | "CONNECTED" | "DEGRADED" | "DISCONNECTED" | "RECOVERING",
+  reason: string
+) {
+  if (currentFeedState === nextState) return;
+  const prev = currentFeedState;
+  currentFeedState = nextState;
+  store.recordLifecycleTransition("FEED", "SMARTAPI_WS", prev, nextState, reason, new Date().toISOString());
+}
+
+export interface ConstituentStockConfig {
+  symbol: string;
+  instrument: string;
+  bnfWeight: number;
+  niftyWeight: number;
+}
+
+export const CONSTITUENT_STOCKS: ConstituentStockConfig[] = [
+  { symbol: "HDFCBANK", instrument: "HDFCBANK-EQ", bnfWeight: 28.5, niftyWeight: 11.4 },
+  { symbol: "ICICIBANK", instrument: "ICICIBANK-EQ", bnfWeight: 23.2, niftyWeight: 8.1 },
+  { symbol: "SBIN", instrument: "SBIN-EQ", bnfWeight: 10.6, niftyWeight: 3.1 },
+  { symbol: "KOTAKBANK", instrument: "KOTAKBANK-EQ", bnfWeight: 9.8, niftyWeight: 2.5 },
+  { symbol: "AXISBANK", instrument: "AXISBANK-EQ", bnfWeight: 9.4, niftyWeight: 3.0 },
+  { symbol: "INDUSINDBK", instrument: "INDUSINDBK-EQ", bnfWeight: 5.5, niftyWeight: 0.9 },
+  { symbol: "RELIANCE", instrument: "RELIANCE-EQ", bnfWeight: 0, niftyWeight: 9.2 },
+  { symbol: "INFY", instrument: "INFY-EQ", bnfWeight: 0, niftyWeight: 6.1 },
+  { symbol: "TCS", instrument: "TCS-EQ", bnfWeight: 0, niftyWeight: 3.9 },
+  { symbol: "LT", instrument: "LT-EQ", bnfWeight: 0, niftyWeight: 4.1 },
+];
 
 export class SmartAPIError extends Error {
   constructor(message: string) {
@@ -693,6 +725,33 @@ async function resolveUnderlyingSuite(
   return { spotToken: String(spot.token), nfoTokens, entries, atm: atm! };
 }
 
+function resolveEquityStocksFromMaster(
+  master: Array<Record<string, unknown>>
+): { eqTokens: string[]; eqEntries: Record<string, InstrumentMeta> } {
+  const eqTokens: string[] = [];
+  const eqEntries: Record<string, InstrumentMeta> = {};
+  for (const cfg of CONSTITUENT_STOCKS) {
+    const targetSym = `${cfg.symbol}-EQ`;
+    const match = master.find(
+      (x) =>
+        x.exch_seg === "NSE" &&
+        (String(x.symbol || "").toUpperCase() === targetSym ||
+          (String(x.name || "").toUpperCase() === cfg.symbol && String(x.symbol || "").toUpperCase().endsWith("-EQ")))
+    );
+    if (!match) continue;
+    const tok = String(match.token);
+    eqTokens.push(tok);
+    eqEntries[`NSE:${tok}`] = {
+      instrument: cfg.instrument,
+      asset_class: "EQUITY",
+      underlying: cfg.symbol,
+      tick_size: Number(match.tick_size) ? Number(match.tick_size) / 100 : 0.05,
+      lot_size: 1,
+    };
+  }
+  return { eqTokens, eqEntries };
+}
+
 async function setupInstrumentsFromMaster(
   atmInput: number | null,
   strikesEachSide: number
@@ -707,10 +766,12 @@ async function setupInstrumentsFromMaster(
   const bnf = await resolveUnderlyingSuite(master, "BANKNIFTY", atmInput, sideCount, nowIstDate);
   await new Promise((r) => setTimeout(r, 250));
   const nifty = await resolveUnderlyingSuite(master, "NIFTY", null, sideCount, nowIstDate);
+  const { eqTokens, eqEntries } = resolveEquityStocksFromMaster(master);
 
   const imap: Record<string, InstrumentMeta> = {
     ...bnf.entries,
     ...nifty.entries,
+    ...eqEntries,
   };
   const nseTokens: string[] = [bnf.spotToken, nifty.spotToken];
   const vix = master.find(
@@ -731,6 +792,7 @@ async function setupInstrumentsFromMaster(
   const nfoTokens = [...bnf.nfoTokens, ...nifty.nfoTokens];
   const tokens: TokenGroup[] = [
     { exchangeType: 1, tokens: nseTokens, mode: 1 },
+    ...(eqTokens.length ? [{ exchangeType: 1, tokens: eqTokens, mode: 2 }] : []),
     { exchangeType: 2, tokens: nfoTokens, mode: 3 },
   ];
 
@@ -743,7 +805,7 @@ async function setupInstrumentsFromMaster(
   } catch {
     // ignore disk cache error
   }
-  return nseTokens.length + nfoTokens.length;
+  return nseTokens.length + eqTokens.length + nfoTokens.length;
 }
 
 function decodePacket(buf: Buffer) {
@@ -910,12 +972,23 @@ async function pollRestQuoteSnapshot(): Promise<number> {
         deltaVol = prev !== undefined ? Math.max(0, rec.volume - prev) : 0;
         prevCumVolByInstrument.set(meta.instrument, rec.volume);
       }
+      feedSequenceCounter += 1;
       const point: RawRow = {
+        event_id: `rest:${rec.exchange}:${rec.symbol_token}:${rec.received_at}`,
         timestamp: rec.received_at,
         receive_time: rec.received_at,
+        raw_ref: `smartapi:rest:${rec.exchange}:${rec.symbol_token}`,
+        sequence: feedSequenceCounter,
+        timezone: "Asia/Kolkata",
+        method: "REST_FULL_QUOTE",
+        quality: "HEALTHY",
+        schema_version: "1.0.0",
         instrument: meta.instrument,
         asset_class: meta.asset_class,
         underlying: meta.underlying,
+        expiry: meta.expiry ?? null,
+        strike: meta.strike ?? null,
+        option_type: meta.option_type ?? null,
         open: rec.last_price,
         high: rec.last_price,
         low: rec.last_price,
@@ -985,32 +1058,66 @@ export async function sendTelegramAlert(
     detail: `Dispatching alert (${signalId})`,
   });
 
-  try {
+  const attemptDispatch = async (): Promise<{ ok: boolean; detail: string }> => {
     const resp = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ chat_id: chatId, text: message }),
     });
     const obj = (await resp.json()) as Record<string, unknown>;
-    const ok = obj?.ok === true;
-    const finalState = ok ? "SENT" : "FAILED";
+    return {
+      ok: resp.ok && obj?.ok === true,
+      detail: obj?.ok === true ? "Delivered to Telegram" : String(obj?.description || `HTTP ${resp.status}`),
+    };
+  };
+
+  try {
+    const first = await attemptDispatch();
+    if (first.ok) {
+      db.recordAlertAttempt({
+        alert_id: alertId,
+        signal_id: signalId,
+        channel: "TELEGRAM",
+        state: "SENT",
+        created_at: new Date().toISOString(),
+        detail: first.detail,
+      });
+      store.recordLifecycleTransition("ALERT", signalId, "PENDING", "SENT", "Telegram alert delivered", nowIso);
+      return { status: "SENT" };
+    }
+
     db.recordAlertAttempt({
       alert_id: alertId,
       signal_id: signalId,
       channel: "TELEGRAM",
-      state: finalState,
+      state: "FAILED",
       created_at: new Date().toISOString(),
-      detail: ok ? "Delivered to Telegram" : String(obj?.description || "Telegram API error"),
+      detail: first.detail,
     });
-    store.recordLifecycleTransition(
-      "ALERT",
-      signalId,
-      "PENDING",
-      finalState,
-      ok ? "Telegram alert delivered" : "Telegram delivery failed",
-      nowIso
-    );
-    return { status: finalState };
+    store.recordLifecycleTransition("ALERT", signalId, "PENDING", "FAILED", first.detail, nowIso);
+    db.recordAlertAttempt({
+      alert_id: alertId,
+      signal_id: signalId,
+      channel: "TELEGRAM",
+      state: "RETRYING",
+      created_at: new Date().toISOString(),
+      detail: `Retrying Telegram dispatch (${signalId})`,
+    });
+    store.recordLifecycleTransition("ALERT", signalId, "FAILED", "RETRYING", "Retrying Telegram alert delivery", new Date().toISOString());
+
+    await new Promise((r) => setTimeout(r, 400));
+    const retry = await attemptDispatch();
+    const retryState = retry.ok ? "SENT" : "FAILED";
+    db.recordAlertAttempt({
+      alert_id: alertId,
+      signal_id: signalId,
+      channel: "TELEGRAM",
+      state: retryState,
+      created_at: new Date().toISOString(),
+      detail: retry.detail,
+    });
+    store.recordLifecycleTransition("ALERT", signalId, "RETRYING", retryState, retry.detail, new Date().toISOString());
+    return retry.ok ? { status: "SENT" } : { status: "FAILED", error: retry.detail };
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : "Error";
     db.recordAlertAttempt({
@@ -1022,7 +1129,42 @@ export async function sendTelegramAlert(
       detail: errMsg,
     });
     store.recordLifecycleTransition("ALERT", signalId, "PENDING", "FAILED", errMsg, nowIso);
-    return { status: "FAILED", error: errMsg };
+    db.recordAlertAttempt({
+      alert_id: alertId,
+      signal_id: signalId,
+      channel: "TELEGRAM",
+      state: "RETRYING",
+      created_at: new Date().toISOString(),
+      detail: `Retrying after transport error: ${errMsg}`,
+    });
+    store.recordLifecycleTransition("ALERT", signalId, "FAILED", "RETRYING", errMsg, new Date().toISOString());
+    try {
+      await new Promise((r) => setTimeout(r, 400));
+      const retry = await attemptDispatch();
+      const retryState = retry.ok ? "SENT" : "FAILED";
+      db.recordAlertAttempt({
+        alert_id: alertId,
+        signal_id: signalId,
+        channel: "TELEGRAM",
+        state: retryState,
+        created_at: new Date().toISOString(),
+        detail: retry.detail,
+      });
+      store.recordLifecycleTransition("ALERT", signalId, "RETRYING", retryState, retry.detail, new Date().toISOString());
+      return retry.ok ? { status: "SENT" } : { status: "FAILED", error: retry.detail };
+    } catch (retryErr) {
+      const retryMsg = retryErr instanceof Error ? retryErr.message : errMsg;
+      db.recordAlertAttempt({
+        alert_id: alertId,
+        signal_id: signalId,
+        channel: "TELEGRAM",
+        state: "FAILED",
+        created_at: new Date().toISOString(),
+        detail: retryMsg,
+      });
+      store.recordLifecycleTransition("ALERT", signalId, "RETRYING", "FAILED", retryMsg, new Date().toISOString());
+      return { status: "FAILED", error: retryMsg };
+    }
   }
 }
 
@@ -1175,6 +1317,9 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
     token_groups: store.tokensList.length,
     received: count,
   };
+  if (currentFeedState === "DISCONNECTED" || currentFeedState === "DEGRADED") {
+    transitionFeedState("RECOVERING", "SmartAPI WebSocket reconnect attempt started");
+  }
 
   const ws = new WebSocket(WS_URL, { headers });
   liveWs = ws;
@@ -1197,6 +1342,7 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
         })
       );
     }
+    transitionFeedState("CONNECTED", "SmartAPI WebSocket connected & subscribed");
     store.streamStatus = {
       state: "CONNECTED",
       updated_at: new Date().toISOString(),
@@ -1271,12 +1417,27 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
             ? exMs - 19_800_000
             : nowEpoch;
         const tickTimestamp = new Date(normalizedExMs).toISOString();
+        feedSequenceCounter += 1;
+        const seqNum =
+          typeof tick.sequence_number === "number" && Number.isFinite(tick.sequence_number)
+            ? tick.sequence_number
+            : feedSequenceCounter;
         const point: RawRow = {
+          event_id: `ws:${exch}:${tick.symbol_token}:${normalizedExMs}:${seqNum}`,
           timestamp: tickTimestamp,
           receive_time: nowIso,
+          raw_ref: `smartapi:ws:${exch}:${tick.symbol_token}`,
+          sequence: seqNum,
+          timezone: "Asia/Kolkata",
+          method: "WS_MODE_3",
+          quality: "HEALTHY",
+          schema_version: "1.0.0",
           instrument: meta.instrument,
           asset_class: meta.asset_class,
           underlying: meta.underlying,
+          expiry: meta.expiry ?? null,
+          strike: meta.strike ?? null,
+          option_type: meta.option_type ?? null,
           open: tick.last_price,
           high: tick.last_price,
           low: tick.last_price,
@@ -1318,6 +1479,7 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
   });
 
   ws.on("error", (err) => {
+    transitionFeedState("DEGRADED", err.message.slice(0, 160));
     store.streamStatus = {
       state: "ERROR",
       updated_at: new Date().toISOString(),
@@ -1331,6 +1493,7 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
       clearInterval(liveHeartbeatTimer);
       liveHeartbeatTimer = null;
     }
+    transitionFeedState("DISCONNECTED", stopRequested ? "SmartAPI WebSocket stopped" : "SmartAPI WebSocket closed; scheduling reconnect");
     if (!stopRequested) {
       store.streamStatus = {
         state: "RECONNECT_WAIT",
@@ -1339,6 +1502,7 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
         delay_seconds: Math.round(reconnectDelayMs / 1000),
       };
       liveReconnectTimer = setTimeout(() => {
+        transitionFeedState("RECOVERING", "Reconnecting SmartAPI WebSocket after wait");
         connectWebSocketLoop(Math.min(60000, reconnectDelayMs * 2));
       }, reconnectDelayMs);
     }
@@ -1456,10 +1620,17 @@ async function syncSpotHistoryInternal(): Promise<number> {
       const from5m = formatIstQueryDate(new Date(now.getTime() - 30 * 86400 * 1000));
       const fetched5m = await fetchHistoricalWithRetry("NSE", token, "FIVE_MINUTE", from5m, toNow);
       const rows5m: RawRow[] = fetched5m.candles
-        .map((c) => ({
+        .map((c, idx) => ({
           ...c,
+          event_id: `hist:NSE:${token}:5m:${c.timestamp}`,
+          raw_ref: `smartapi:hist:NSE:${token}:FIVE_MINUTE`,
+          sequence: idx + 1,
+          timezone: "Asia/Kolkata",
+          method: "BROKER_HISTORICAL_CANDLE",
+          quality: "HEALTHY" as const,
+          schema_version: "1.0.0",
           instrument,
-          asset_class: "SPOT",
+          asset_class: "SPOT" as const,
           underlying: sym,
           source: "ANGEL_ONE_HISTORICAL",
           evidence: "BROKER_HISTORICAL_CANDLE",
@@ -1492,15 +1663,51 @@ async function syncSpotHistoryInternal(): Promise<number> {
       console.warn(`[smartapi] ${sym} 5m spot history skipped:`, safeError(err));
     }
 
+    // 1b. Fetch 1m Spot (2 calendar days) for checklist §8 1m coverage
+    try {
+      const from1m = formatIstQueryDate(new Date(now.getTime() - 2 * 86400 * 1000));
+      const fetched1m = await fetchHistoricalWithRetry("NSE", token, "ONE_MINUTE", from1m, toNow);
+      const rows1m: RawRow[] = fetched1m.candles
+        .map((c, idx) => ({
+          ...c,
+          event_id: `hist:NSE:${token}:1m:${c.timestamp}`,
+          raw_ref: `smartapi:hist:NSE:${token}:ONE_MINUTE`,
+          sequence: idx + 1,
+          timezone: "Asia/Kolkata",
+          method: "BROKER_HISTORICAL_CANDLE",
+          quality: "HEALTHY" as const,
+          schema_version: "1.0.0",
+          instrument,
+          asset_class: "SPOT" as const,
+          underlying: sym,
+          source: "ANGEL_ONE_HISTORICAL",
+          evidence: "BROKER_HISTORICAL_CANDLE",
+        }))
+        .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+      if (rows1m.length) {
+        db.saveHistoryCandles(instrument, "ONE_MINUTE", "ANGEL_ONE_HISTORICAL", fetched1m.received_at, rows1m);
+        store.setMtfHistory(instrument, "1m", rows1m);
+      }
+    } catch (err) {
+      console.warn(`[smartapi] ${sym} 1m spot history skipped:`, safeError(err));
+    }
+
     // 2. Fetch 3m (10 calendar days)
     try {
       const from3m = formatIstQueryDate(new Date(now.getTime() - 10 * 86400 * 1000));
       const fetched3m = await fetchHistoricalWithRetry("NSE", token, "THREE_MINUTE", from3m, toNow);
       const rows3m: RawRow[] = fetched3m.candles
-        .map((c) => ({
+        .map((c, idx) => ({
           ...c,
+          event_id: `hist:NSE:${token}:3m:${c.timestamp}`,
+          raw_ref: `smartapi:hist:NSE:${token}:THREE_MINUTE`,
+          sequence: idx + 1,
+          timezone: "Asia/Kolkata",
+          method: "BROKER_HISTORICAL_CANDLE",
+          quality: "HEALTHY" as const,
+          schema_version: "1.0.0",
           instrument,
-          asset_class: "SPOT",
+          asset_class: "SPOT" as const,
           underlying: sym,
           source: "ANGEL_ONE_HISTORICAL",
           evidence: "BROKER_HISTORICAL_CANDLE",
@@ -1519,10 +1726,17 @@ async function syncSpotHistoryInternal(): Promise<number> {
       const from1d = formatIstQueryDate(new Date(now.getTime() - 365 * 86400 * 1000));
       const fetched1d = await fetchHistoricalWithRetry("NSE", token, "ONE_DAY", from1d, toNow);
       const rows1d: RawRow[] = fetched1d.candles
-        .map((c) => ({
+        .map((c, idx) => ({
           ...c,
+          event_id: `hist:NSE:${token}:1d:${c.timestamp}`,
+          raw_ref: `smartapi:hist:NSE:${token}:ONE_DAY`,
+          sequence: idx + 1,
+          timezone: "Asia/Kolkata",
+          method: "BROKER_HISTORICAL_CANDLE",
+          quality: "HEALTHY" as const,
+          schema_version: "1.0.0",
           instrument,
-          asset_class: "SPOT",
+          asset_class: "SPOT" as const,
           underlying: sym,
           source: "ANGEL_ONE_HISTORICAL",
           evidence: "BROKER_HISTORICAL_CANDLE",
@@ -1579,11 +1793,19 @@ async function bootstrapFuturesHistoryInternal(): Promise<void> {
       const fetched5m = await fetchHistoricalWithRetry(exchange, token, "FIVE_MINUTE", from5m, toDate);
       if (fetched5m.candles.length) {
         const rows: RawRow[] = fetched5m.candles
-          .map((c) => ({
+          .map((c, idx) => ({
             ...c,
+            event_id: `hist:${exchange}:${token}:5m:${c.timestamp}`,
+            raw_ref: `smartapi:hist:${exchange}:${token}:FIVE_MINUTE`,
+            sequence: idx + 1,
+            timezone: "Asia/Kolkata",
+            method: "BROKER_HISTORICAL_CANDLE",
+            quality: "HEALTHY" as const,
+            schema_version: "1.0.0",
             instrument: meta.instrument,
-            asset_class: "FUTURES",
+            asset_class: "FUTURES" as const,
             underlying: sym,
+            expiry: meta.expiry ?? null,
             source: "ANGEL_ONE_HISTORICAL_FUTURES",
             evidence: "BROKER_HISTORICAL_CANDLE",
           }))
@@ -1603,17 +1825,55 @@ async function bootstrapFuturesHistoryInternal(): Promise<void> {
       console.warn(`[smartapi] ${sym} 5m futures bootstrap skipped:`, safeError(err));
     }
 
+    // 1m Futures history (2 days)
+    try {
+      const from1m = formatIstQueryDate(new Date(now.getTime() - 2 * 86400 * 1000));
+      const fetched1m = await fetchHistoricalWithRetry(exchange, token, "ONE_MINUTE", from1m, toDate);
+      if (fetched1m.candles.length) {
+        const rows1m: RawRow[] = fetched1m.candles
+          .map((c, idx) => ({
+            ...c,
+            event_id: `hist:${exchange}:${token}:1m:${c.timestamp}`,
+            raw_ref: `smartapi:hist:${exchange}:${token}:ONE_MINUTE`,
+            sequence: idx + 1,
+            timezone: "Asia/Kolkata",
+            method: "BROKER_HISTORICAL_CANDLE",
+            quality: "HEALTHY" as const,
+            schema_version: "1.0.0",
+            instrument: meta.instrument,
+            asset_class: "FUTURES" as const,
+            underlying: sym,
+            expiry: meta.expiry ?? null,
+            source: "ANGEL_ONE_HISTORICAL_FUTURES",
+            evidence: "BROKER_HISTORICAL_CANDLE",
+          }))
+          .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+        db.saveHistoryCandles(meta.instrument, "ONE_MINUTE", "ANGEL_ONE_HISTORICAL_FUTURES", fetched1m.received_at, rows1m);
+        store.setMtfHistory(meta.instrument, "1m", rows1m);
+      }
+    } catch (err) {
+      console.warn(`[smartapi] ${sym} 1m futures bootstrap skipped:`, safeError(err));
+    }
+
     // 3m Futures history (7 days)
     try {
       const from3m = formatIstQueryDate(new Date(now.getTime() - 7 * 86400 * 1000));
       const fetched3m = await fetchHistoricalWithRetry(exchange, token, "THREE_MINUTE", from3m, toDate);
       if (fetched3m.candles.length) {
         const rows3: RawRow[] = fetched3m.candles
-          .map((c) => ({
+          .map((c, idx) => ({
             ...c,
+            event_id: `hist:${exchange}:${token}:3m:${c.timestamp}`,
+            raw_ref: `smartapi:hist:${exchange}:${token}:THREE_MINUTE`,
+            sequence: idx + 1,
+            timezone: "Asia/Kolkata",
+            method: "BROKER_HISTORICAL_CANDLE",
+            quality: "HEALTHY" as const,
+            schema_version: "1.0.0",
             instrument: meta.instrument,
-            asset_class: "FUTURES",
+            asset_class: "FUTURES" as const,
             underlying: sym,
+            expiry: meta.expiry ?? null,
             source: "ANGEL_ONE_HISTORICAL_FUTURES",
             evidence: "BROKER_HISTORICAL_CANDLE",
           }))
@@ -1631,11 +1891,19 @@ async function bootstrapFuturesHistoryInternal(): Promise<void> {
       const fetched1d = await fetchHistoricalWithRetry(exchange, token, "ONE_DAY", from1d, toDate);
       if (fetched1d.candles.length) {
         const rows1d: RawRow[] = fetched1d.candles
-          .map((c) => ({
+          .map((c, idx) => ({
             ...c,
+            event_id: `hist:${exchange}:${token}:1d:${c.timestamp}`,
+            raw_ref: `smartapi:hist:${exchange}:${token}:ONE_DAY`,
+            sequence: idx + 1,
+            timezone: "Asia/Kolkata",
+            method: "BROKER_HISTORICAL_CANDLE",
+            quality: "HEALTHY" as const,
+            schema_version: "1.0.0",
             instrument: meta.instrument,
-            asset_class: "FUTURES",
+            asset_class: "FUTURES" as const,
             underlying: sym,
+            expiry: meta.expiry ?? null,
             source: "ANGEL_ONE_HISTORICAL_FUTURES",
             evidence: "BROKER_HISTORICAL_CANDLE",
           }))
@@ -1647,7 +1915,285 @@ async function bootstrapFuturesHistoryInternal(): Promise<void> {
     } catch (err) {
       console.warn(`[smartapi] ${sym} 1D futures bootstrap skipped:`, safeError(err));
     }
+
+    // Next-Month Futures contract (5m 14d + 1D 120d) for calendar spread & rollover continuity
+    const nextFutEntry = Object.entries(store.instrumentMap).find(
+      ([, m]) => m.asset_class === "FUTURES" && m.underlying === sym && m.instrument.includes("-FUT-NEXT-")
+    );
+    if (nextFutEntry) {
+      const [nextKey, nextMeta] = nextFutEntry;
+      const [nExch, nTok] = nextKey.split(":", 2);
+      if (nExch && nTok) {
+        try {
+          const from5m = formatIstQueryDate(new Date(now.getTime() - 14 * 86400 * 1000));
+          const nf5 = await fetchHistoricalWithRetry(nExch, nTok, "FIVE_MINUTE", from5m, toDate);
+          if (nf5.candles.length) {
+            const rows: RawRow[] = nf5.candles
+              .map((c, idx) => ({
+                ...c,
+                event_id: `hist:${nExch}:${nTok}:5m:${c.timestamp}`,
+                raw_ref: `smartapi:hist:${nExch}:${nTok}:FIVE_MINUTE`,
+                sequence: idx + 1,
+                timezone: "Asia/Kolkata",
+                method: "BROKER_HISTORICAL_CANDLE",
+                quality: "HEALTHY" as const,
+                schema_version: "1.0.0",
+                instrument: nextMeta.instrument,
+                asset_class: "FUTURES" as const,
+                underlying: sym,
+                expiry: nextMeta.expiry ?? null,
+                source: "ANGEL_ONE_HISTORICAL_FUTURES",
+                evidence: "BROKER_HISTORICAL_CANDLE",
+              }))
+              .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+            db.saveHistoryCandles(nextMeta.instrument, "FIVE_MINUTE", "ANGEL_ONE_HISTORICAL_FUTURES", nf5.received_at, rows);
+            store.setMtfHistory(nextMeta.instrument, "5m", rows);
+            store.setMtfHistory(nextMeta.instrument, "15m", resampleBars(rows, 15));
+            store.setMtfHistory(nextMeta.instrument, "30m", resampleBars(rows, 30));
+            store.setMtfHistory(nextMeta.instrument, "1h", resampleBars(rows, 60));
+            store.setMtfHistory(nextMeta.instrument, "4h", resampleBars(rows, 240));
+          }
+        } catch (err) {
+          console.warn(`[smartapi] ${sym} 5m next-month futures skipped:`, safeError(err));
+        }
+        try {
+          const from1d = formatIstQueryDate(new Date(now.getTime() - 120 * 86400 * 1000));
+          const nf1d = await fetchHistoricalWithRetry(nExch, nTok, "ONE_DAY", from1d, toDate);
+          if (nf1d.candles.length) {
+            const rows: RawRow[] = nf1d.candles
+              .map((c, idx) => ({
+                ...c,
+                event_id: `hist:${nExch}:${nTok}:1d:${c.timestamp}`,
+                raw_ref: `smartapi:hist:${nExch}:${nTok}:ONE_DAY`,
+                sequence: idx + 1,
+                timezone: "Asia/Kolkata",
+                method: "BROKER_HISTORICAL_CANDLE",
+                quality: "HEALTHY" as const,
+                schema_version: "1.0.0",
+                instrument: nextMeta.instrument,
+                asset_class: "FUTURES" as const,
+                underlying: sym,
+                expiry: nextMeta.expiry ?? null,
+                source: "ANGEL_ONE_HISTORICAL_FUTURES",
+                evidence: "BROKER_HISTORICAL_CANDLE",
+              }))
+              .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+            db.saveHistoryCandles(nextMeta.instrument, "ONE_DAY", "ANGEL_ONE_HISTORICAL_FUTURES", nf1d.received_at, rows);
+            store.setMtfHistory(nextMeta.instrument, "1D", rows);
+            store.setMtfHistory(nextMeta.instrument, "1W", resampleBars(rows, 7 * 24 * 60));
+          }
+        } catch (err) {
+          console.warn(`[smartapi] ${sym} 1D next-month futures skipped:`, safeError(err));
+        }
+      }
+    }
   }
+}
+
+async function syncOptionsHistoryInternal(): Promise<number> {
+  const now = new Date();
+  const toDate = formatIstQueryDate(now);
+  const from5m = formatIstQueryDate(new Date(now.getTime() - 5 * 86400 * 1000));
+  const from1d = formatIstQueryDate(new Date(now.getTime() - 21 * 86400 * 1000));
+  let syncedContracts = 0;
+
+  for (const sym of ["BANKNIFTY", "NIFTY"] as UnderlyingSymbol[]) {
+    const spotHist = store.getBarsForTimeframe(sym, "SPOT", "5m");
+    const spotQuote = store.liveLatest.find((q) => q.instrument === `${sym}-SPOT`);
+    const spotLtp = spotQuote ? Number(spotQuote.last_price) : spotHist.length ? spotHist[spotHist.length - 1].close : null;
+
+    const allOptEntries = Object.entries(store.instrumentMap).filter(
+      ([, m]) => m.asset_class === "OPTIONS" && m.underlying === sym && m.strike != null
+    );
+    const strikes = Array.from(new Set(allOptEntries.map(([, m]) => m.strike as number))).sort((a, b) => a - b);
+    if (!strikes.length) continue;
+
+    let centerIdx = Math.floor(strikes.length / 2);
+    if (spotLtp != null) {
+      let bestDiff = Infinity;
+      strikes.forEach((s, idx) => {
+        const diff = Math.abs(s - spotLtp);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          centerIdx = idx;
+        }
+      });
+    }
+    const targetStrikes = new Set(strikes.slice(Math.max(0, centerIdx - 2), centerIdx + 3));
+    const chosen = allOptEntries.filter(([, m]) => targetStrikes.has(m.strike as number));
+
+    for (const [key, meta] of chosen) {
+      const [exchange, token] = key.split(":", 2);
+      if (!exchange || !token) continue;
+      store.historyStatus = {
+        state: "FETCHING",
+        message: `Syncing options history (${meta.instrument}) for ${sym} ATM ±2 strikes.`,
+        stage: "options_history",
+        instrument: meta.instrument,
+        interval: "FIVE_MINUTE",
+        updated_at: new Date().toISOString(),
+      };
+      try {
+        const f5 = await fetchHistoricalWithRetry(exchange, token, "FIVE_MINUTE", from5m, toDate);
+        if (f5.candles.length) {
+          const rows: RawRow[] = f5.candles
+            .map((c, idx) => ({
+              ...c,
+              event_id: `hist:${exchange}:${token}:5m:${c.timestamp}`,
+              raw_ref: `smartapi:hist:${exchange}:${token}:FIVE_MINUTE`,
+              sequence: idx + 1,
+              timezone: "Asia/Kolkata",
+              method: "BROKER_HISTORICAL_CANDLE",
+              quality: "HEALTHY" as const,
+              schema_version: "1.0.0",
+              instrument: meta.instrument,
+              asset_class: "OPTIONS" as const,
+              underlying: sym,
+              expiry: meta.expiry ?? null,
+              strike: meta.strike ?? null,
+              option_type: meta.option_type ?? null,
+              source: "ANGEL_ONE_HISTORICAL_OPTIONS",
+              evidence: "BROKER_HISTORICAL_CANDLE",
+            }))
+            .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+          db.saveHistoryCandles(meta.instrument, "FIVE_MINUTE", "ANGEL_ONE_HISTORICAL_OPTIONS", f5.received_at, rows);
+          store.setMtfHistory(meta.instrument, "5m", rows);
+          store.setMtfHistory(meta.instrument, "15m", resampleBars(rows, 15));
+          store.setMtfHistory(meta.instrument, "30m", resampleBars(rows, 30));
+          store.setMtfHistory(meta.instrument, "1h", resampleBars(rows, 60));
+          syncedContracts++;
+        }
+      } catch (err) {
+        console.warn(`[smartapi] ${meta.instrument} 5m option history skipped:`, safeError(err));
+      }
+
+      try {
+        const f1d = await fetchHistoricalWithRetry(exchange, token, "ONE_DAY", from1d, toDate);
+        if (f1d.candles.length) {
+          const rows1d: RawRow[] = f1d.candles
+            .map((c, idx) => ({
+              ...c,
+              event_id: `hist:${exchange}:${token}:1d:${c.timestamp}`,
+              raw_ref: `smartapi:hist:${exchange}:${token}:ONE_DAY`,
+              sequence: idx + 1,
+              timezone: "Asia/Kolkata",
+              method: "BROKER_HISTORICAL_CANDLE",
+              quality: "HEALTHY" as const,
+              schema_version: "1.0.0",
+              instrument: meta.instrument,
+              asset_class: "OPTIONS" as const,
+              underlying: sym,
+              expiry: meta.expiry ?? null,
+              strike: meta.strike ?? null,
+              option_type: meta.option_type ?? null,
+              source: "ANGEL_ONE_HISTORICAL_OPTIONS",
+              evidence: "BROKER_HISTORICAL_CANDLE",
+            }))
+            .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+          db.saveHistoryCandles(meta.instrument, "ONE_DAY", "ANGEL_ONE_HISTORICAL_OPTIONS", f1d.received_at, rows1d);
+          store.setMtfHistory(meta.instrument, "1D", rows1d);
+        }
+      } catch (err) {
+        console.warn(`[smartapi] ${meta.instrument} 1D option history skipped:`, safeError(err));
+      }
+    }
+  }
+  return syncedContracts;
+}
+
+async function syncStocksHistoryInternal(): Promise<number> {
+  const hasAnyEq = Object.values(store.instrumentMap).some((m) => m.asset_class === "EQUITY");
+  if (!hasAnyEq) {
+    const master = await getInstrumentMaster();
+    const { eqEntries } = resolveEquityStocksFromMaster(master);
+    store.instrumentMap = { ...store.instrumentMap, ...eqEntries };
+    try {
+      fs.mkdirSync(path.join(ROOT, "config"), { recursive: true });
+      fs.writeFileSync(path.join(ROOT, "config/smartapi_instruments.json"), JSON.stringify(store.instrumentMap, null, 2));
+    } catch {
+      // ignore
+    }
+  }
+
+  const now = new Date();
+  const toDate = formatIstQueryDate(now);
+  const from5m = formatIstQueryDate(new Date(now.getTime() - 10 * 86400 * 1000));
+  const from1d = formatIstQueryDate(new Date(now.getTime() - 120 * 86400 * 1000));
+  let syncedStocks = 0;
+
+  const eqEntries = Object.entries(store.instrumentMap).filter(([, m]) => m.asset_class === "EQUITY");
+  for (const [key, meta] of eqEntries) {
+    const [exchange, token] = key.split(":", 2);
+    if (!exchange || !token) continue;
+    store.historyStatus = {
+      state: "FETCHING",
+      message: `Syncing NSE constituent equity history (${meta.instrument}).`,
+      stage: "stocks_history",
+      instrument: meta.instrument,
+      interval: "FIVE_MINUTE",
+      updated_at: new Date().toISOString(),
+    };
+    try {
+      const f5 = await fetchHistoricalWithRetry(exchange, token, "FIVE_MINUTE", from5m, toDate);
+      if (f5.candles.length) {
+        const rows5: RawRow[] = f5.candles
+          .map((c, idx) => ({
+            ...c,
+            event_id: `hist:${exchange}:${token}:5m:${c.timestamp}`,
+            raw_ref: `smartapi:hist:${exchange}:${token}:FIVE_MINUTE`,
+            sequence: idx + 1,
+            timezone: "Asia/Kolkata",
+            method: "BROKER_HISTORICAL_CANDLE",
+            quality: "HEALTHY" as const,
+            schema_version: "1.0.0",
+            instrument: meta.instrument,
+            asset_class: "EQUITY" as const,
+            underlying: meta.underlying,
+            source: "ANGEL_ONE_HISTORICAL_EQUITY",
+            evidence: "BROKER_HISTORICAL_CANDLE",
+          }))
+          .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+        db.saveHistoryCandles(meta.instrument, "FIVE_MINUTE", "ANGEL_ONE_HISTORICAL_EQUITY", f5.received_at, rows5);
+        store.setMtfHistory(meta.instrument, "5m", rows5);
+        store.setMtfHistory(meta.instrument, "15m", resampleBars(rows5, 15));
+        store.setMtfHistory(meta.instrument, "30m", resampleBars(rows5, 30));
+        store.setMtfHistory(meta.instrument, "1h", resampleBars(rows5, 60));
+        store.setMtfHistory(meta.instrument, "4h", resampleBars(rows5, 240));
+        syncedStocks++;
+      }
+    } catch (err) {
+      console.warn(`[smartapi] ${meta.instrument} 5m equity history skipped:`, safeError(err));
+    }
+
+    try {
+      const f1d = await fetchHistoricalWithRetry(exchange, token, "ONE_DAY", from1d, toDate);
+      if (f1d.candles.length) {
+        const rows1d: RawRow[] = f1d.candles
+          .map((c, idx) => ({
+            ...c,
+            event_id: `hist:${exchange}:${token}:1d:${c.timestamp}`,
+            raw_ref: `smartapi:hist:${exchange}:${token}:ONE_DAY`,
+            sequence: idx + 1,
+            timezone: "Asia/Kolkata",
+            method: "BROKER_HISTORICAL_CANDLE",
+            quality: "HEALTHY" as const,
+            schema_version: "1.0.0",
+            instrument: meta.instrument,
+            asset_class: "EQUITY" as const,
+            underlying: meta.underlying,
+            source: "ANGEL_ONE_HISTORICAL_EQUITY",
+            evidence: "BROKER_HISTORICAL_CANDLE",
+          }))
+          .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+        db.saveHistoryCandles(meta.instrument, "ONE_DAY", "ANGEL_ONE_HISTORICAL_EQUITY", f1d.received_at, rows1d);
+        store.setMtfHistory(meta.instrument, "1D", rows1d);
+        store.setMtfHistory(meta.instrument, "1W", resampleBars(rows1d, 7 * 24 * 60));
+      }
+    } catch (err) {
+      console.warn(`[smartapi] ${meta.instrument} 1D equity history skipped:`, safeError(err));
+    }
+  }
+  return syncedStocks;
 }
 
 export async function refreshAllOptionGreeks(): Promise<Record<string, unknown>> {
@@ -1809,7 +2355,9 @@ export function startConnectionWorker(
   return { state: "PREPARING", message: "Setup started; follow progress in the dashboard." };
 }
 
-export function startHistorySyncWorker() {
+export type HistorySyncScope = "ALL" | "SPOT" | "FUTURES" | "OPTIONS" | "STOCKS";
+
+export function startHistorySyncWorker(scope: HistorySyncScope = "ALL") {
   if (store.historyWorkerInFlight) {
     throw new Error("Historical data sync is already running.");
   }
@@ -1826,7 +2374,7 @@ export function startHistorySyncWorker() {
   store.historyWorkerInFlight = true;
   store.historyStatus = {
     state: "PREPARING",
-    message: "Preparing the local Angel One session for historical download.",
+    message: `Preparing local Angel One session for historical download (scope: ${scope}).`,
     stage: "preparing",
     updated_at: new Date().toISOString(),
   };
@@ -1836,9 +2384,42 @@ export function startHistorySyncWorker() {
     try {
       stage = "authentication";
       await ensureSession();
+      const hasFnoMap = Object.values(store.instrumentMap).some(
+        (m) => m.asset_class === "FUTURES" || m.asset_class === "OPTIONS"
+      );
+      if (!hasFnoMap && scope !== "STOCKS") {
+        stage = "instrument_setup";
+        await setupInstrumentsFromMaster(null, 7);
+      }
       stage = "historical_candles";
-      await syncSpotHistoryInternal();
-      await bootstrapFuturesHistoryInternal();
+      let optsCount = 0;
+      let stocksCount = 0;
+      if (scope === "ALL" || scope === "SPOT") {
+        await syncSpotHistoryInternal();
+      }
+      if (scope === "ALL" || scope === "FUTURES") {
+        await bootstrapFuturesHistoryInternal();
+      }
+      if (scope === "ALL" || scope === "OPTIONS") {
+        optsCount = await syncOptionsHistoryInternal();
+      }
+      if (scope === "ALL" || scope === "STOCKS") {
+        stocksCount = await syncStocksHistoryInternal();
+      }
+      const prevCandles = store.historyPayload?.candles?.length || 0;
+      const latest = store.historyPayload?.candles[prevCandles - 1]?.timestamp || new Date().toISOString();
+      store.historyStatus = {
+        state: "READY",
+        message: `Synced historical scope ${scope}${optsCount ? ` · ${optsCount} options` : ""}${stocksCount ? ` · ${stocksCount} stocks` : ""}.`,
+        stage: "complete",
+        candle_count: prevCandles,
+        latest_candle: latest,
+        instrument: "BANKNIFTY-SPOT",
+        interval: "MULTI_TIMEFRAME",
+        fetched_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      db.setKv("history_status", store.historyStatus);
     } catch (err) {
       store.historyStatus = {
         state: "FAILED",
@@ -1853,5 +2434,9 @@ export function startHistorySyncWorker() {
     }
   })();
 
-  return { state: "PREPARING", message: "Historical sync started." };
+  return { state: "PREPARING", scope, message: `Historical sync (${scope}) started.` };
+}
+
+export function startStockSyncWorker() {
+  return startHistorySyncWorker("STOCKS");
 }
