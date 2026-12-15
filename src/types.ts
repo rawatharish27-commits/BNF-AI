@@ -3,6 +3,7 @@ export type EngineStatus = "PASS" | "PARTIAL" | "NOT_CONFIGURED" | "NOT_RUN" | "
 export interface EngineEntry {
   id: string;
   engine: string;
+  category?: "CORE_E00_E26" | "PROPOSED_E27_E36";
   status: EngineStatus;
   module: string;
   detail: string;
@@ -71,6 +72,7 @@ export interface RawRow {
   strike?: number | null;
   option_type?: string | null;
   source?: string;
+  raw_ref?: string;
   evidence?: string;
 }
 
@@ -101,6 +103,7 @@ export interface CredentialsMap {
 }
 
 export interface InstrumentMeta {
+  token?: string;
   instrument: string;
   asset_class: "SPOT" | "FUTURES" | "OPTIONS";
   underlying: string;
@@ -146,7 +149,7 @@ export interface MarketSeries {
 }
 
 export type UnderlyingSymbol = "BANKNIFTY" | "NIFTY";
-export type TimeframeKey = "3m" | "5m" | "15m" | "30m" | "1h" | "1D" | "1W";
+export type TimeframeKey = "1m" | "3m" | "5m" | "15m" | "30m" | "1h" | "4h" | "1D" | "1W";
 
 export interface DecisionPillar {
   id: string;
@@ -480,6 +483,11 @@ export interface PaperSimulationTrade {
   simulated_fill_price: number;
   invalidation_ref: number;
   target_ref: number;
+  opposing_liquidity_ref: number;
+  next_structural_ref: number;
+  htf_target_ref: number;
+  target_selection_rule: string;
+  expiry_context: string;
   exit_price: number;
   spread_cost: number;
   fee_cost: number;
@@ -490,17 +498,30 @@ export interface PaperSimulationTrade {
   split: "TRAIN" | "VALIDATION" | "TEST";
 }
 
+export interface PaperSimulationVariantSummary {
+  variant: ResearchExecutionVariant;
+  sample_size: number;
+  expectancy_pts: number;
+  false_positives: number;
+  max_drawdown_pts: number;
+  win_rate_pct: number | null;
+  test_expectancy_pts: number;
+  calibration_status: "CALIBRATED" | "UNKNOWN";
+}
+
 export interface PaperSimulationReport {
   generated_at: string;
   underlying: UnderlyingSymbol;
   timeframe: TimeframeKey;
   variant: ResearchExecutionVariant;
+  expiry_context: string;
   assumptions: {
     spread_points: number;
     fee_points_roundtrip: number;
     slippage_points: number;
     latency_bars: number;
     horizon_bars: number;
+    target_selection_rule: string;
     no_backfill_enforced: boolean;
   };
   splits: {
@@ -514,7 +535,188 @@ export interface PaperSimulationReport {
   max_drawdown_pts: number;
   calibration_status: "CALIBRATED" | "UNKNOWN";
   coverage_pct: number;
+  variant_comparison?: PaperSimulationVariantSummary[];
   trades: PaperSimulationTrade[];
   limitations: string[];
 }
 
+export interface QuarantinedRecord {
+  quarantine_id: string;
+  quarantined_at: string;
+  asset_class: string;
+  instrument: string;
+  timestamp: string | null;
+  reason: string;
+  raw_ref: string;
+}
+
+export interface StreamCapabilityEntry {
+  stream: "SPOT" | "FUTURES" | "OPTIONS" | "DEPTH" | "GREEKS" | "INTERMARKET";
+  available: boolean;
+  evidence_class: EvidenceLabel;
+  supported_fields: string[];
+  unavailable_fields: string[];
+  limitation: string;
+}
+
+export interface BarCompletenessRecord {
+  timeframe: TimeframeKey;
+  asset_class: "SPOT" | "FUTURES";
+  total_bars: number;
+  confirmed_closed_bars: number;
+  forming_bars: number;
+  last_confirmed_time: string | null;
+  last_forming_time: string | null;
+  source_event_range: { from: string | null; to: string | null };
+  late_revisions: number;
+}
+
+export interface BarRevisionEvent {
+  revision_id: string;
+  instrument: string;
+  asset_class: string;
+  timeframe: TimeframeKey;
+  bar_time: string;
+  previous_close: number;
+  revised_close: number;
+  received_at: string;
+  reason: string;
+}
+
+export interface LiquidityLevelObject {
+  level_id: string;
+  liquidity_type: "EQH" | "EQL" | "BSL" | "SSL" | "PDH" | "PDL" | "ORH" | "ORL";
+  asset_class: "SPOT" | "FUTURES";
+  price: number;
+  source_bar_time: string;
+  touches: number;
+  state: LiquidityLifecycleState;
+  evidence_class: EvidenceLabel;
+}
+
+export interface DepthResiliencySummary {
+  state: "AVAILABLE" | "DISABLED_MISSING_DEPTH";
+  snapshots_analyzed: number;
+  replenishment_events: number;
+  withdrawal_events: number;
+  persistence_ratio: number | null;
+  top_bid_concentration: { price: number; qty: number } | null;
+  top_ask_concentration: { price: number; qty: number } | null;
+  limitation: string;
+}
+
+export interface MarketImpactRecord {
+  window_start: string;
+  window_end: string;
+  bars_count: number;
+  total_volume: number;
+  price_change_pts: number;
+  impact_per_1k_vol: number | null;
+  causal_claim: false;
+  method: "DERIVED_DESCRIPTIVE";
+}
+
+export interface BehaviourHypothesisRecord {
+  hypothesis_id: string;
+  hypothesis_type: "URGENCY" | "HESITATION" | "ABSORPTION_LIKE" | "FAILED_PROGRESSION" | "TRAPPED_POSITION";
+  direction: "BULLISH" | "BEARISH" | "NEUTRAL";
+  observable_evidence: string[];
+  boundary_note: string;
+  evidence_class: "HYPOTHESIS";
+  timestamp: string;
+}
+
+export interface OptionsRiskSummary {
+  expiry: string | null;
+  expiry_proximity_days: number | null;
+  atm_strike: number | null;
+  atm_breakeven_ce: number | null;
+  atm_breakeven_pe: number | null;
+  iv_crush_risk: "HIGH" | "MODERATE" | "LOW" | "UNKNOWN";
+  gamma_delta_exposure: string;
+  theta_decay_note: string;
+  spread_liquidity_note: string;
+}
+
+export interface CandleAttributionRecord {
+  attribution_id: string;
+  label_type: string;
+  label_value: string;
+  source_candle_ids: string[];
+  raw_ref: string;
+  event_time: string;
+  receive_time: string;
+  detection_time: string;
+  recording_time: string;
+  confirmation_time: string | null;
+  evidence_class: EvidenceLabel;
+}
+
+export interface AlertDeliveryRecord {
+  alert_id: string;
+  signal_id: string;
+  channel: "TELEGRAM";
+  state: AlertLifecycleState;
+  created_at: string;
+  detail: string;
+}
+
+export interface ReplayVersionComparisonResult {
+  version_a: string;
+  version_b: string;
+  bars_count: number;
+  zones_a: number;
+  zones_b: number;
+  sweeps_a: number;
+  sweeps_b: number;
+  diff_summary: string;
+  limitations: string[];
+}
+
+export type TradeSideMethod = "SOURCE_PROVIDED" | "DERIVED" | "PROXY" | "UNKNOWN";
+
+export interface StructureBreakRecord {
+  event: "BULLISH_BOS" | "BEARISH_BOS" | "BULLISH_CHOCH" | "BEARISH_CHOCH";
+  break_kind: "BOS" | "CHOCH";
+  hierarchy: "EXTERNAL" | "INTERNAL";
+  direction: "BULLISH" | "BEARISH";
+  time: string;
+  price: number;
+  reference: number;
+  protected_ref: number | null;
+  idx?: number;
+  evidence: EvidenceLabel;
+}
+
+export interface ProtectedSwingRecord {
+  kind: "PROTECTED_HIGH" | "PROTECTED_LOW";
+  price: number;
+  time: string;
+  confirmed_by_event: string;
+  status: "ACTIVE" | "BROKEN";
+}
+
+export interface FootprintLevelProxy {
+  price_low: number;
+  price_high: number;
+  midpoint: number;
+  buy_vol_proxy: number;
+  sell_vol_proxy: number;
+  delta_proxy: number;
+  evidence_class: "PROXY";
+}
+
+export interface StackedImbalanceSummary {
+  state: "BULLISH_STACKED" | "BEARISH_STACKED" | "NONE" | "DISABLED_MISSING_DEPTH";
+  consecutive_levels: number;
+  side: "BID" | "ASK" | "NONE";
+  evidence_class: EvidenceLabel;
+  detail: string;
+}
+
+export interface OrderFlowDivergenceSummary {
+  state: "BULLISH_DIVERGENCE" | "BEARISH_DIVERGENCE" | "NONE" | "UNKNOWN";
+  trade_side_method: TradeSideMethod;
+  evidence_class: EvidenceLabel;
+  detail: string;
+}

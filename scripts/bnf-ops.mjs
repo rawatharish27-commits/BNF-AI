@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -7,14 +7,104 @@ import { DatabaseSync } from "node:sqlite";
 
 const ROOT = process.cwd();
 const DATA_DIR = path.join(ROOT, "data");
+const EXPORTS_DIR = path.join(ROOT, "exports");
+const LOGS_DIR = path.join(ROOT, "logs");
 const DB_PATH = path.join(DATA_DIR, "bnf_research.sqlite");
 const BACKUP_DIR = path.join(DATA_DIR, "backups");
-const LOG_FILE = path.join(ROOT, "logs", "bnf_terminal.log");
+const PID_FILE = path.join(DATA_DIR, "bnf.pid");
+const LOG_FILE = path.join(LOGS_DIR, "bnf_terminal.log");
 
-const cmd = (process.argv[2] || "status").toLowerCase();
+const args = process.argv.slice(2);
+const cmd = (args[0] || "status").toLowerCase();
 
 function bytesToMb(n) {
   return Math.round((n / 1024 / 1024) * 100) / 100;
+}
+
+function getDirSizeBytes(dirPath) {
+  if (!fs.existsSync(dirPath)) return 0;
+  let total = 0;
+  try {
+    for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+      const full = path.join(dirPath, entry.name);
+      if (entry.isDirectory()) total += getDirSizeBytes(full);
+      else if (entry.isFile()) total += fs.statSync(full).size;
+    }
+  } catch {
+    // ignore
+  }
+  return total;
+}
+
+function checkNodeVersion() {
+  const major = Number(process.versions.node.split(".")[0] || 0);
+  if (major < 22) {
+    console.error(`Node.js >= 22 required (detected ${process.version}).`);
+    process.exit(1);
+  }
+}
+
+function cmdInstall() {
+  checkNodeVersion();
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.mkdirSync(LOGS_DIR, { recursive: true });
+  fs.mkdirSync(EXPORTS_DIR, { recursive: true });
+  fs.mkdirSync(BACKUP_DIR, { recursive: true });
+  const res = spawnSync("npm", ["install"], { cwd: ROOT, stdio: "inherit" });
+  if (res.status !== 0) process.exit(res.status ?? 1);
+  cmdStatus();
+}
+
+function cmdStart() {
+  checkNodeVersion();
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.mkdirSync(LOGS_DIR, { recursive: true });
+  if (args.includes("--daemon")) {
+    const out = fs.openSync(LOG_FILE, "a");
+    const child = spawn("npm", ["run", "dev"], {
+      cwd: ROOT,
+      detached: true,
+      stdio: ["ignore", out, out],
+    });
+    child.unref();
+    fs.writeFileSync(PID_FILE, String(child.pid), { encoding: "utf-8", mode: 0o600 });
+    console.log(JSON.stringify({ ok: true, mode: "daemon", pid: child.pid, log: LOG_FILE }, null, 2));
+    return;
+  }
+  const run = spawnSync("npm", ["run", "dev"], { cwd: ROOT, stdio: "inherit" });
+  process.exit(run.status ?? 0);
+}
+
+function cmdStop() {
+  if (!fs.existsSync(PID_FILE)) {
+    console.log(JSON.stringify({ ok: true, stopped: false, reason: "No daemon PID file found." }, null, 2));
+    return;
+  }
+  const pid = Number(fs.readFileSync(PID_FILE, "utf-8").trim());
+  if (!Number.isInteger(pid) || pid <= 0) {
+    fs.rmSync(PID_FILE, { force: true });
+    console.log(JSON.stringify({ ok: true, stopped: false, reason: "Removed invalid PID file." }, null, 2));
+    return;
+  }
+  try {
+    process.kill(pid, "SIGTERM");
+    fs.rmSync(PID_FILE, { force: true });
+    console.log(JSON.stringify({ ok: true, stopped: true, pid, signal: "SIGTERM" }, null, 2));
+  } catch (err) {
+    fs.rmSync(PID_FILE, { force: true });
+    console.log(
+      JSON.stringify(
+        {
+          ok: true,
+          stopped: false,
+          pid,
+          reason: err instanceof Error ? err.message : "Process not running",
+        },
+        null,
+        2
+      )
+    );
+  }
 }
 
 function cmdStatus() {
@@ -33,6 +123,7 @@ function cmdStatus() {
     }
   }
   const logSize = fs.existsSync(LOG_FILE) ? fs.statSync(LOG_FILE).size : 0;
+  const diskUsedBytes = getDirSizeBytes(DATA_DIR) + getDirSizeBytes(LOGS_DIR) + getDirSizeBytes(EXPORTS_DIR);
   console.log(
     JSON.stringify(
       {
@@ -44,6 +135,7 @@ function cmdStatus() {
         sqlite_exists: dbExists,
         sqlite_integrity: integrity,
         sqlite_size_mb: bytesToMb(sizeBytes),
+        disk_used_mb: bytesToMb(diskUsedBytes),
         log_size_kb: Math.round((logSize / 1024) * 100) / 100,
         process_rss_mb: bytesToMb(mem.rss),
       },
@@ -107,6 +199,76 @@ function cmdRestore(targetPath) {
   console.log(JSON.stringify({ ok: true, restored_from: resolved, preserved_copy: preserved }, null, 2));
 }
 
+function cmdUpdate() {
+  if (fs.existsSync(DB_PATH)) {
+    cmdBackup();
+  }
+  const build = spawnSync("npm", ["run", "build"], { cwd: ROOT, stdio: "inherit" });
+  if (build.status !== 0) process.exit(build.status ?? 1);
+  cmdStatus();
+}
+
+function cmdCleanup() {
+  if (!args.includes("--confirm")) {
+    console.error("Refusing cleanup without explicit --confirm flag. User data (SQLite, .env, credentials.env) is never deleted automatically.");
+    process.exit(1);
+  }
+  const removed = [];
+  for (const dir of [ROOT, DATA_DIR, LOGS_DIR]) {
+    if (!fs.existsSync(dir)) continue;
+    for (const entry of fs.readdirSync(dir)) {
+      if (entry.endsWith(".tmp") || entry.includes(".pre-restore-")) {
+        const target = path.join(dir, entry);
+        try {
+          fs.rmSync(target, { force: true });
+          removed.push(target);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+  console.log(JSON.stringify({ ok: true, non_destructive: true, removed }, null, 2));
+}
+
+function cmdReplay() {
+  const code = `
+    import { runDeterministicReplayCheck, runReplayVersionComparison } from "./src/engines_core.ts";
+    import { runNoLookaheadAudit, buildScenarioFixtures } from "./src/scenario_engine.ts";
+    import { loadConfig } from "./src/store.ts";
+
+    const cfg = loadConfig();
+    const bars = [];
+    let p = 52000;
+    const baseMs = Date.parse("2026-12-10T03:45:00.000Z");
+    for (let i = 0; i < 120; i++) {
+      const wave = Math.sin(i / 6) * 40 + ((i % 7) - 3) * 10;
+      const open = p;
+      const close = Math.max(48000, p + wave);
+      const high = Math.max(open, close) + 22;
+      const low = Math.min(open, close) - 20;
+      bars.push({
+        timestamp: new Date(baseMs + i * 300000).toISOString(),
+        open, high, low, close, volume: 1200 + (i % 4) * 250
+      });
+      p = close;
+    }
+    const replay = runDeterministicReplayCheck(bars, cfg);
+    const cmp = runReplayVersionComparison(bars, cfg, { ...cfg, version: cfg.version + "-alt", sweep_followup_bars: cfg.sweep_followup_bars + 2 });
+    const audit = runNoLookaheadAudit({ bars, swings: [], transitions: [], swingLookback: cfg.swing_lookback });
+    const fixtures = buildScenarioFixtures();
+    console.log(JSON.stringify({
+      replay,
+      version_comparison: cmp,
+      no_lookahead_passed: audit.passed,
+      synthetic_fixture_count: fixtures.length,
+      all_fixtures_synthetic: fixtures.every((f) => f.source === "SYNTHETIC")
+    }, null, 2));
+  `;
+  const run = spawnSync("npx", ["tsx", "-e", code], { cwd: ROOT, stdio: "inherit" });
+  process.exit(run.status ?? 0);
+}
+
 function cmdBenchmark() {
   const code = `
     import { runDeterministicReplayCheck } from "./src/engines_core.ts";
@@ -159,18 +321,27 @@ function cmdBenchmark() {
   process.exit(run.status ?? 0);
 }
 
-if (cmd === "status" || cmd === "integrity") {
+if (cmd === "install") {
+  cmdInstall();
+} else if (cmd === "start") {
+  cmdStart();
+} else if (cmd === "stop") {
+  cmdStop();
+} else if (cmd === "status" || cmd === "integrity") {
   cmdStatus();
 } else if (cmd === "backup") {
   cmdBackup();
 } else if (cmd === "restore") {
-  cmdRestore(process.argv[3]);
+  cmdRestore(args[1]);
+} else if (cmd === "update") {
+  cmdUpdate();
+} else if (cmd === "cleanup") {
+  cmdCleanup();
+} else if (cmd === "replay") {
+  cmdReplay();
 } else if (cmd === "benchmark") {
   cmdBenchmark();
-} else if (cmd === "start") {
-  const run = spawnSync("npm", ["run", "dev"], { cwd: ROOT, stdio: "inherit" });
-  process.exit(run.status ?? 0);
 } else {
   console.log("BNF-AI Ops CLI (Read-Only Research Platform)");
-  console.log("Commands: status | integrity | backup | restore <path> | benchmark | start");
+  console.log("Commands: install | start [--daemon] | stop | status | integrity | backup | restore <path> | update | cleanup --confirm | replay | benchmark");
 }

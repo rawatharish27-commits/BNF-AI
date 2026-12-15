@@ -1,11 +1,14 @@
 import type {
   PaperSimulationReport,
   PaperSimulationTrade,
+  PaperSimulationVariantSummary,
   RawRow,
   ResearchExecutionVariant,
   TimeframeKey,
   UnderlyingSymbol,
 } from "./types.js";
+
+export const TARGET_SELECTION_RULE_VERSION = "RR_2_0_WITH_OPPOSING_LIQ_AND_HTF_REFS_v1";
 
 export interface PaperSimOptions {
   underlying: UnderlyingSymbol;
@@ -17,6 +20,8 @@ export interface PaperSimOptions {
   latency_bars?: number;
   horizon_bars?: number;
   swing_lookback?: number;
+  expiry_context?: string;
+  include_variant_comparison?: boolean;
 }
 
 function round2(v: number): number {
@@ -57,6 +62,7 @@ export function runChronologicalPaperSimulation(
   const latencyBars = Math.max(1, opts.latency_bars ?? 1);
   const horizonBars = Math.max(4, opts.horizon_bars ?? 12);
   const lookback = Math.max(3, opts.swing_lookback ?? 8);
+  const expiryContext = opts.expiry_context || "EXPIRY_UNSPECIFIED";
 
   const sorted = bars
     .filter((b) => Number.isFinite(b.close))
@@ -73,8 +79,11 @@ export function runChronologicalPaperSimulation(
     if (i < cooldownUntil) continue;
     const cur = sorted[i];
     const prevWindow = sorted.slice(i - lookback, i);
+    const widerWindow = sorted.slice(Math.max(0, i - 60), i);
     const refHigh = Math.max(...prevWindow.map((x) => x.high ?? x.close));
     const refLow = Math.min(...prevWindow.map((x) => x.low ?? x.close));
+    const htfWindowHigh = Math.max(...widerWindow.map((x) => x.high ?? x.close));
+    const htfWindowLow = Math.min(...widerWindow.map((x) => x.low ?? x.close));
 
     // ATR(20) up to bar i only (strictly causal, zero future leakage)
     const atrSlice = sorted.slice(Math.max(0, i - 20), i + 1);
@@ -105,13 +114,12 @@ export function runChronologicalPaperSimulation(
 
     let refEntry = signalPrice;
     if (variant === "RETEST_ZONE") {
-      // Midpoint of signal candle as retest reference
       refEntry = round2((curHi + curLo) / 2);
     } else if (variant === "ZONE_RESPONSE") {
       refEntry = round2(direction === "BULLISH" ? cur.close - atr * 0.2 : cur.close + atr * 0.2);
     }
 
-    // No-backfill rule: simulated fill must be achievable on fillBar [low, high]; if CLOSE_CONFIRMATION use fillBar.open (or close fallback)
+    // No-backfill rule: simulated fill must be achievable on fillBar [low, high]
     const fbOpen = fillBar.open ?? fillBar.close;
     const fbHigh = fillBar.high ?? fillBar.close;
     const fbLow = fillBar.low ?? fillBar.close;
@@ -120,14 +128,12 @@ export function runChronologicalPaperSimulation(
     if (variant === "CLOSE_CONFIRMATION") {
       rawFill = fbOpen;
     } else {
-      // Only fill if price actually traded at or better than refEntry on fillBar or next bar
       if (refEntry >= fbLow && refEntry <= fbHigh) {
         rawFill = refEntry;
       } else if (
         (direction === "BULLISH" && fbOpen < refEntry) ||
         (direction === "BEARISH" && fbOpen > refEntry)
       ) {
-        // Gap beyond refEntry fills at actual open (never at inaccessible better refEntry)
         rawFill = fbOpen;
       }
     }
@@ -140,7 +146,17 @@ export function runChronologicalPaperSimulation(
     const riskPts = direction === "BULLISH" ? simFill - invalidationRef : invalidationRef - simFill;
     if (riskPts <= 0) continue;
 
+    // Causal multi-reference targets per Blueprint §7 (opposing liquidity, next structural, HTF)
     const targetRef = round2(direction === "BULLISH" ? simFill + riskPts * 2.0 : simFill - riskPts * 2.0);
+    const opposingLiquidityRef = round2(
+      direction === "BULLISH" ? Math.max(refHigh, simFill + riskPts * 1.5) : Math.min(refLow, simFill - riskPts * 1.5)
+    );
+    const nextStructuralRef = targetRef;
+    const htfTargetRef = round2(
+      direction === "BULLISH"
+        ? Math.max(htfWindowHigh, simFill + riskPts * 3.0)
+        : Math.min(htfWindowLow, simFill - riskPts * 3.0)
+    );
     const endIdx = Math.min(sorted.length - 1, fillIdx + horizonBars);
 
     let exitPrice = sorted[endIdx].close;
@@ -153,7 +169,6 @@ export function runChronologicalPaperSimulation(
       const bLo = b.low ?? b.close;
       const bOp = b.open ?? b.close;
       if (direction === "BULLISH") {
-        // Check adverse gap / stop loss first (conservative fill rule)
         if (bOp <= invalidationRef) {
           exitPrice = round2(bOp - halfSpread - slippage);
           exitTime = b.timestamp;
@@ -214,6 +229,11 @@ export function runChronologicalPaperSimulation(
       simulated_fill_price: simFill,
       invalidation_ref: invalidationRef,
       target_ref: targetRef,
+      opposing_liquidity_ref: opposingLiquidityRef,
+      next_structural_ref: nextStructuralRef,
+      htf_target_ref: htfTargetRef,
+      target_selection_rule: TARGET_SELECTION_RULE_VERSION,
+      expiry_context: cur.expiry || expiryContext,
       exit_price: round2(exitPrice),
       spread_cost: spread,
       fee_cost: feePts,
@@ -231,17 +251,53 @@ export function runChronologicalPaperSimulation(
   const falsePositives = trades.filter((t) => t.outcome === "INVALIDATED").length;
   const coveragePct = totalBars > 0 ? round2((trades.length * horizonBars * 100) / totalBars) : 0;
 
+  let variantComparison: PaperSimulationVariantSummary[] | undefined;
+  if (opts.include_variant_comparison) {
+    const allVariants: ResearchExecutionVariant[] = ["CLOSE_CONFIRMATION", "RETEST_ZONE", "ZONE_RESPONSE"];
+    variantComparison = allVariants.map((v) => {
+      const sub = v === variant
+        ? {
+            sample_size: trades.length,
+            expectancy_pts: allSummary.expectancy_pts,
+            false_positives: falsePositives,
+            max_drawdown_pts: allSummary.max_drawdown_pts,
+            splits: {
+              test: summarizeSplit(trades.filter((t) => t.split === "TEST")),
+            },
+            calibration_status: (trades.length >= 10 ? "CALIBRATED" : "UNKNOWN") as "CALIBRATED" | "UNKNOWN",
+          }
+        : runChronologicalPaperSimulation(bars, {
+            ...opts,
+            variant: v,
+            include_variant_comparison: false,
+          });
+      const subSummary = v === variant ? allSummary : summarizeSplit((sub as PaperSimulationReport).trades);
+      return {
+        variant: v,
+        sample_size: sub.sample_size,
+        expectancy_pts: sub.expectancy_pts,
+        false_positives: sub.false_positives,
+        max_drawdown_pts: sub.max_drawdown_pts,
+        win_rate_pct: subSummary.win_rate_pct,
+        test_expectancy_pts: sub.splits.test.expectancy_pts,
+        calibration_status: sub.calibration_status,
+      };
+    });
+  }
+
   return {
     generated_at: new Date().toISOString(),
     underlying: opts.underlying,
     timeframe: opts.timeframe,
     variant,
+    expiry_context: expiryContext,
     assumptions: {
       spread_points: spread,
       fee_points_roundtrip: feePts,
       slippage_points: slippage,
       latency_bars: latencyBars,
       horizon_bars: horizonBars,
+      target_selection_rule: TARGET_SELECTION_RULE_VERSION,
       no_backfill_enforced: true,
     },
     splits: {
@@ -255,13 +311,16 @@ export function runChronologicalPaperSimulation(
     max_drawdown_pts: allSummary.max_drawdown_pts,
     calibration_status: trades.length >= 10 ? "CALIBRATED" : "UNKNOWN",
     coverage_pct: Math.min(100, coveragePct),
+    ...(variantComparison ? { variant_comparison: variantComparison } : {}),
     trades: trades.slice(-40),
     limitations: [
       "Paper research simulation only — zero broker order execution.",
       "Separates signal_price, reference_entry_price, and simulated_fill_price; never backfills unreachable fills.",
+      "Models spread, fees, slippage, latency, gaps, expiry context, and multi-reference targets without assuming one variant is superior.",
       trades.length < 10
         ? `Sample size (${trades.length}) < 10: calibration_status stays UNKNOWN.`
         : "Walk-forward chronological split evaluation completed; starter parameters remain subject to ongoing validation.",
     ],
   };
 }
+

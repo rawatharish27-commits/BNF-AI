@@ -5,6 +5,7 @@ import path from "node:path";
 import os from "node:os";
 import { DatabaseSync } from "node:sqlite";
 
+import { spawnSync } from "node:child_process";
 import {
   ALL_ENGINE_CONTRACTS,
   validateInstrumentContract,
@@ -14,12 +15,24 @@ import {
   evaluateFourFamilies,
   runDeterministicReplayCheck,
   buildTransitionId,
+  ingestWithQuarantine,
+  buildCapabilityMatrix,
+  assessBarCompleteness,
+  emitBarRevisionEvent,
+  evaluateLiquidityLevels,
+  evaluateDepthResiliency,
+  computeMarketImpactRecords,
+  evaluateBehaviourHypotheses,
+  buildCandleAttributions,
+  runReplayVersionComparison,
 } from "../src/engines_core.js";
 import {
   SCENARIO_CATALOGUE,
   buildEventRelationships,
   matchScenariosAndCompete,
   discoverProvisionalPatterns,
+  validateProvisionalPattern,
+  buildScenarioFixtures,
   detectRegimeTransitions,
   attributeCaseOutcome,
   computeProbabilityCalibrations,
@@ -28,7 +41,7 @@ import {
 import { runChronologicalPaperSimulation } from "../src/paper_sim.js";
 import { redactSecrets } from "../src/logger.js";
 import { db } from "../src/db.js";
-import { loadConfig } from "../src/store.js";
+import { loadConfig, resampleBars, store } from "../src/store.js";
 import type {
   InstrumentMeta,
   LifecycleTransitionRecord,
@@ -725,3 +738,199 @@ test("Layer 10: 500-bar replay + paper simulation stays well within lightweight 
     )}ms, rss=${rssMb}MB, paper_trades=${paper.sample_size}`
   );
 });
+
+// =========================================================================
+// LAYER 11: COMPLETE BLUEPRINT E01-E36 & OPS SAFETY EXTENSIONS
+// =========================================================================
+test("Layer 11A: E01 quarantine store, capability matrix, E03 1m/4h bars & completeness/late revisions", () => {
+  const mixedRows: RawRow[] = [
+    ...makeBars(6, 52000),
+    {
+      row_number: 99,
+      timestamp: "NOT_A_DATE",
+      asset_class: "FUTURES",
+      instrument: "BANKNIFTY-FUT",
+      close: 52100,
+    },
+    {
+      row_number: 100,
+      timestamp: "2026-12-10T04:15:00.000Z",
+      asset_class: "FUTURES",
+      instrument: "BANKNIFTY-FUT",
+      close: -10,
+    },
+  ];
+  const { valid, quarantined } = ingestWithQuarantine(mixedRows);
+  assert.equal(valid.length, 6);
+  assert.equal(quarantined.length, 2);
+  db.insertQuarantinedRecords(quarantined);
+  const loadedQ = db.loadQuarantinedRecords(10);
+  assert.ok(loadedQ.length >= 2);
+
+  const caps = buildCapabilityMatrix({
+    spotCount: 1,
+    futCount: 1,
+    optCount: 5,
+    depthCount: 0,
+    hasGreeks: false,
+    hasIntermarket: true,
+    hasVix: true,
+  });
+  const spotCap = caps.find((c) => c.stream === "SPOT");
+  const depthCap = caps.find((c) => c.stream === "DEPTH");
+  assert.ok(spotCap && spotCap.unavailable_fields.includes("volume"));
+  assert.ok(depthCap && depthCap.available === false && depthCap.evidence_class === "UNKNOWN");
+
+  // 1m and 4h resampling + completeness
+  const oneMin = makeBars(240, 52000).map((b, idx) => ({
+    ...b,
+    timestamp: new Date(Date.parse("2026-12-10T03:45:00.000Z") + idx * 60_000).toISOString(),
+  }));
+  const bars4h = resampleBars(oneMin, 240);
+  assert.ok(bars4h.length >= 1);
+  const comp = assessBarCompleteness({
+    bars: oneMin,
+    timeframe: "1m",
+    assetClass: "FUTURES",
+    expectedIntervalSec: 60,
+    nowMs: Date.parse(oneMin[oneMin.length - 1].timestamp) + 10_000, // last 1m bar still forming
+  });
+  assert.equal(comp.confirmed_closed_bars, 239);
+  assert.equal(comp.forming_bars, 1);
+
+  const rev = emitBarRevisionEvent({
+    instrument: "BANKNIFTY-FUT",
+    assetClass: "FUTURES",
+    timeframe: "5m",
+    barTime: "2026-12-10T04:00:00.000Z",
+    prevClose: 52010,
+    nextClose: 52035,
+  });
+  assert.equal(rev.previous_close, 52010);
+  assert.equal(rev.revised_close, 52035);
+});
+
+test("Layer 11B: E04 liquidity levels, E05 depth resiliency, E08 source_candle_ids, E13 non-causal impact, E19 hypotheses & E23 attribution", () => {
+  const bars = makeBars(40, 52000, (i, open) =>
+    i === 18 ? { open, high: open + 140, low: open - 10, close: open + 125 } : {}
+  );
+  const liqs = evaluateLiquidityLevels(bars, 0.001, "FUTURES");
+  assert.ok(liqs.some((l) => l.liquidity_type === "PDH") && liqs.some((l) => l.liquidity_type === "PDL"));
+
+  const missingDepth = evaluateDepthResiliency([]);
+  assert.equal(missingDepth.state, "DISABLED_MISSING_DEPTH");
+  assert.equal(missingDepth.persistence_ratio, null);
+
+  const activeDepth = evaluateDepthResiliency([
+    { instrument: "BANKNIFTY-FUT", timestamp: "2026-12-10T04:00:00.000Z", bids: [{ price: 52000, quantity: 100 }], asks: [{ price: 52005, quantity: 100 }] },
+    { instrument: "BANKNIFTY-FUT", timestamp: "2026-12-10T04:00:05.000Z", bids: [{ price: 52000, quantity: 150 }], asks: [{ price: 52005, quantity: 80 }] },
+  ]);
+  assert.equal(activeDepth.state, "AVAILABLE");
+  assert.equal(activeDepth.replenishment_events, 1);
+  assert.equal(activeDepth.withdrawal_events, 1);
+
+  const zones = evaluateZoneLifecycles(bars, 60);
+  assert.ok(zones.length >= 1);
+  assert.equal(zones[0].source_candle_ids.length, 3);
+
+  const impacts = computeMarketImpactRecords(bars, 5);
+  assert.ok(impacts.length >= 1);
+  assert.equal(impacts.every((m) => m.causal_claim === false), true);
+
+  const hyps = evaluateBehaviourHypotheses({
+    sweeps: [{ direction: "BULLISH", time: bars[20].timestamp, level: 51900 }],
+    cvdSlope: 250,
+    depthResiliency: missingDepth,
+    rangePosPct: 48,
+    displacements: [],
+    nowIso: bars[39].timestamp,
+  });
+  assert.ok(hyps.every((h) => h.evidence_class === "HYPOTHESIS"));
+
+  const attrs = buildCandleAttributions({
+    bars,
+    swings: [{ time: bars[10].timestamp, type: "HH", price: 52200 }],
+    sweeps: [{ time: bars[20].timestamp, event: "SSL_SWEEP", level: 51900 }],
+    breaks: [{ time: bars[21].timestamp, event: "BULLISH_CHOCH", price: 52220 }],
+    zones,
+  });
+  assert.ok(attrs.some((a) => a.label_type === "ZONE" && a.source_candle_ids.length === 3 && Boolean(a.event_time) && Boolean(a.confirmation_time)));
+});
+
+test("Layer 11C: E27 full 96-ID 10-family catalogue + 6 VIS_* observations + SYNTHETIC fixtures + E30 holdout stays PROVISIONAL", () => {
+  const canonical = SCENARIO_CATALOGUE.filter((s) => /^[A-J]\d{2}$/.test(s.scenario_id));
+  const visual = SCENARIO_CATALOGUE.filter((s) => s.scenario_id.startsWith("VIS_"));
+  assert.equal(canonical.length, 96, `Expected 96 canonical IDs A01-J12, got ${canonical.length}`);
+  assert.equal(visual.length, 6, `Expected 6 VIS_* entries, got ${visual.length}`);
+  assert.equal(SCENARIO_CATALOGUE.length, 102);
+
+  const fixtures = buildScenarioFixtures();
+  const familiesInFixtures = new Set(fixtures.map((f) => f.family));
+  assert.equal(familiesInFixtures.size, 10);
+  assert.ok(fixtures.every((f) => f.source === "SYNTHETIC"));
+
+  const oneOff = [
+    { event_id: "E1", event_type: "SSL_SWEEP", time: "2026-12-10T04:00:00.000Z", price: 52000, timeframe: "5m", instrument: "BANKNIFTY-FUT" },
+    { event_id: "E2", event_type: "FVG_TOUCH", time: "2026-12-10T04:05:00.000Z", price: 52050, timeframe: "5m", instrument: "BANKNIFTY-FUT" },
+    { event_id: "E3", event_type: "BULLISH_CHOCH", time: "2026-12-10T04:10:00.000Z", price: 52120, timeframe: "5m", instrument: "BANKNIFTY-FUT" },
+  ];
+  assert.equal(discoverProvisionalPatterns(oneOff, []).length, 0, "One-off sequence must not be overfit");
+
+  const recurringNovel = [
+    ...oneOff,
+    { event_id: "E4", event_type: "SSL_SWEEP", time: "2026-12-10T05:00:00.000Z", price: 52100, timeframe: "5m", instrument: "BANKNIFTY-FUT" },
+    { event_id: "E5", event_type: "FVG_TOUCH", time: "2026-12-10T05:05:00.000Z", price: 52140, timeframe: "5m", instrument: "BANKNIFTY-FUT" },
+    { event_id: "E6", event_type: "BULLISH_CHOCH", time: "2026-12-10T05:10:00.000Z", price: 52220, timeframe: "5m", instrument: "BANKNIFTY-FUT" },
+  ];
+  const provisional = discoverProvisionalPatterns(recurringNovel, []);
+  assert.ok(provisional.length >= 1);
+  assert.equal(provisional[0].review_status, "PROVISIONAL");
+
+  const holdoutSlice = [
+    { event_id: "H1", event_type: "SSL_SWEEP", time: "2026-12-11T04:00:00.000Z" },
+    { event_id: "H2", event_type: "FVG_TOUCH", time: "2026-12-11T04:05:00.000Z" },
+    { event_id: "H3", event_type: "BULLISH_CHOCH", time: "2026-12-11T04:10:00.000Z" },
+  ];
+  const holdout = validateProvisionalPattern(provisional[0], holdoutSlice);
+  assert.ok(holdout.holdout_matches >= 1);
+  assert.equal(holdout.review_status, "PROVISIONAL", "Holdout validation must NEVER auto-promote PROVISIONAL patterns");
+});
+
+test("Layer 11D: E22 alert ledger/pause, E25 version compare, E26 signed export bundle & Phase 15 cleanup guard", () => {
+  const bars = makeBars(45, 52000);
+  const cfg = loadConfig();
+  const cmp = runReplayVersionComparison(bars, cfg, {
+    ...cfg,
+    version: `${cfg.version}-alt`,
+    sweep_followup_bars: cfg.sweep_followup_bars + 2,
+  });
+  assert.ok(cmp.version_a !== cmp.version_b && cmp.bars_count === 45);
+
+  const prevPaused = store.alertsPaused;
+  store.setAlertsPaused(true);
+  assert.equal(store.alertsPaused, true);
+  db.recordAlertAttempt({
+    alert_id: `TEST_ALERT_${Date.now()}`,
+    signal_id: "TEST_SIG_1",
+    channel: "TELEGRAM",
+    state: "SUPPRESSED_DUPLICATE",
+    created_at: new Date().toISOString(),
+    detail: "Automated test entry",
+  });
+  const ledger = db.loadAlertLedger(10);
+  assert.ok(ledger.some((r) => r.signal_id === "TEST_SIG_1"));
+  store.setAlertsPaused(prevPaused);
+
+  const manifest = store.exportDatasetBundle("BANKNIFTY", "5m");
+  assert.ok(manifest.sha256 && fs.existsSync(manifest.bundle_path) && fs.existsSync(manifest.manifest_path));
+  fs.rmSync(manifest.bundle_path, { force: true });
+  fs.rmSync(manifest.manifest_path, { force: true });
+
+  // Phase 15 non-destructive cleanup guard must refuse without --confirm
+  const cleanupRun = spawnSync("node", ["scripts/bnf-ops.mjs", "cleanup"], {
+    cwd: process.cwd(),
+    encoding: "utf-8",
+  });
+  assert.notEqual(cleanupRun.status, 0, "cleanup without --confirm must refuse with non-zero exit code");
+});
+

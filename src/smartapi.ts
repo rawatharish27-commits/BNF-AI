@@ -941,10 +941,50 @@ async function pollRestQuoteSnapshot(): Promise<number> {
   return totalReceived;
 }
 
-export async function sendTelegramAlert(message: string): Promise<{ status: string; error?: string }> {
+export async function sendTelegramAlert(
+  message: string,
+  signalId = "MANUAL"
+): Promise<{ status: string; error?: string }> {
+  const nowIso = new Date().toISOString();
+  const alertId = `${signalId}_${Date.now()}`;
+  if (store.alertsPaused) {
+    db.recordAlertAttempt({
+      alert_id: alertId,
+      signal_id: signalId,
+      channel: "TELEGRAM",
+      state: "SUPPRESSED_DUPLICATE",
+      created_at: nowIso,
+      detail: "Suppressed because alerts are paused by operator",
+    });
+    return { status: "PAUSED", error: "Alerts are currently paused by operator." };
+  }
+  if (
+    signalId !== "MANUAL" &&
+    db.loadAlertLedger(50).some((r) => r.signal_id === signalId && r.state === "SENT")
+  ) {
+    db.recordAlertAttempt({
+      alert_id: alertId,
+      signal_id: signalId,
+      channel: "TELEGRAM",
+      state: "SUPPRESSED_DUPLICATE",
+      created_at: nowIso,
+      detail: `Deduplicated alert for signal ${signalId}`,
+    });
+    return { status: "SUPPRESSED_DUPLICATE" };
+  }
   const token = store.getCred("BNF_TELEGRAM_BOT_TOKEN");
   const chatId = store.getCred("BNF_TELEGRAM_CHAT_ID");
   if (!token || !chatId) return { status: "NOT_CONFIGURED" };
+
+  db.recordAlertAttempt({
+    alert_id: alertId,
+    signal_id: signalId,
+    channel: "TELEGRAM",
+    state: "PENDING",
+    created_at: nowIso,
+    detail: `Dispatching alert (${signalId})`,
+  });
+
   try {
     const resp = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: "POST",
@@ -952,9 +992,37 @@ export async function sendTelegramAlert(message: string): Promise<{ status: stri
       body: new URLSearchParams({ chat_id: chatId, text: message }),
     });
     const obj = (await resp.json()) as Record<string, unknown>;
-    return { status: obj?.ok === true ? "SENT" : "FAILED" };
+    const ok = obj?.ok === true;
+    const finalState = ok ? "SENT" : "FAILED";
+    db.recordAlertAttempt({
+      alert_id: alertId,
+      signal_id: signalId,
+      channel: "TELEGRAM",
+      state: finalState,
+      created_at: new Date().toISOString(),
+      detail: ok ? "Delivered to Telegram" : String(obj?.description || "Telegram API error"),
+    });
+    store.recordLifecycleTransition(
+      "ALERT",
+      signalId,
+      "PENDING",
+      finalState,
+      ok ? "Telegram alert delivered" : "Telegram delivery failed",
+      nowIso
+    );
+    return { status: finalState };
   } catch (err) {
-    return { status: "FAILED", error: err instanceof Error ? err.message : "Error" };
+    const errMsg = err instanceof Error ? err.message : "Error";
+    db.recordAlertAttempt({
+      alert_id: alertId,
+      signal_id: signalId,
+      channel: "TELEGRAM",
+      state: "FAILED",
+      created_at: new Date().toISOString(),
+      detail: errMsg,
+    });
+    store.recordLifecycleTransition("ALERT", signalId, "PENDING", "FAILED", errMsg, nowIso);
+    return { status: "FAILED", error: errMsg };
   }
 }
 
@@ -980,7 +1048,7 @@ async function runLiveAnalysisCycle() {
         `Exit: ₹${Number(s.exit_price || 0).toFixed(2)}\n` +
         `PnL: ${Number(s.pnl_points || 0) >= 0 ? "+" : ""}${Number(s.pnl_points || 0).toFixed(2)} pts\n` +
         `⚠️ Research tracker · no broker execution.`;
-      await sendTelegramAlert(msg);
+      await sendTelegramAlert(msg, `${s.signal_id}:${ev.event}`);
     }
   }
 
@@ -1017,7 +1085,7 @@ async function runLiveAnalysisCycle() {
 
         let tgState = "NOT_CONFIGURED";
         if (store.telegramConfigured()) {
-          const sent = await sendTelegramAlert(msg);
+          const sent = await sendTelegramAlert(msg, sigId);
           tgState = sent.status;
           alertStatus = sent.status;
         } else {
@@ -1404,6 +1472,7 @@ async function syncSpotHistoryInternal(): Promise<number> {
         store.setMtfHistory(instrument, "15m", resampleBars(rows5m, 15));
         store.setMtfHistory(instrument, "30m", resampleBars(rows5m, 30));
         store.setMtfHistory(instrument, "1h", resampleBars(rows5m, 60));
+        store.setMtfHistory(instrument, "4h", resampleBars(rows5m, 240));
 
         if (sym === "BANKNIFTY") {
           primaryCount = rows5m.length;
@@ -1476,7 +1545,7 @@ async function syncSpotHistoryInternal(): Promise<number> {
   const latest = store.historyPayload?.candles[store.historyPayload.candles.length - 1]?.timestamp || null;
   store.historyStatus = {
     state: "READY",
-    message: "Multi-timeframe candles (3m, 5m, 15m, 30m, 1h, 1D, 1W) loaded for BANKNIFTY & NIFTY.",
+    message: "Multi-timeframe candles (1m, 3m, 5m, 15m, 30m, 1h, 4h, 1D, 1W) loaded for BANKNIFTY & NIFTY.",
     stage: "complete",
     candle_count: primaryCount || store.historyPayload?.candles.length || 0,
     latest_candle: latest,
@@ -1524,6 +1593,7 @@ async function bootstrapFuturesHistoryInternal(): Promise<void> {
         store.setMtfHistory(meta.instrument, "15m", resampleBars(rows, 15));
         store.setMtfHistory(meta.instrument, "30m", resampleBars(rows, 30));
         store.setMtfHistory(meta.instrument, "1h", resampleBars(rows, 60));
+        store.setMtfHistory(meta.instrument, "4h", resampleBars(rows, 240));
         if (sym === "BANKNIFTY") {
           store.futuresHistoryCandles = rows.slice(-400);
           db.setKv("futures_history_candles", store.futuresHistoryCandles);

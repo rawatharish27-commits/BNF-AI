@@ -786,7 +786,7 @@
           <div class="card-head">
             <div>
               <div class="card-title">Interactive Multi-Timeframe SMC &amp; Price Action Chart</div>
-              <div class="card-sub">Isolated Spot &amp; Futures candles across 3m, 5m, 15m, 30m, 1h, 1D, and 1W with live swings, sweeps, FVG/OB zones &amp; R:R levels.</div>
+              <div class="card-sub">Isolated Spot &amp; Futures candles across 1m, 3m, 5m, 15m, 30m, 1h, 4h, 1D, and 1W with live swings, sweeps, FVG/OB zones &amp; R:R levels.</div>
             </div>
             <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
               <span class="tag" id="bias-tag-smc">--</span>
@@ -795,11 +795,13 @@
                 <button class="seg-btn" data-asset="FUTURES">FUTURES</button>
               </div>
               <div class="seg-group" id="chart-tf-seg">
+                <button class="seg-btn" data-tf="1m">1m</button>
                 <button class="seg-btn" data-tf="3m">3m</button>
                 <button class="seg-btn active" data-tf="5m">5m</button>
                 <button class="seg-btn" data-tf="15m">15m</button>
                 <button class="seg-btn" data-tf="30m">30m</button>
                 <button class="seg-btn" data-tf="1h">1h</button>
+                <button class="seg-btn" data-tf="4h">4h</button>
                 <button class="seg-btn" data-tf="1D">1D</button>
                 <button class="seg-btn" data-tf="1W">1W</button>
               </div>
@@ -1300,7 +1302,99 @@
         <div class="grid g-2">
           <div class="card">
             <div class="card-head">
-              <div><div class="card-title">E27 Scenario Registry (10 Families + 6 Visual Observations)</div><div class="card-sub">Versioned scenario definitions &amp; screenshot-derived observations (never treated as verified fills)</div></div>
+              <div><div class="card-title">E01 Stream Capability Matrix &amp; Quarantine</div><div class="card-sub">Supported vs unavailable fields per contract; malformed rows quarantined cleanly</div></div>
+              <span class="tag tag-info" id="sc-quarantine-badge">Quarantined: 0</span>
+            </div>
+            <div class="table-wrap" style="max-height:220px;overflow-y:auto;">
+              <table>
+                <thead><tr><th>Stream</th><th>Status</th><th>Evidence</th><th>Unavailable / Limitations</th></tr></thead>
+                <tbody id="sc-capability-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">E03 Bar Completeness, Auction IB &amp; Options Risk</div><div class="card-sub">Confirmed vs forming bars, late revisions, Initial Balance, Dev POC &amp; Greeks risk</div></div>
+              <span class="tag tag-info" id="sc-expected-move-badge">Exp Move: --</span>
+            </div>
+            <div class="grid g-2" id="sc-completeness-grid" style="gap:8px;"></div>
+            <div id="sc-auction-risk-box" style="margin-top:10px;font-size:11px;color:var(--text-secondary);"></div>
+          </div>
+        </div>
+
+        <div class="grid g-2">
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">E04 Liquidity Levels &amp; E05 Depth Resiliency</div><div class="card-sub">EQH/EQL/BSL/SSL/PDH/PDL state &amp; Mode 3 replenishment/withdrawal metrics</div></div>
+              <span class="tag" id="sc-resiliency-badge">--</span>
+            </div>
+            <div class="table-wrap" style="max-height:220px;overflow-y:auto;">
+              <table>
+                <thead><tr><th>Type</th><th>Price</th><th>Touches</th><th>State</th><th>Bar Time</th></tr></thead>
+                <tbody id="sc-liquidity-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">E13 Market Impact &amp; E19 Behaviour Hypotheses</div><div class="card-sub">Non-causal descriptive windows &amp; separated hypothesis labels</div></div>
+            </div>
+            <div class="table-wrap" style="max-height:220px;overflow-y:auto;">
+              <table>
+                <thead><tr><th>Engine / ID</th><th>Direction / Window</th><th>Metric / Evidence</th><th>Class</th></tr></thead>
+                <tbody id="sc-impact-behaviour-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid g-2">
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">E23 5-Timestamp Candle &amp; Event Attribution</div><div class="card-sub">Links every derived label to source candle IDs and event/receive/detect/record/confirm times</div></div>
+            </div>
+            <div class="table-wrap" style="max-height:220px;overflow-y:auto;">
+              <table>
+                <thead><tr><th>Label</th><th>Source Candle(s)</th><th>Event Time</th><th>Confirm Time</th></tr></thead>
+                <tbody id="sc-attribution-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">E22 Alert Lifecycle Ledger &amp; Controls</div><div class="card-sub">Deduplicated Telegram delivery log with operator Pause/Resume toggle</div></div>
+              <button class="btn btn-warn" id="btn-toggle-alerts-pause">Pause Alerts</button>
+            </div>
+            <div class="table-wrap" style="max-height:220px;overflow-y:auto;">
+              <table>
+                <thead><tr><th>Signal ID</th><th>State</th><th>Time</th><th>Detail</th></tr></thead>
+                <tbody id="sc-alert-ledger-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid g-2">
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">E27 Scenario Registry (96 Canonical IDs + 6 Visual Observations)</div><div class="card-sub">Versioned scenario definitions &amp; screenshot-derived observations (never treated as verified fills)</div></div>
+              <select id="sc-family-filter" class="btn" style="padding:4px 8px;font-size:11px;">
+                <option value="ALL">ALL FAMILIES</option>
+                <option value="TREND">A · TREND</option>
+                <option value="LIQUIDITY">B · LIQUIDITY</option>
+                <option value="REVERSAL">C · REVERSAL</option>
+                <option value="CONTINUATION">D · CONTINUATION</option>
+                <option value="RANGE_AUCTION">E · RANGE/AUCTION</option>
+                <option value="DISPLACEMENT">F · DISPLACEMENT</option>
+                <option value="FLOW_POSITIONING">G · FLOW/POS</option>
+                <option value="OPTIONS_VOLATILITY">H · OPTIONS/VOL</option>
+                <option value="INTERMARKET_SESSION">I · INTERMARKET</option>
+                <option value="FAILURE_SPECIAL">J · FAILURE/SPECIAL</option>
+                <option value="VISUAL">VIS · SCREENSHOTS</option>
+              </select>
             </div>
             <div class="table-wrap" style="max-height:260px;overflow-y:auto;">
               <table>
@@ -1312,8 +1406,11 @@
 
           <div class="card">
             <div class="card-head">
-              <div><div class="card-title">Phase 15 System Resources, Backup &amp; Redacted Audit Logs</div><div class="card-sub">Measured RAM/CPU, SQLite WAL integrity, timestamped backup &amp; secret-redacted logs</div></div>
-              <button class="btn btn-primary" id="btn-create-backup">Backup SQLite</button>
+              <div><div class="card-title">Phase 15 System Resources, Backup, Export &amp; Logs</div><div class="card-sub">Measured RAM/CPU/disk watermarks, SQLite integrity, replay bundle export &amp; redacted logs</div></div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button class="btn btn-info" id="btn-export-bundle">Export Replay Bundle</button>
+                <button class="btn btn-primary" id="btn-create-backup">Backup SQLite</button>
+              </div>
             </div>
             <div class="grid g-2" id="sc-resources-grid" style="gap:8px;margin-bottom:10px;"></div>
             <div id="sc-logs-box" class="pre-box" style="max-height:170px;overflow-y:auto;">--</div>
@@ -2839,6 +2936,13 @@
         "Run2 SHA-256 : " + rep.run2_hash
       );
     }
+    var verCmp = state.replayData && state.replayData.version_comparison;
+    if (verCmp) {
+      summaryLines.push(
+        "Version Cmp  : " + verCmp.version_a + " vs " + verCmp.version_b,
+        "Cmp Delta    : " + verCmp.diff_summary
+      );
+    }
     el("sc-replay-summary").textContent = summaryLines.join("\n");
 
     // E30 Provisional Discoveries + E32 Regime Transitions
@@ -2884,9 +2988,100 @@
         + " · Costs=" + fmtNum(pv.assumptions.spread_points, 1) + " spread + " + fmtNum(pv.assumptions.slippage_points, 1) + " slip + " + fmtNum(pv.assumptions.fee_points_roundtrip, 1) + " fee + " + pv.assumptions.latency_bars + " latency bar(s).";
     }
 
-    // E27 Scenario Registry
+    // E01 Capability Matrix & Quarantine
+    var caps = Array.isArray(sc.capability_matrix) ? sc.capability_matrix : [];
+    var qCount = (sc.quarantine && sc.quarantine.count) || 0;
+    if (el("sc-quarantine-badge")) el("sc-quarantine-badge").textContent = "Quarantined: " + qCount;
+    if (el("sc-capability-tbody")) {
+      el("sc-capability-tbody").innerHTML = caps.map(function (c) {
+        return '<tr>'
+          + '<td class="mono"><strong>' + esc(c.stream) + '</strong></td>'
+          + '<td><span class="tag ' + tagClassForTrend(c.available ? "PASS" : "UNKNOWN") + '">' + (c.available ? "AVAILABLE" : "MISSING") + '</span></td>'
+          + '<td><span class="tag tag-info">' + esc(c.evidence_class) + '</span></td>'
+          + '<td style="font-size:11px;color:var(--text-secondary);">Unavail: ' + esc((c.unavailable_fields || []).join(", ") || "None") + '<br/><span style="color:var(--text-muted);">' + esc(c.limitation) + '</span></td>'
+          + '</tr>';
+      }).join("");
+    }
+
+    // E03 Completeness, Auction Context & Options Risk
+    var compsBar = Array.isArray(sc.bar_completeness) ? sc.bar_completeness : [];
+    var em = sc.expected_move || {};
+    if (el("sc-expected-move-badge")) {
+      el("sc-expected-move-badge").textContent = em.pts != null ? ("Exp Move: ±" + fmtNum(em.pts, 0) + " pts (" + fmtNum(em.pct, 2) + "%)") : "Exp Move: UNKNOWN";
+    }
+    if (el("sc-completeness-grid")) {
+      el("sc-completeness-grid").innerHTML = compsBar.map(function (bc) {
+        return '<div class="plan-cell">'
+          + '<div class="plan-cell-lbl">' + esc(bc.asset_class + " · " + bc.timeframe) + ' BAR INTEGRITY</div>'
+          + '<div class="mono" style="font-size:12px;font-weight:600;">Confirmed ' + bc.confirmed_closed_bars + ' · Forming ' + bc.forming_bars + ' · Rev ' + bc.late_revisions + '</div>'
+          + '<div style="font-size:10px;color:var(--text-muted);">Last Confirmed: ' + fmtIstFull(bc.last_confirmed_time) + '</div>'
+          + '</div>';
+      }).join("");
+    }
+    if (el("sc-auction-risk-box")) {
+      var ac = sc.auction_context || {};
+      var ib = ac.initial_balance || {};
+      var dp = ac.developing_poc || {};
+      var fa = ac.failed_auction || {};
+      var opr = sc.options_risk || {};
+      el("sc-auction-risk-box").innerHTML =
+        '<div><strong>Initial Balance (09:15–10:15):</strong> Low ' + fmtNum(ib.ib_low, 1) + ' – High ' + fmtNum(ib.ib_high, 1)
+        + ' · <strong>Dev POC:</strong> ' + fmtNum(dp.current, 1) + ' (prior ' + fmtNum(dp.prior_half, 1) + ') · <strong>Auction:</strong> ' + esc(fa.detail || "--") + '</div>'
+        + '<div style="margin-top:4px;"><strong>Options Risk:</strong> Expiry ' + esc(opr.expiry || "--") + ' (' + (opr.expiry_proximity_days != null ? opr.expiry_proximity_days + "d" : "--") + ')'
+        + ' · BE CE ' + fmtNum(opr.atm_breakeven_ce, 1) + ' / PE ' + fmtNum(opr.atm_breakeven_pe, 1)
+        + ' · IV Crush Risk: <strong>' + esc(opr.iv_crush_risk || "UNKNOWN") + '</strong> · ' + esc(opr.gamma_delta_exposure || "--") + '</div>';
+    }
+
+    // E04 Liquidity Levels & E05 Depth Resiliency
+    var resSum = sc.depth_resiliency || {};
+    if (el("sc-resiliency-badge")) {
+      el("sc-resiliency-badge").textContent = resSum.state === "AVAILABLE"
+        ? ("Depth Replenish " + resSum.replenishment_events + " / Withdraw " + resSum.withdrawal_events)
+        : "DISABLED_MISSING_DEPTH";
+      el("sc-resiliency-badge").className = "tag " + (resSum.state === "AVAILABLE" ? "tag-bull" : "tag-warn");
+    }
+    var liqs = Array.isArray(sc.liquidity_levels) ? sc.liquidity_levels : [];
+    if (el("sc-liquidity-tbody")) {
+      el("sc-liquidity-tbody").innerHTML = liqs.slice().reverse().map(function (lv) {
+        return '<tr><td class="mono"><strong>' + esc(lv.liquidity_type) + '</strong></td><td class="tr-num">' + fmtNum(lv.price, 2) + '</td><td class="mono">' + lv.touches + '</td><td><span class="tag tag-info">' + esc(lv.state) + '</span></td><td class="mono">' + fmtIstFull(lv.source_bar_time) + '</td></tr>';
+      }).join("") || '<tr><td colspan="5" style="color:var(--text-muted);">No liquidity level objects derived yet.</td></tr>';
+    }
+
+    // E13 Market Impact & E19 Behaviour Hypotheses
+    var impacts = Array.isArray(sc.market_impact) ? sc.market_impact : [];
+    var hyps = Array.isArray(sc.behaviour_hypotheses) ? sc.behaviour_hypotheses : [];
+    if (el("sc-impact-behaviour-tbody")) {
+      var ibRows = hyps.map(function (h) {
+        return '<tr><td class="mono">' + esc(h.hypothesis_type) + '</td><td><span class="tag ' + tagClassForTrend(h.direction) + '">' + esc(h.direction) + '</span></td><td style="font-size:11px;">' + esc((h.observable_evidence || []).join("; ")) + '</td><td><span class="tag tag-warn">HYPOTHESIS</span></td></tr>';
+      }).concat(impacts.slice(-5).reverse().map(function (m) {
+        return '<tr><td class="mono">E13_IMPACT</td><td class="mono">' + fmtIst(m.window_end) + '</td><td style="font-size:11px;">Δ ' + fmtNum(m.price_change_pts, 1) + ' pts / ' + m.total_volume + ' vol (non-causal)</td><td><span class="tag tag-info">DERIVED</span></td></tr>';
+      }));
+      el("sc-impact-behaviour-tbody").innerHTML = ibRows.join("") || '<tr><td colspan="4" style="color:var(--text-muted);">No impact/behaviour records yet.</td></tr>';
+    }
+
+    // E23 Candle Attribution & E22 Alert Ledger
+    var attrs = Array.isArray(sc.candle_attributions) ? sc.candle_attributions : [];
+    if (el("sc-attribution-tbody")) {
+      el("sc-attribution-tbody").innerHTML = attrs.slice(-12).reverse().map(function (a) {
+        return '<tr><td class="mono">' + esc(a.label_value) + '</td><td class="mono" style="font-size:10px;">' + esc((a.source_candle_ids || []).join(", ")) + '</td><td class="mono">' + fmtIstFull(a.event_time) + '</td><td class="mono">' + fmtIstFull(a.confirmation_time) + '</td></tr>';
+      }).join("") || '<tr><td colspan="4" style="color:var(--text-muted);">No attribution records yet.</td></tr>';
+    }
+    var alerts = Array.isArray(sc.alert_ledger) ? sc.alert_ledger : [];
+    if (el("btn-toggle-alerts-pause")) {
+      el("btn-toggle-alerts-pause").textContent = sc.alerts_paused ? "Resume Alerts" : "Pause Alerts";
+      el("btn-toggle-alerts-pause").className = "btn " + (sc.alerts_paused ? "btn-primary" : "btn-warn");
+    }
+    if (el("sc-alert-ledger-tbody")) {
+      el("sc-alert-ledger-tbody").innerHTML = alerts.slice(0, 15).map(function (al) {
+        return '<tr><td class="mono">' + esc(al.signal_id) + '</td><td><span class="tag ' + tagClassForTrend(al.state === "SENT" ? "PASS" : "WARN") + '">' + esc(al.state) + '</span></td><td class="mono">' + fmtIstFull(al.created_at) + '</td><td style="font-size:11px;color:var(--text-secondary);">' + esc(al.detail) + '</td></tr>';
+      }).join("") || '<tr><td colspan="4" style="color:var(--text-muted);">No Telegram alert deliveries logged yet.</td></tr>';
+    }
+
+    // E27 Scenario Registry (with family filter)
     var cat = Array.isArray(sc.scenario_catalogue) ? sc.scenario_catalogue : [];
-    el("sc-catalogue-tbody").innerHTML = cat.map(function (d) {
+    var famFilter = el("sc-family-filter") ? el("sc-family-filter").value : "ALL";
+    var filteredCat = famFilter === "ALL" ? cat : cat.filter(function (d) { return d.family === famFilter; });
+    el("sc-catalogue-tbody").innerHTML = filteredCat.map(function (d) {
       return '<tr>'
         + '<td class="mono"><strong>' + esc(d.scenario_id) + '</strong></td>'
         + '<td class="mono">' + esc(d.family) + '</td>'
@@ -2899,11 +3094,13 @@
     // Phase 15 System Resources & Logs
     var res = state.resourcesData;
     if (res) {
+      var wm = res.watermarks || {};
+      var qb = res.queue_bounds || {};
       el("sc-resources-grid").innerHTML = [
-        { lbl: "Memory RSS / Heap", val: res.memory_mb.rss + " MB / " + res.memory_mb.heap_used + " MB" },
-        { lbl: "CPU User / Sys", val: res.cpu_ms.user + "ms / " + res.cpu_ms.system + "ms" },
-        { lbl: "SQLite Integrity", val: (res.sqlite_integrity.ok ? "OK" : "ERROR") + " (" + Math.round((res.sqlite_integrity.size_bytes || 0) / 1024) + " KB)" },
-        { lbl: "Node / Platform", val: res.node_version + " · " + res.platform + "/" + res.arch }
+        { lbl: "Memory RSS / Heap", val: res.memory_mb.rss + " MB / " + res.memory_mb.heap_used + " MB (" + (wm.status || "OK") + ")" },
+        { lbl: "Disk Used / SQLite", val: (wm.disk_used_mb != null ? wm.disk_used_mb + " MB" : "--") + " · " + (res.sqlite_integrity.ok ? "OK" : "ERR") },
+        { lbl: "Bounded Queues", val: "Raw " + ((qb.raw_events && qb.raw_events.count) || 0) + "/" + ((qb.raw_events && qb.raw_events.limit) || 15000) + " · Qrt " + (res.quarantined_count || 0) },
+        { lbl: "Node / Revisions", val: res.node_version + " · Rev " + (res.late_bar_revisions || 0) }
       ].map(function (x) {
         return '<div class="plan-cell"><div class="plan-cell-lbl">' + x.lbl + '</div><div class="mono" style="font-size:11px;font-weight:600;">' + esc(x.val) + '</div></div>';
       }).join("");
@@ -3169,6 +3366,40 @@
         await loadScenarioData();
         showNotice("SQLite backup created (" + Math.round((b.size_bytes || 0) / 1024) + " KB).", "ok");
       } catch (err) { showNotice(err.message, "err"); }
+    });
+  }
+
+  if (el("btn-export-bundle")) {
+    el("btn-export-bundle").addEventListener("click", async function () {
+      try {
+        var man = await api("/exports/bundle", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ underlying: state.sym, tf: state.tf })
+        });
+        showNotice("Replay bundle exported: " + man.bundle_file + " (SHA256 " + String(man.sha256 || "").slice(0, 12) + ")", "ok");
+      } catch (err) { showNotice(err.message, "err"); }
+    });
+  }
+
+  if (el("btn-toggle-alerts-pause")) {
+    el("btn-toggle-alerts-pause").addEventListener("click", async function () {
+      try {
+        var curPaused = Boolean(state.scenariosData && state.scenariosData.alerts_paused);
+        var resp = await api("/alerts/pause", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ paused: !curPaused })
+        });
+        await loadScenarioData();
+        showNotice(resp.paused ? "Telegram alerts paused by operator." : "Telegram alerts resumed.", "info");
+      } catch (err) { showNotice(err.message, "err"); }
+    });
+  }
+
+  if (el("sc-family-filter")) {
+    el("sc-family-filter").addEventListener("change", function () {
+      renderScenariosView();
     });
   }
 

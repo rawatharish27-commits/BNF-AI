@@ -69,7 +69,7 @@ function parseUnderlying(value: unknown): UnderlyingSymbol {
 }
 
 function parseTimeframe(value: unknown): TimeframeKey {
-  const valid: TimeframeKey[] = ["3m", "5m", "15m", "30m", "1h", "1D", "1W"];
+  const valid: TimeframeKey[] = ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1D", "1W"];
   const raw = String(value || "5m") as TimeframeKey;
   return valid.includes(raw) ? raw : "5m";
 }
@@ -97,7 +97,7 @@ app.get("/health", (_req, res) => {
     sqlite_integrity: integrity,
     database_counts: dbHealth.counts || null,
     indices: ["BANKNIFTY", "NIFTY"],
-    timeframes: ["3m", "5m", "15m", "30m", "1h", "1D", "1W"],
+    timeframes: ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1D", "1W"],
     signal_analytics: store.getSignalAnalytics().analytics,
     market_stream: store.streamStatus.state === "NOT_CONFIGURED" ? null : store.streamStatus,
     order_execution: false,
@@ -213,10 +213,43 @@ app.post("/alerts/send-summary", async (req, res) => {
   }
   lines.push(`Note: ${decision.rationale}`, `⚠️ Research alert only; no broker order.`);
   const delivery = await sendTelegramAlert(lines.join("\n"));
+  if (delivery.status === "PAUSED") {
+    return res.status(409).json({ detail: delivery.error || "Telegram alerts are paused by operator." });
+  }
   if (delivery.status !== "SENT") {
     return res.status(502).json({ detail: delivery.error || "Telegram delivery failed." });
   }
   return res.json({ status: "SENT", underlying: sym });
+});
+
+app.post("/alerts/pause", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  const paused = Boolean(req.body?.paused);
+  store.setAlertsPaused(paused);
+  res.json({ ok: true, paused: store.alertsPaused });
+});
+
+app.get("/alerts/ledger", (_req, res) => {
+  res.json({
+    paused: store.alertsPaused,
+    records: db.loadAlertLedger(50),
+  });
+});
+
+app.post("/exports/bundle", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  try {
+    const sym = parseUnderlying(req.body?.underlying ?? req.query.underlying);
+    const tf = parseTimeframe(req.body?.tf ?? req.query.tf);
+    const manifest = store.exportDatasetBundle(sym, tf);
+    res.json(manifest);
+  } catch (err) {
+    res.status(500).json({ detail: err instanceof Error ? err.message : "Export bundle failed." });
+  }
+});
+
+app.get("/exports/list", (_req, res) => {
+  res.json({ bundles: store.listExportBundles() });
 });
 
 app.get("/research", (_req, res) => {
@@ -285,7 +318,8 @@ app.get("/scenarios/paper-eval", (req, res) => {
   const sym = parseUnderlying(req.query.underlying);
   const tf = parseTimeframe(req.query.tf);
   const variant = parseVariant(req.query.variant);
-  res.json(store.getPaperSimulation(sym, tf, variant));
+  const includeCompare = req.query.compare === "1" || req.query.compare === "true";
+  res.json(store.getPaperSimulation(sym, tf, variant, includeCompare));
 });
 
 app.get("/scenarios/replay", (req, res) => {

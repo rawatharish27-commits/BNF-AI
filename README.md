@@ -1,324 +1,111 @@
-## Permanent one-click deployment (Termux)
+# BNF-AI — Read-Only Market Research & Scenario Intelligence Terminal
 
-Extract this project once into one stable folder. Keep using that same folder; do not
-extract a new project for routine fixes. Put CSV inputs in `data/import/`.
+A modular, SQLite-first (`node:sqlite` WAL), deterministic **NIFTY & BANKNIFTY F&O market-research, event-intelligence, and paper-simulation** platform built strictly according to:
+- `BNF_AI_NIFTY_BANKNIFTY_FO_Analysis_Checklist_dc9bea13.pdf` (Sections 1–14)
+- `BNF_Agent_Final_System_Architecture_and_Implementation_Plan_de6c3f57.pdf` (E00–E26, P1–P5)
+- `BNF_AI_Master_Development_Blueprint_8dc3c1e0.pdf` (Phases 0–15, E27–E36, Scenarios A01–J12 & 6 Visual Observations)
 
-From the project folder, run:
+> **Non-Negotiable Boundaries**:
+> - **Read-Only Research Only**: Zero broker order-placement APIs, live execution, or trade-control UI (`order_execution: false`).
+> - **Stream Isolation**: Spot Index, Futures Contract, and Options Contracts maintain separate IDs, schemas, OHLC bars, and provenance. Spot never inherits Futures volume, bid/ask, depth, or OI.
+> - **Evidence Taxonomy**: `OBSERVED`, `DERIVED`, `PROXY`, `HYPOTHESIS`, and `UNKNOWN` remain strictly separated. Missing/stale data stays `UNKNOWN` and blocks dependent analytics instead of fabricating synthetic values.
+> - **Priority Separation**: Original implementation priorities **P1–P5** (`P1 Data -> P2 OI/Greeks/IV -> P3 Structure/Liquidity -> P4 Order Flow -> P5 Intermarket/Volatility/Risk`) are separate from the 6-pillar research verdict display.
 
-```bash
-bash ONE-CLICK.sh
-```
+---
 
-The launcher creates `.venv` only when missing, installs dependencies into that
-environment, backs up the existing database before schema initialization, validates
-`config/research.json`, initializes/verifies SQLite, runs tests and engine checks,
-processes one unambiguous CSV if present, starts the local API, and opens the dashboard
-when Termux:API is installed. With no CSV it starts using the existing database; it
-never creates synthetic market data. It preserves `data/research.sqlite`, `data/import/`,
-`exports/`, and `backups/`; it does not wipe or recreate them.
+## Master Blueprint Implementation TODO Tracker
 
-For setup and tests only (no pipeline run):
+### Phase 0 & Phase 1 — Requirements Freeze & Repository Audit
+- [x] `P0-01` Requirements traceability matrix mapping Checklist §1–14, E00–E26, E27–E36, Lifecycles (`docs/REQUIREMENTS_TRACEABILITY.md`)
+- [x] `P0-02` Explicit `OPEN_DECISIONS.md` register covering all 14 uncalibrated numeric/source items (`docs/OPEN_DECISIONS.md`)
+- [x] `P1-01` Baseline repository audit (`docs/BASELINE_AUDIT.md`) & additive `CHANGELOG.md` (`v2.7.0`)
+- [x] `P1-02` Updated `README.md` with TypeScript/Node architecture & live Blueprint TODO tracker
 
-```bash
-bash deployment/termux/install.sh
-```
+### Phase 2 — Lightweight Foundation
+- [x] `P2-01` Validated config loader with SHA-256 versioning (`loadConfig`, `config_versions` SQLite table)
+- [x] `P2-02` Secret-redacted, bounded, rotating structured logs (`src/logger.ts`, `logs/bnf_terminal.log`)
+- [x] `P2-03` SQLite WAL storage + additive Blueprint tables (`lifecycle_transitions`, `scenario_cases`, `outcome_attributions`)
+- [x] `P2-04` Backup (`VACUUM INTO` + SHA-256 manifest), validated restore (`PRAGMA integrity_check` + `.bak`), `/health` & `/system/*`
+- [x] `P2-05` Graceful shutdown (`SIGINT`/`SIGTERM` flushing SQLite WAL & closing SmartAPI WebSocket)
+- [x] `P2-06` Bounded queue limits + disk/memory watermark monitoring exposed in `/system/resources`
 
-For a later run, use the same `bash ONE-CLICK.sh` command. Send the complete error
-output if it fails; apply fixes to this same project directory. The project does not
-self-update from a remote server because no source repository/deployment endpoint is
-configured.
+### Phase 3–6 — Core Data Foundation (`E00–E03`)
+- [x] `P3-01` `E00` Instrument Registry: Spot/Futures/Options identity isolation, expiry & rollover checks, wrong-contract rejection
+- [x] `P4-01` `E01` Dedicated quarantine store (`quarantined_records` table/buffer) for malformed records + per-stream capability matrix
+- [x] `P5-01` `E02` Data Quality Gate: independent quote/depth age, gaps, duplicates, out-of-order, invalid OHLC, skew, Spot contamination check, dependency blocking
+- [x] `P6-01` `E03` Independent Spot & Futures bars including **`1m` and `4h`** alongside `3m/5m/15m/30m/1h/1D/1W`, with `FORMING | CONFIRMED_CLOSED` completeness flag, `source_event_ranges`, and late-arrival `BarRevisionEvent`
 
-# BNF-AI · BNF Agent 2.6
+### Phase 7 — Price, Liquidity & Auction (`E04–E10`)
+- [x] `P7-01` `E04` Separate `LiquidityLevel` objects (`ACTIVE | INTERACTED | CONSUMED | EXPIRED | INVALID`) distinct from Sweep events
+- [x] `P7-02` `E05` Displayed depth concentration + replenishment, withdrawal, persistence & recovery tracking (strictly disabled if depth missing)
+- [x] `P7-03` `E06` 7-stage Sweep lifecycle (`CANDIDATE -> BREACH_OBSERVED -> RECLAIM_OR_REJECTION -> RESOLVED | FAILED | EXPIRED | UNRESOLVED`)
+- [x] `P7-04` `E07` Confirmed pivot HH/HL/LH/LL, BOS/CHoCH & protected swing tracking (delayed confirmation, zero lookahead)
+- [x] `P7-05` `E08` Separate FVG and OB lifecycle objects with source candle IDs and persisted `lifecycle_transitions`
+- [x] `P7-06` `E09` Displacement (`>1.5x ATR20` starter default) & price progression vs activity/volatility
+- [x] `P7-07` `E10` Auction Context with POC/VAH/VAL/HVN/LVN, **Developing POC**, **Initial Balance (IB 09:15–10:15 IST)** & **Failed Auction** hypothesis (`PROXY` labeled)
 
-A modular, local-first **market-data research and event-intelligence** application.
-It implements the 27-engine architecture as independent, testable modules and a
-shared research pipeline. An optional Angel One connection supplies read-only
-market data; a separate rule-based SMC evaluator can send conditional futures
-alerts. It never places broker orders, and options alerts remain blocked without
-a trusted volatility/model input.
+### Phase 8 — Flow, Positioning & Context (`E11–E18`)
+- [x] `P8-01` `E11` Futures Order Flow with explicit trade-side method (`SOURCE_PROVIDED | DERIVED | PROXY | UNKNOWN`)
+- [x] `P8-02` `E12` Microstructure (spread, bid/ask quote imbalance, depth availability check)
+- [x] `P8-03` `E13` Descriptive Market Impact records (`activity vs price progression` per window, explicitly non-causal)
+- [x] `P8-04` `E14` Volatility & Regime (`ATR`, `RV`, `IV-RV`, `India VIX`, **Options-implied Expected Move** when ATM IV available else `UNKNOWN`)
+- [x] `P8-05` `E15` Futures OI, ΔOI, price+OI regime, basis & calendar spread (zero participant identity claims)
+- [x] `P8-06` `E16` + Checklist §10 Options Risk metrics (`Strike Distance / Breakeven`, `IV Crush Risk`, `Expiry Proximity`, `Gamma/Delta Exposure`, `Theta Decay`, `Spread`)
+- [x] `P8-07` `E17` & `E18` Synchronized BANKNIFTY–NIFTY RS, IST session & NSE 2026 holidays (unconfigured macro feeds marked `UNKNOWN`)
 
-## Core invariants
-- Spot, Futures and Options have distinct instrument identities and data streams.
-- Spot never inherits Futures volume, bid/ask, depth or OI.
-- Every datum retains event time, receive time, source and provenance.
-- Evidence classes are `OBSERVED`, `DERIVED`, `PROXY`, `HYPOTHESIS`, `UNKNOWN`.
-- Missing source fields stay unknown; no synthetic market values are generated.
-- Events are append-only and reproducible against a config/code version.
-- Participant identity or intent is never asserted from price/volume patterns.
-- Research analytics are descriptive/historical; SMC alerts are conditional rule
-  outputs, not guarantees or broker instructions.
+### Phase 9–10 — Behaviour, Evidence, Core Families & Operations (`E19–E26`)
+- [x] `P9-01` `E19` Explicit Behaviour Hypotheses (`urgency`, `hesitation`, `absorption-like`, `failed-progression`, `trapped-position`) separated from observable facts
+- [x] `P9-02` `E20` Evidence Taxonomy (`OBSERVED / DERIVED / PROXY / HYPOTHESIS / UNKNOWN`) & contradiction bundles
+- [x] `P10-01` `E21` 4 independent Research Families (`Bullish/Bearish Reversal & Continuation` + `TIMEFRAME_CONFLICT` / `UNRESOLVED`)
+- [x] `P10-02` `E22` Full Alert Ledger & Lifecycle (`PENDING | SENT | FAILED | RETRYING | SUPPRESSED_DUPLICATE`) + operator **Pause Alerts** toggle
+- [x] `P10-03` `E23` Explicit Candle/Event Attribution records linking labels to source candle IDs + all 5 timestamps (`event`, `receive`, `detection`, `recording`, `confirmation`)
+- [x] `P10-04` `E24` Read-only API & HTML Terminal (`order_execution: false`)
+- [x] `P10-05` `E25` Deterministic dual-run replay + **Version Comparison** (`cfgA vs cfgB` on identical dataset)
+- [x] `P10-06` `E26` Exportable replay dataset bundles with SHA-256 manifest & checksum
 
-## Install
-Python 3.10+:
-```bash
-python -m venv .venv
-# Windows: .venv\Scripts\Activate.ps1
-# Termux/Linux: source .venv/bin/activate
-pip install -e ".[api,test]"
-pytest -q
-```
+### Phase 11–13 — Scenario Intelligence (`E27–E36`)
+- [x] `P11-01` `E27` Complete canonical **10-Family Scenario Registry (`A01–A04`, `B01–B10`, `C01–C08`, `D01–D09`, `E01–E10`, `F01–F09`, `G01–G14`, `H01–H10`, `I01–I10`, `J01–J12` = 96 definitions)** + **6 Screenshot Visual Observations** + test fixtures per family
+- [x] `P12-01` `E28` Event Relationship Engine (`dt_seconds`, `bars_apart`, `price_distance`, chronological validation)
+- [x] `P12-02` `E29` Deterministic Scenario Matcher (`supporting`, `contradictory`, `missing`, invalidation refs)
+- [x] `P12-03` `E30` Provisional Pattern Discovery + holdout validation check (strictly `PROVISIONAL` until reviewed/validated)
+- [x] `P12-04` `E31` Scenario Competition preserving simultaneous hypotheses side-by-side
+- [x] `P12-05` `E32` Regime Transitions append-only tracker (supports multiple transitions per session)
+- [x] `P13-01` `E33` Outcome Attribution (`MFE / MAE / forward return`) append-only without rewriting original evidence
+- [x] `P13-02` `E34` Probability Calibration with 95% Wilson interval (returns `UNKNOWN` if sample `< 10`)
+- [x] `P13-03` `E35` No-Lookahead Auditor (pivot delay, chronology, no-backdating, prefix invariance)
+- [x] `P13-04` `E36` Scenario Dashboard showing full `E00–E36` telemetry, quarantine, capability matrix, E13/E19, alerts, version compare & replay bundles
 
-## CSV input
-Required: `timestamp,instrument,asset_class,open,high,low,close`
-Optional: `receive_time,source,sequence,volume,bid,ask,bid_size,ask_size,trade_price,trade_size,trade_side,oi,expiry,strike,option_type,iv,delta,gamma,vega,theta`
-`asset_class`: SPOT/FUTURES/OPTIONS. Use ISO-8601 timestamps. Optional data is used only when actually present.
-For depth, use `--depth-jsonl path/to/depth.jsonl`; see `docs/DEPTH_JSONL.md`.
+### Phase 14 & Phase 15 — Paper Simulation, Packaging & Verification
+- [x] `P14-01` Chronological Paper Simulation (`CLOSE_CONFIRMATION`, `RETEST_ZONE`, `ZONE_RESPONSE`) separating `signal_price`, `reference_entry_price`, `simulated_fill_price` with spread/fees/slippage/latency & Train/Validation/Test splits
+- [x] `P15-01` Cross-platform one-command ops & launchers (`scripts/bnf-ops.mjs` `install/start/stop/status/backup/restore/update/cleanup/replay/benchmark`, `ONE-CLICK.sh`, `deployment/termux/*`, `deployment/windows/*`, `START-BNF-AI.bat`)
+- [x] `P15-02` Expanded automated acceptance & regression tests (`tests/blueprint.test.ts`, 16/16 passing) verifying every new requirement + synthetic demo labeling (`SYNTHETIC`) + measured resource benchmarks
 
-## Commands
-```bash
-bnf-agent validate path/to/data.csv
-bnf-agent run path/to/data.csv --db data/research.sqlite
-bnf-agent report --db data/research.sqlite
-bnf-agent export --db data/research.sqlite --out exports
-bnf-agent replay path/to/data.csv --db data/replay.sqlite
-bnf-agent run path/to/data.csv --depth-jsonl path/to/depth.jsonl --db data/research.sqlite
-bnf-agent verify --db data/research.sqlite
-```
+---
 
-## Local API
-```bash
-uvicorn bnf_agent.api:app --host 127.0.0.1 --port 8765
-```
-Endpoints: `/health`, `/summary`, `/events`, `/signals`, `/instruments`, `/quality`,
-`/research`, `/stream`, `/live`, `/market`, `/connection`, `/history`, `/market-data`,
-`/market-data/greeks`, and `POST /market-data/greeks/refresh`,
-`/history/research`, `/history/engines`, and the same-origin
-`POST /services/start` action.
-The responsive dashboard is served at `/`. It reads engine outputs produced by the
-existing research pipeline; the UI/API do not recalculate strategy logic.
-
-## BANKNIFTY data coverage and strategy dashboard
-
-The **Data lab** is source-labelled and shows sampled price/OHLC, derivative volume,
-OI, displayed bid/ask depth, price momentum and Angel One option Delta. Values are
-never copied between asset classes:
-
-| Stream | Configured coverage | Fields available | Important limitation |
-|---|---|---|---|
-| Spot | BANKNIFTY index | LTP and sampled OHLC; 30-day 5-minute history on request | Index feed is LTP-only: no Spot volume, OI, bid/ask or order-book depth |
-| Futures | Nearest listed expiry | Sampled OHLC, cumulative-volume increments, OI, best bid/ask and five displayed depth levels | Live sample history is stored locally; no historical depth is provided by candle history |
-| Options | Nearest expiry, CE/PE over the configured ATM strike range (default 10 strikes each side) | Per-contract premium OHLC, volume increments, OI, best bid/ask and five displayed depth levels | Only configured contracts are streamed; derivative historical candles are not currently synced |
-| Option Greeks | Nearest configured expiry, on explicit dashboard request | Angel One supplied Delta, Gamma, Theta, Vega and IV when returned | A current broker snapshot only; no local model is used, and this does not enable option alerts |
-
-The default 10-strike range subscribes to 1 Spot + 1 Future + up to 42 Options
-(44 instruments total). The collector writes 10-second sampled OHLC rows and
-derivative depth snapshots to `data/live/rows-<date>.csv` and
-`data/live/depth-<date>.jsonl`. The dashboard keeps the latest bounded sample window
-per contract and labels sample age; old rows remain viewable but are marked stale.
-Historical Spot candles are a separate source/timeframe and are never blended with
-live tick samples.
-
-Volume is the sampled difference in the broker's cumulative daily volume; the first
-sample's day baseline may be absent. OI is the broker-reported snapshot; OI change is
-not inferred from Angel One's documented dummy WebSocket percentage field. Five-level
-derivative depth is displayed-book data, not executed order flow, hidden liquidity,
-or a guarantee of available size. Spot charts intentionally show volume/OI/depth as
-unavailable. The 3-minute live (5-minute historical) price-change chart is a derived
-descriptive indicator, not a trade signal. Delta is displayed only from Angel One's
-Option Greeks API after **Refresh Angel One Greeks**; it is not fabricated from
-option premiums. If a feed, subscription, data field, or historical source is absent,
-the dashboard shows an unavailable state rather than a proxy value.
-
-The core futures setup remains: 15-minute structure/CHoCH after a liquidity sweep,
-5-minute directional displacement, then a 3-minute zone retest/rejection/breakout.
-It requires fresh Futures bars, actual Futures tick-size metadata and structural
-targets. Spot is a distinct context stream; Options premium, OI, depth and broker
-Greeks are separate analysis inputs and do not silently substitute for Futures
-structure. Existing options alerts remain blocked unless the strategy's model-stop
-and volatility requirements are independently satisfied.
-
-## Desktop and mobile live workflow
-
-The responsive terminal runs locally on Windows, macOS, Linux, and Android/Termux.
-Install the project once, start the local dashboard, then use its **Start all services**
-button to verify Angel One, refresh the BANKNIFTY instrument map, start WebSocket
-market-data collection and the research engines, and enable Telegram delivery when
-both Telegram settings are present.
-
-### Windows
-
-Run these commands from the project folder:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\deployment\windows\install.ps1
-powershell -ExecutionPolicy Bypass -File .\deployment\windows\run.ps1
-```
-
-### macOS or Linux
+## Quick Start (Node.js 22+ & TypeScript)
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install -e ".[api,test]"
-python -m uvicorn bnf_agent.api:app --host 127.0.0.1 --port 8765
+# Install dependencies & verify environment
+npm install
+
+# Start read-only research terminal (port 3000)
+npm run dev
+
+# Run full Blueprint acceptance & regression suite
+npm test
+
+# Operations CLI (status | backup | restore <path> | replay | benchmark | cleanup)
+npm run ops -- status
+npm run ops -- benchmark
 ```
 
-### Android phone or tablet
+- **Windows**: Double-click `START-BNF-AI.bat` or run `powershell -ExecutionPolicy Bypass -File .\deployment\windows\run.ps1`
+- **Android Termux / Linux**: Run `bash ONE-CLICK.sh` or `bash deployment/termux/run.sh`
 
-Install Termux and its optional Termux:API add-on, keep the project in one stable
-folder, then run:
+## Key Read-Only API Endpoints
+- `GET /health`, `GET /quality`, `GET /engines`, `GET /summary`, `GET /verify`
+- `GET /decision`, `GET /decisions`, `GET /analytics`, `GET /candles`, `GET /research`, `GET /signals`
+- `GET /scenarios`, `GET /scenarios/paper-eval`, `GET /scenarios/replay` (`?compare=1`)
+- `GET /system/resources`, `GET /system/logs`, `POST /system/backup`, `POST /system/restore`, `POST /alerts/pause`, `POST /exports/bundle`
 
-```bash
-bash ONE-CLICK.sh
-```
-
-The launcher installs the declared dependencies, checks the database, starts the
-local dashboard, and starts the read-only collector when local Angel One settings
-and instrument files are ready. If Termux:API is available it opens the dashboard;
-otherwise browse to `http://127.0.0.1:8765` on that same device.
-
-### Start services and configure alerts
-
-1. Open `http://127.0.0.1:8765` on the same computer or phone running the app.
-2. Select **Connect & start all**. On first setup, enter the SmartAPI key and client
-   code, then choose either **PIN + TOTP** or a current **JWT + feed-token** pair.
-3. Optionally enter both the Telegram bot token and chat ID. The dashboard stores
-   settings locally in `credentials.env` with owner-only permissions; secrets are
-   never returned by its status API. Alternatively, copy
-   `credentials.env.example` to `credentials.env` and fill it locally before using
-   a launcher. Never commit or share the populated file.
-4. Accept the local-storage/connection consent. The app validates Angel One access,
-   downloads its official instrument master, creates the BANKNIFTY subscription
-   map, checks REST/WebSocket access, and starts the live research worker.
-5. After setup, **Start all services** reuses the saved local settings. The service
-   desk shows Angel One, market/stream, SMC, and Telegram readiness. **Settings**
-   opens the credential form for updates.
-6. During exchange hours the live worker evaluates the configured completed-candle
-   SMC sequence. Telegram messages are sent only for a valid setup and only when
-   Telegram is configured. No setup means no signal. Options alerts remain blocked
-   until trusted IV/model-stop inputs are available; no broker orders are placed.
-7. When the market is closed, **Sync history** fetches official BANKNIFTY Spot
-   candles for research. Historical Spot candles do not replace live Futures,
-   Options, depth, OI, or quote data.
-
-The futures alert sequence is strict: 15-minute CHoCH after a liquidity sweep,
-5-minute directional displacement, then a 3-minute order-block/FVG retest,
-rejection, and breakout. Stops use the sweep extreme plus the configured 3-minute
-ATR buffer and official tick size; structural targets must pass the reward/risk
-checks. Alerts are suppressed for stale/missing data, invalid targets, duplicate
-setups, or a closed market. Depth is only a displayed-book proxy. Local risk
-settings cap planned risk at 0.5%; quantity sizing stays disabled until capital,
-cost, slippage, and official lot-size inputs are available. Telegram delivery
-requires both Telegram settings and a valid qualifying signal.
-
-The API binds to loopback (`127.0.0.1`) by default, so data and credentials stay on
-the device. Install and configure separately on each device; settings are local and
-are not synchronized. Live operation depends on working network access, valid Angel
-One credentials/subscriptions, an open exchange session, and Telegram credentials.
-The dashboard reports outages and missing inputs instead of inventing prices or
-promising uninterrupted service. See `docs/SMARTAPI_WEBSOCKET_STREAM.md` for
-connector details.
-
-## Deployment
-- Windows: `deployment/windows/install.ps1`, then `run.ps1`, `status.ps1`, `backup.ps1`.
-- Termux: `bash deployment/termux/install.sh`, then `run.sh`, `health.sh`, `backup.sh`.
-- 4 GB RAM suitability is not claimed until measured on the actual device.
-
-## Important open configuration decisions
-The PDF specification leaves market-specific numeric thresholds, session calendar,
-source field mapping, contract universe, expiry policy, pivot definitions, FVG/OB
-rules, auction method, quote freshness, OI cadence and outcome horizon unresolved.
-These are explicit config values or `NOT_CONFIGURED`, not guessed defaults.
-
-## v2.2 additions\nStrict JSONL displayed-depth ingestion, best displayed bid/ask and spread, per-price level additions/removals/quantity deltas, append-only depth storage, configuration version ledger, raw/depth/event integrity hashes, and `verify` command.\n\n## v2.1 additions
-Configurable session status/holidays/opening range, OB heuristic (explicitly
-method-labelled), structure close-through-pivot observations, depth snapshot
-change records, fixed-window sweep follow-up, options expiry aggregation,
-coverage report, source-row attribution and append-only research event lifecycle.
-
-
-### Separate asset-class files
-
-The primary CSV may contain Futures or a mixed stream. To keep asset classes distinct, pass separate Spot and Options files when available:
-
-```bash
-bnf-agent run data/import/BANKNIFTY_FUTURES_5m.csv \
-  --spot-csv data/import/BANKNIFTY_SPOT_5m.csv \
-  --options-csv data/import/BANKNIFTY_OPTIONS_5m.csv \
-  --db data/research.sqlite --config config/research.json
-```
-
-`validate` and `replay` accept the same `--spot-csv` and `--options-csv` arguments. Cross-market basis is calculated only from distinct Futures and Spot rows with a matching `underlying` and configured timestamp-skew limit. Options summaries use only the Options stream. Missing streams remain unavailable; they are not synthesized.
-
-The `replay` command runs the same input pipeline twice and reports whether the generated event fingerprints match. This is a determinism check, not a historical market prediction or live trading feature.
-
-## v2.3 single-launch operation (Termux)
-
-1. Keep this project folder in place. Do not extract a second copy over it.
-2. Put normalized source CSV files in `data/import/` (required columns: `timestamp,instrument,asset_class,open,high,low,close`).
-3. Run `bash ONE-CLICK.sh` once. It installs/updates the local environment, runs the test suite, starts the read-only local API/dashboard, and processes a selected CSV when available.
-4. Open `http://127.0.0.1:8765` in the phone browser. Engine readiness is at `/engines`.
-
-The launcher preserves `data/research.sqlite`, `data/import/`, `config/research.json`, and exports. Re-running the same normalized input is idempotent for raw rows, research events, lifecycle entries, depth records, and config versions. Logs are stored in `logs/`.
-
-### Honest engine status
-
-The `/engines` endpoint reports all 27 architecture slots as `PASS`, `PARTIAL`, `NOT_CONFIGURED`, `NOT_RUN`, or `FAILED`. `PASS` means the corresponding code path/module ran or is available; it does not imply profitable predictions or institutional participant identification. Depth, options, Spot/Futures basis, and futures order-flow require their actual source fields/streams. Classification remains `NOT_CONFIGURED`. The bundled starter thresholds in `config/research.json` are explicit provisional defaults and should be calibrated against the user's data before relying on research outputs.
-
-This is a local research and dashboard system with an optional read-only broker
-market-data connection. It can send conditional futures alerts but never places
-orders; options model alerts stay blocked until trusted IV data is available.
-The auction profile is a bar-close proxy, not tick-level volume-at-price;
-displayed depth cannot reveal hidden liquidity; participant identity/intent is
-not inferred.
-
-
-## Safe in-place update and one-click startup
-
-The project is local-first and read-only with respect to brokerage execution. The
-one-click launcher runs tests, checks the 27-engine registry, starts the local
-FastAPI dashboard, and optionally processes a selected CSV. It does not delete
-`data/research.sqlite`, files under `data/import/`, or the user's
-`config/research.json`.
-
-For an in-place update, extract the ZIP over the existing `BNF_AGENT_FINAL`
-folder while excluding `BNF_AGENT_FINAL/data/*` and
-`BNF_AGENT_FINAL/config/research.json`. Keep a separate backup before updating.
-
-Engine statuses are evidence-based: PASS, PARTIAL, NOT_CONFIGURED, NOT_RUN,
-or FAILED. A module being present does not establish that its required market
-data exists. Missing depth, quote, options, or Spot inputs remain visibly
-partial/not configured.
-
-
-## 2.3.3 operational notes
-- The dashboard presents engine-by-engine status, reasons, and input coverage.
-- The launcher auto-detects a single companion `*SPOT*.csv`, `*OPTIONS*.csv`,
-  or `*DEPTH*.jsonl` in `data/import`; ambiguous multiple matches are not chosen.
-- Explicit paths can be supplied with `BNF_SPOT_CSV`, `BNF_OPTIONS_CSV`, and
-  `BNF_DEPTH_JSONL` environment variables.
-- Starter liquidity/structure/auction settings are review-required, not calibrated.
-- Classification currently archives manually supplied labels; automated
-  classification is not implemented.
-- Broker integration is read-only market data. Conditional futures alerts are
-  not broker orders; the application does not place, modify, or cancel orders.
-
-## Angel One SmartAPI (read-only market-data connector)
-
-This build includes a read-only SmartAPI WebSocket Streaming 2.0 collector and a REST FULL-quote snapshot client. The live configuration streams the Spot index in LTP mode and derivatives in Snap Quote mode, including provider-supplied OI and five-level depth. An explicit, on-demand REST Option Greeks request supplies the dashboard Delta chart. No order placement, modification or cancellation endpoints are implemented.
-
-Configure token metadata in a private copy of `config/smartapi_instruments.example.json`. Keys use `EXCHANGE:TOKEN`; metadata must explicitly declare `asset_class`, `underlying`, and derivative `expiry`/option fields. Do not infer instrument type from a symbol name. Set credentials/network metadata as environment variables (never commit them): `ANGEL_API_KEY`, `ANGEL_JWT_TOKEN`, `ANGEL_CLIENT_LOCAL_IP`, `ANGEL_CLIENT_PUBLIC_IP`, `ANGEL_MAC_ADDRESS`. The client does not request or store passwords, PINs, TOTP seeds or API secrets in config files.
-
-The pipeline supports `underlying_map_file` for explicit Spot/Futures mapping and `classification_mode: AUTO_RULES_RETROSPECTIVE` for two-candle historical labels. These are descriptive historical annotations, not forward predictions or trade recommendations.
-
-`config/nse_fo_holidays_2026.json` contains the NSE F&O 2026 holiday dates from NSE F&O circular Ref. 212/2025. It is segment-specific; do not apply it to NSE Cash without checking the cash-segment calendar.
-
-
-## Android home-screen shortcut and SmartAPI read-only setup
-See `docs/TERMUX_WIDGET_AND_SMARTAPI_SETUP.md`. The one-click launcher registers a
-Termux:Widget shortcut when possible. Live broker data requires the user's local
-SmartAPI session credentials and verified exchange-token mapping. The connector uses
-WebSocket Streaming 2.0 for the configured live feeds, REST historical candles for
-Spot, and an explicit on-demand REST Greeks request. No order execution endpoints
-are implemented.
-
-
-Final scope: see `docs/FINAL_SCOPE_AND_SETUP.md`. Telegram can deliver conditional
-futures alerts when the configured SMC sequence is confirmed; it does not place
-broker orders.
-
-
-For the consolidated v2.5.0 scope, read `docs/FINAL_SCOPE_AND_SETUP.md` and `docs/SMARTAPI_WEBSOCKET_STREAM.md`.
-
-
-v2.6.0: `credentials.env.example` template, official SmartAPI WebSocket packet layouts, best-five depth decoding, and SQLite live tick persistence. See `docs/FINAL_SCOPE_AND_SETUP.md`.
+> No broker order placement, modification, or live execution endpoint exists anywhere in this application.

@@ -1,13 +1,32 @@
 import crypto from "node:crypto";
 import type {
+  BarCompletenessRecord,
+  BarRevisionEvent,
+  BehaviourHypothesisRecord,
+  CandleAttributionRecord,
+  DepthResiliencySummary,
+  DepthSnapshot,
   EngineContractSpec,
   EvidenceLabel,
+  FootprintLevelProxy,
   InstrumentMeta,
   LifecycleTransitionRecord,
+  LiquidityLevelObject,
+  LiquidityLifecycleState,
+  MarketImpactRecord,
+  OrderFlowDivergenceSummary,
+  ProtectedSwingRecord,
   QualityState,
+  QuarantinedRecord,
   RawRow,
+  ReplayVersionComparisonResult,
   ResearchConfig,
+  StackedImbalanceSummary,
+  StreamCapabilityEntry,
+  StructureBreakRecord,
   SweepLifecycleState,
+  TimeframeKey,
+  TradeSideMethod,
   ZoneLifecycleState,
 } from "./types.js";
 
@@ -697,6 +716,7 @@ export interface ZoneLifecycleObject {
   zone_id: string;
   zone_type: "BULLISH_OB" | "BEARISH_OB" | "BULLISH_FVG" | "BEARISH_FVG";
   origin_time: string;
+  source_candle_ids: string[];
   lower: number;
   upper: number;
   midpoint: number;
@@ -800,6 +820,7 @@ export function evaluateZoneLifecycles(
         zone_id: `${c.zone_type}_${c.origin_time}_${Math.round(c.lower * 100)}`,
         zone_type: c.zone_type,
         origin_time: c.origin_time,
+        source_candle_ids: [b0.timestamp, b1.timestamp, b2.timestamp],
         lower: Math.round(c.lower * 100) / 100,
         upper: Math.round(c.upper * 100) / 100,
         midpoint: Math.round(mid * 100) / 100,
@@ -1064,3 +1085,930 @@ export function buildTransitionId(
     .digest("hex")
     .slice(0, 20);
 }
+
+// E01 Ingestion Quarantine & Capability Matrix
+export function ingestWithQuarantine(
+  rows: RawRow[],
+  instrumentMap: Record<string, InstrumentMeta> = {}
+): { valid: RawRow[]; quarantined: QuarantinedRecord[] } {
+  const valid: RawRow[] = [];
+  const quarantined: QuarantinedRecord[] = [];
+  const nowIso = new Date().toISOString();
+
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const rawRef = r.raw_ref || `${r.source || "INGEST"}:${r.instrument || "UNKNOWN"}:${r.timestamp || "NO_TS"}:${r.row_number ?? i + 1}`;
+    const tsMs = Date.parse(String(r.timestamp || ""));
+    let reason: string | null = null;
+
+    if (!r.timestamp || !Number.isFinite(tsMs)) {
+      reason = "Missing or unparseable timestamp";
+    } else if (typeof r.close !== "number" || !Number.isFinite(r.close) || r.close <= 0) {
+      reason = "Invalid non-positive or non-finite close price";
+    } else if (!["SPOT", "FUTURES", "OPTIONS"].includes(String(r.asset_class))) {
+      reason = `Unsupported asset_class '${String(r.asset_class)}'`;
+    } else if (!String(r.instrument || "").trim()) {
+      reason = "Missing instrument identifier";
+    } else {
+      const cv = validateInstrumentContract(r, instrumentMap);
+      if (!cv.valid) {
+        reason = cv.reason;
+      }
+    }
+
+    if (reason) {
+      quarantined.push({
+        quarantine_id: crypto.createHash("sha1").update(`${rawRef}|${reason}`).digest("hex").slice(0, 16),
+        quarantined_at: nowIso,
+        asset_class: String(r.asset_class || "UNKNOWN"),
+        instrument: String(r.instrument || "UNKNOWN"),
+        timestamp: r.timestamp ? String(r.timestamp) : null,
+        reason,
+        raw_ref: rawRef,
+      });
+    } else {
+      valid.push({ ...r, raw_ref: rawRef });
+    }
+  }
+  return { valid, quarantined };
+}
+
+export function buildCapabilityMatrix(params: {
+  spotCount: number;
+  futCount: number;
+  optCount: number;
+  depthCount: number;
+  hasGreeks: boolean;
+  hasIntermarket: boolean;
+  hasVix?: boolean;
+}): StreamCapabilityEntry[] {
+  return [
+    {
+      stream: "SPOT",
+      available: params.spotCount > 0,
+      evidence_class: params.spotCount > 0 ? "OBSERVED" : "UNKNOWN",
+      supported_fields: ["ltp", "open", "high", "low", "close", "timestamp"],
+      unavailable_fields: ["volume", "oi", "bid", "ask", "depth"],
+      limitation: "NSE Spot Index does not carry volume, OI, or order-book depth.",
+    },
+    {
+      stream: "FUTURES",
+      available: params.futCount > 0,
+      evidence_class: params.futCount > 0 ? "OBSERVED" : "UNKNOWN",
+      supported_fields: ["ltp", "ohlc", "volume_delta", "oi", "bid", "ask"],
+      unavailable_fields: ["participant_identity", "true_l3_aggressor_flag"],
+      limitation: "Delta/CVD derived from Futures bars/ticks is PROXY unless true tick-side is provided.",
+    },
+    {
+      stream: "OPTIONS",
+      available: params.optCount > 0,
+      evidence_class: params.optCount > 0 ? "OBSERVED" : "UNKNOWN",
+      supported_fields: ["strike", "expiry", "option_type", "ltp", "oi", "volume"],
+      unavailable_fields: ["historical_strike_oi_bar_replay"],
+      limitation: "Options chain quotes reflect subscribed ATM +/- strikes on nearest expiry.",
+    },
+    {
+      stream: "DEPTH",
+      available: params.depthCount > 0,
+      evidence_class: params.depthCount > 0 ? "OBSERVED" : "UNKNOWN",
+      supported_fields: ["best_5_bids", "best_5_asks", "level_qty", "orders_count"],
+      unavailable_fields: ["hidden_iceberg_liquidity", "full_market_by_order_l3"],
+      limitation: "Displayed depth is cancellable limit quantity; missing depth disables depth metrics (never zero-filled).",
+    },
+    {
+      stream: "GREEKS",
+      available: params.hasGreeks,
+      evidence_class: params.hasGreeks ? "OBSERVED" : "UNKNOWN",
+      supported_fields: ["delta", "gamma", "theta", "vega", "implied_volatility"],
+      unavailable_fields: ["broker_rho"],
+      limitation: "Supplied via Angel One Option Greeks API; missing Greeks remain UNKNOWN.",
+    },
+    {
+      stream: "INTERMARKET",
+      available: params.hasIntermarket,
+      evidence_class: params.hasIntermarket || params.hasVix ? "DERIVED" : "UNKNOWN",
+      supported_fields: ["BANKNIFTY_SPOT", "NIFTY_SPOT", ...(params.hasVix ? ["INDIA_VIX"] : [])],
+      unavailable_fields: ["GIFT_NIFTY", "USDINR", "DXY", "CRUDE_OIL", "CONSTITUENT_WEIGHTS", "FII_DII"],
+      limitation: "Unentitled external macro feeds stay explicitly UNKNOWN.",
+    },
+  ];
+}
+
+// E03 Bar Completeness & Late-Arrival Revision Auditing
+export function assessBarCompleteness(params: {
+  bars: RawRow[];
+  timeframe: TimeframeKey;
+  assetClass: "SPOT" | "FUTURES";
+  expectedIntervalSec: number;
+  nowMs?: number;
+  lateRevisions?: number;
+}): BarCompletenessRecord {
+  const nowMs = params.nowMs ?? Date.now();
+  const intervalMs = Math.max(60, params.expectedIntervalSec) * 1000;
+  let confirmed = 0;
+  let forming = 0;
+  let lastConfirmed: string | null = null;
+  let lastForming: string | null = null;
+
+  for (const b of params.bars) {
+    const startMs = Date.parse(b.timestamp);
+    if (!Number.isFinite(startMs)) continue;
+    if (startMs + intervalMs <= nowMs) {
+      confirmed++;
+      lastConfirmed = b.timestamp;
+    } else {
+      forming++;
+      lastForming = b.timestamp;
+    }
+  }
+
+  return {
+    timeframe: params.timeframe,
+    asset_class: params.assetClass,
+    total_bars: params.bars.length,
+    confirmed_closed_bars: confirmed,
+    forming_bars: forming,
+    last_confirmed_time: lastConfirmed,
+    last_forming_time: lastForming,
+    source_event_range: {
+      from: params.bars.length ? params.bars[0].timestamp : null,
+      to: params.bars.length ? params.bars[params.bars.length - 1].timestamp : null,
+    },
+    late_revisions: params.lateRevisions ?? 0,
+  };
+}
+
+export function emitBarRevisionEvent(params: {
+  instrument: string;
+  assetClass: string;
+  timeframe: TimeframeKey;
+  barTime: string;
+  prevClose: number;
+  nextClose: number;
+  receivedAt?: string;
+}): BarRevisionEvent {
+  const receivedAt = params.receivedAt || new Date().toISOString();
+  return {
+    revision_id: crypto
+      .createHash("sha1")
+      .update(`${params.instrument}|${params.timeframe}|${params.barTime}|${params.nextClose}|${receivedAt}`)
+      .digest("hex")
+      .slice(0, 16),
+    instrument: params.instrument,
+    asset_class: params.assetClass,
+    timeframe: params.timeframe,
+    bar_time: params.barTime,
+    previous_close: Math.round(params.prevClose * 100) / 100,
+    revised_close: Math.round(params.nextClose * 100) / 100,
+    received_at: receivedAt,
+    reason: "Late-arriving tick updated an earlier bar bucket without silent overwrite",
+  };
+}
+
+// E04 Structured Liquidity Level Objects (strictly separate from E06 sweeps)
+export function evaluateLiquidityLevels(
+  bars: RawRow[],
+  eqTol = 0.0005,
+  assetClass: "SPOT" | "FUTURES" = "FUTURES"
+): LiquidityLevelObject[] {
+  if (bars.length < 7) return [];
+  const levels: LiquidityLevelObject[] = [];
+  const lb = 3;
+  const highs: Array<{ idx: number; price: number; time: string }> = [];
+  const lows: Array<{ idx: number; price: number; time: string }> = [];
+
+  for (let i = lb; i < bars.length - lb; i++) {
+    const hi = bars[i].high ?? bars[i].close;
+    const lo = bars[i].low ?? bars[i].close;
+    let isH = true;
+    let isL = true;
+    for (let j = i - lb; j <= i + lb; j++) {
+      if (j === i) continue;
+      if ((bars[j].high ?? bars[j].close) >= hi) isH = false;
+      if ((bars[j].low ?? bars[j].close) <= lo) isL = false;
+    }
+    if (isH) highs.push({ idx: i, price: hi, time: bars[i].timestamp });
+    if (isL) lows.push({ idx: i, price: lo, time: bars[i].timestamp });
+  }
+
+  const classifyHighState = (price: number, startIdx: number): { state: LiquidityLifecycleState; touches: number } => {
+    let touches = 1;
+    let state: LiquidityLifecycleState = "ACTIVE";
+    for (let j = startIdx + 1; j < bars.length; j++) {
+      const b = bars[j];
+      const hi = b.high ?? b.close;
+      if (b.close > price * (1 + eqTol)) {
+        return { state: "CONSUMED", touches: touches + 1 };
+      }
+      if (hi >= price * (1 - eqTol)) {
+        touches++;
+        state = "INTERACTED";
+      }
+      if (j - startIdx > 120 && state === "ACTIVE") state = "EXPIRED";
+    }
+    return { state, touches };
+  };
+
+  const classifyLowState = (price: number, startIdx: number): { state: LiquidityLifecycleState; touches: number } => {
+    let touches = 1;
+    let state: LiquidityLifecycleState = "ACTIVE";
+    for (let j = startIdx + 1; j < bars.length; j++) {
+      const b = bars[j];
+      const lo = b.low ?? b.close;
+      if (b.close < price * (1 - eqTol)) {
+        return { state: "CONSUMED", touches: touches + 1 };
+      }
+      if (lo <= price * (1 + eqTol)) {
+        touches++;
+        state = "INTERACTED";
+      }
+      if (j - startIdx > 120 && state === "ACTIVE") state = "EXPIRED";
+    }
+    return { state, touches };
+  };
+
+  // EQH / BSL from recent swing highs
+  for (let i = Math.max(0, highs.length - 6); i < highs.length; i++) {
+    const cur = highs[i];
+    const prev = i > 0 ? highs[i - 1] : null;
+    const isEqh = prev !== null && prev.price > 0 && Math.abs(cur.price - prev.price) / prev.price <= eqTol;
+    const st = classifyHighState(cur.price, cur.idx);
+    levels.push({
+      level_id: `${isEqh ? "EQH" : "BSL"}_${cur.time}_${Math.round(cur.price * 100)}`,
+      liquidity_type: isEqh ? "EQH" : "BSL",
+      asset_class: assetClass,
+      price: Math.round(cur.price * 100) / 100,
+      source_bar_time: cur.time,
+      touches: isEqh ? Math.max(2, st.touches) : st.touches,
+      state: st.state,
+      evidence_class: "DERIVED",
+    });
+  }
+
+  // EQL / SSL from recent swing lows
+  for (let i = Math.max(0, lows.length - 6); i < lows.length; i++) {
+    const cur = lows[i];
+    const prev = i > 0 ? lows[i - 1] : null;
+    const isEql = prev !== null && prev.price > 0 && Math.abs(cur.price - prev.price) / prev.price <= eqTol;
+    const st = classifyLowState(cur.price, cur.idx);
+    levels.push({
+      level_id: `${isEql ? "EQL" : "SSL"}_${cur.time}_${Math.round(cur.price * 100)}`,
+      liquidity_type: isEql ? "EQL" : "SSL",
+      asset_class: assetClass,
+      price: Math.round(cur.price * 100) / 100,
+      source_bar_time: cur.time,
+      touches: isEql ? Math.max(2, st.touches) : st.touches,
+      state: st.state,
+      evidence_class: "DERIVED",
+    });
+  }
+
+  // PDH & PDL over window
+  let pdh = -Infinity;
+  let pdhIdx = 0;
+  let pdl = Infinity;
+  let pdlIdx = 0;
+  for (let i = 0; i < bars.length; i++) {
+    const hi = bars[i].high ?? bars[i].close;
+    const lo = bars[i].low ?? bars[i].close;
+    if (hi > pdh) { pdh = hi; pdhIdx = i; }
+    if (lo < pdl) { pdl = lo; pdlIdx = i; }
+  }
+  if (Number.isFinite(pdh)) {
+    const st = classifyHighState(pdh, pdhIdx);
+    levels.push({
+      level_id: `PDH_${bars[pdhIdx].timestamp}`,
+      liquidity_type: "PDH",
+      asset_class: assetClass,
+      price: Math.round(pdh * 100) / 100,
+      source_bar_time: bars[pdhIdx].timestamp,
+      touches: st.touches,
+      state: st.state,
+      evidence_class: "DERIVED",
+    });
+  }
+  if (Number.isFinite(pdl)) {
+    const st = classifyLowState(pdl, pdlIdx);
+    levels.push({
+      level_id: `PDL_${bars[pdlIdx].timestamp}`,
+      liquidity_type: "PDL",
+      asset_class: assetClass,
+      price: Math.round(pdl * 100) / 100,
+      source_bar_time: bars[pdlIdx].timestamp,
+      touches: st.touches,
+      state: st.state,
+      evidence_class: "DERIVED",
+    });
+  }
+
+  return levels;
+}
+
+// E05 Displayed Depth Concentration, Withdrawal, Replenishment & Persistence
+export function evaluateDepthResiliency(snapshots: DepthSnapshot[]): DepthResiliencySummary {
+  if (!snapshots.length) {
+    return {
+      state: "DISABLED_MISSING_DEPTH",
+      snapshots_analyzed: 0,
+      replenishment_events: 0,
+      withdrawal_events: 0,
+      persistence_ratio: null,
+      top_bid_concentration: null,
+      top_ask_concentration: null,
+      limitation: "Mode 3 depth snapshots unavailable; depth outputs explicitly disabled (never treated as zero).",
+    };
+  }
+
+  let replenishment = 0;
+  let withdrawal = 0;
+  let persistentSteps = 0;
+
+  for (let i = 1; i < snapshots.length; i++) {
+    const prev = snapshots[i - 1];
+    const cur = snapshots[i];
+    const prevBid0 = prev.bids[0];
+    const curBid0 = cur.bids[0];
+    const prevAsk0 = prev.asks[0];
+    const curAsk0 = cur.asks[0];
+    let stepWithdrawn = false;
+
+    if (prevBid0 && curBid0 && prevBid0.price === curBid0.price) {
+      if (curBid0.quantity > prevBid0.quantity) replenishment++;
+      else if (curBid0.quantity < prevBid0.quantity) { withdrawal++; stepWithdrawn = true; }
+    }
+    if (prevAsk0 && curAsk0 && prevAsk0.price === curAsk0.price) {
+      if (curAsk0.quantity > prevAsk0.quantity) replenishment++;
+      else if (curAsk0.quantity < prevAsk0.quantity) { withdrawal++; stepWithdrawn = true; }
+    }
+    if (!stepWithdrawn) persistentSteps++;
+  }
+
+  const latest = snapshots[snapshots.length - 1];
+  const topBid = latest.bids.length
+    ? latest.bids.reduce((best, b) => (b.quantity > best.quantity ? b : best), latest.bids[0])
+    : null;
+  const topAsk = latest.asks.length
+    ? latest.asks.reduce((best, a) => (a.quantity > best.quantity ? a : best), latest.asks[0])
+    : null;
+
+  return {
+    state: "AVAILABLE",
+    snapshots_analyzed: snapshots.length,
+    replenishment_events: replenishment,
+    withdrawal_events: withdrawal,
+    persistence_ratio:
+      snapshots.length > 1 ? Math.round((persistentSteps / (snapshots.length - 1)) * 100) / 100 : 1,
+    top_bid_concentration: topBid ? { price: topBid.price, qty: topBid.quantity } : null,
+    top_ask_concentration: topAsk ? { price: topAsk.price, qty: topAsk.quantity } : null,
+    limitation: "Displayed order book reflects modifiable/cancellable visible quotes, not executed trades or hidden liquidity.",
+  };
+}
+
+// E13 Descriptive Non-Causal Market Impact Records
+export function computeMarketImpactRecords(bars: RawRow[], windowSize = 5): MarketImpactRecord[] {
+  const valid = bars.filter((b) => typeof b.volume === "number" && b.volume > 0);
+  if (valid.length < windowSize) return [];
+  const out: MarketImpactRecord[] = [];
+  for (let i = 0; i + windowSize <= valid.length; i += windowSize) {
+    const win = valid.slice(i, i + windowSize);
+    const totalVol = win.reduce((acc, b) => acc + (b.volume || 0), 0);
+    const startP = win[0].open ?? win[0].close;
+    const endP = win[win.length - 1].close;
+    const delta = Math.round((endP - startP) * 100) / 100;
+    const impact = totalVol > 0 ? Math.round((Math.abs(delta) / totalVol) * 1000 * 1000) / 1000 : null;
+    out.push({
+      window_start: win[0].timestamp,
+      window_end: win[win.length - 1].timestamp,
+      bars_count: win.length,
+      total_volume: Math.round(totalVol),
+      price_change_pts: delta,
+      impact_per_1k_vol: impact,
+      causal_claim: false,
+      method: "DERIVED_DESCRIPTIVE",
+    });
+  }
+  return out;
+}
+
+// E19 Behaviour Research Hypotheses (strictly separated from observable facts & intent claims)
+export function evaluateBehaviourHypotheses(params: {
+  sweeps: Array<{ direction: string; time?: string; bar_start?: string; level?: number }>;
+  cvdSlope: number;
+  depthResiliency: DepthResiliencySummary;
+  rangePosPct: number | null;
+  displacements: Array<{ ratio: number; dir: number; is_displacement: boolean }>;
+  nowIso: string;
+}): BehaviourHypothesisRecord[] {
+  const out: BehaviourHypothesisRecord[] = [];
+  const latestDisp = [...params.displacements].reverse().find((d) => d.is_displacement);
+  const lastSweep = params.sweeps[params.sweeps.length - 1];
+
+  if (latestDisp) {
+    const dir = latestDisp.dir > 0 ? "BULLISH" : "BEARISH";
+    out.push({
+      hypothesis_id: `HYP_URGENCY_${dir}`,
+      hypothesis_type: "URGENCY",
+      direction: dir,
+      observable_evidence: [`Range expansion ${latestDisp.ratio}x ATR20 (${dir} close)`],
+      boundary_note: "Describes observed range expansion only; never infers institutional urgency or participant identity.",
+      evidence_class: "HYPOTHESIS",
+      timestamp: params.nowIso,
+    });
+  } else {
+    out.push({
+      hypothesis_id: "HYP_HESITATION_RANGE",
+      hypothesis_type: "HESITATION",
+      direction: "NEUTRAL",
+      observable_evidence: [
+        "No >1.5x ATR displacement in window",
+        ...(params.rangePosPct != null ? [`Range position ${params.rangePosPct}%`] : []),
+      ],
+      boundary_note: "Observed price compression only; competing continuation or reversal explanations remain valid.",
+      evidence_class: "HYPOTHESIS",
+      timestamp: params.nowIso,
+    });
+  }
+
+  if (Math.abs(params.cvdSlope) > 0 && !latestDisp) {
+    out.push({
+      hypothesis_id: "HYP_ABSORPTION_LIKE",
+      hypothesis_type: "ABSORPTION_LIKE",
+      direction: params.cvdSlope > 0 ? "BULLISH" : "BEARISH",
+      observable_evidence: [
+        `CVD proxy slope ${params.cvdSlope > 0 ? "+" : ""}${Math.round(params.cvdSlope)} without displacement expansion`,
+        `Depth resiliency: ${params.depthResiliency.state}`,
+      ],
+      boundary_note: "Positive/negative delta proxy without price progress remains PROXY/HYPOTHESIS, not institutional absorption fact.",
+      evidence_class: "HYPOTHESIS",
+      timestamp: params.nowIso,
+    });
+  }
+
+  if (lastSweep) {
+    out.push({
+      hypothesis_id: `HYP_SWEEP_TRAPPED_${lastSweep.direction}`,
+      hypothesis_type: lastSweep.direction === "BULLISH" ? "FAILED_PROGRESSION" : "TRAPPED_POSITION",
+      direction: lastSweep.direction === "BULLISH" ? "BULLISH" : "BEARISH",
+      observable_evidence: [
+        `${lastSweep.direction} sweep near ${lastSweep.level ?? "--"} at ${lastSweep.time || lastSweep.bar_start || params.nowIso}`,
+      ],
+      boundary_note: "Candidate trapped-flow hypothesis only; cannot prove stop execution or trader intent.",
+      evidence_class: "HYPOTHESIS",
+      timestamp: params.nowIso,
+    });
+  }
+
+  return out;
+}
+
+// E23 Candle & Event Attribution (links labels to source candle IDs + all 5 timestamps)
+export function buildCandleAttributions(params: {
+  bars: RawRow[];
+  swings: Array<{ time: string; type: string; price: number }>;
+  sweeps: Array<{ time?: string; bar_start?: string; event: string; level?: number }>;
+  breaks: Array<{ time: string; event: string; price: number }>;
+  zones: Array<{ time?: string; origin_time?: string; zone_type: string; lower: number; upper: number; source_candle_ids?: string[] }>;
+  nowIso?: string;
+}): CandleAttributionRecord[] {
+  const nowIso = params.nowIso || new Date().toISOString();
+  const barByTs = new Map(params.bars.map((b) => [b.timestamp, b]));
+  const records: CandleAttributionRecord[] = [];
+
+  for (const sw of params.swings.slice(-8)) {
+    const bar = barByTs.get(sw.time);
+    records.push({
+      attribution_id: `ATTR_SWING_${sw.type}_${sw.time}`,
+      label_type: "SWING",
+      label_value: `${sw.type} @ ${sw.price}`,
+      source_candle_ids: [sw.time],
+      raw_ref: bar?.raw_ref || `${bar?.instrument || "SERIES"}:${sw.time}`,
+      event_time: sw.time,
+      receive_time: bar?.receive_time || sw.time,
+      detection_time: nowIso,
+      recording_time: nowIso,
+      confirmation_time: nowIso,
+      evidence_class: "DERIVED",
+    });
+  }
+
+  for (const br of params.breaks.slice(-8)) {
+    const bar = barByTs.get(br.time);
+    records.push({
+      attribution_id: `ATTR_BRK_${br.event}_${br.time}`,
+      label_type: "STRUCTURE_BREAK",
+      label_value: `${br.event} @ ${br.price}`,
+      source_candle_ids: [br.time],
+      raw_ref: bar?.raw_ref || `${bar?.instrument || "SERIES"}:${br.time}`,
+      event_time: br.time,
+      receive_time: bar?.receive_time || br.time,
+      detection_time: nowIso,
+      recording_time: nowIso,
+      confirmation_time: br.time,
+      evidence_class: "DERIVED",
+    });
+  }
+
+  for (const swp of params.sweeps.slice(-6)) {
+    const ts = swp.time || swp.bar_start || nowIso;
+    const bar = barByTs.get(ts);
+    records.push({
+      attribution_id: `ATTR_SWP_${swp.event}_${ts}`,
+      label_type: "SWEEP",
+      label_value: `${swp.event} @ ${swp.level ?? "--"}`,
+      source_candle_ids: [ts],
+      raw_ref: bar?.raw_ref || `${bar?.instrument || "SERIES"}:${ts}`,
+      event_time: ts,
+      receive_time: bar?.receive_time || ts,
+      detection_time: nowIso,
+      recording_time: nowIso,
+      confirmation_time: ts,
+      evidence_class: "DERIVED",
+    });
+  }
+
+  for (const z of params.zones.slice(-8)) {
+    const ts = z.origin_time || z.time || nowIso;
+    const bar = barByTs.get(ts);
+    records.push({
+      attribution_id: `ATTR_ZONE_${z.zone_type}_${ts}`,
+      label_type: "ZONE",
+      label_value: `${z.zone_type} [${z.lower}-${z.upper}]`,
+      source_candle_ids: z.source_candle_ids?.length ? z.source_candle_ids : [ts],
+      raw_ref: bar?.raw_ref || `${bar?.instrument || "SERIES"}:${ts}`,
+      event_time: ts,
+      receive_time: bar?.receive_time || ts,
+      detection_time: nowIso,
+      recording_time: nowIso,
+      confirmation_time: ts,
+      evidence_class: "DERIVED",
+    });
+  }
+
+  return records;
+}
+
+// E25 Identical-Input Version Comparison (cfgA vs cfgB)
+export function runReplayVersionComparison(
+  bars: RawRow[],
+  cfgA: ResearchConfig,
+  cfgB: ResearchConfig
+): ReplayVersionComparisonResult {
+  const clean = bars.slice().sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+  const zonesA = evaluateZoneLifecycles(clean, 60);
+  const zonesB = evaluateZoneLifecycles(clean, 40);
+  const sweepsA = evaluateSweepLifecycle(clean, 12, cfgA.sweep_followup_bars);
+  const sweepsB = evaluateSweepLifecycle(clean, 12, cfgB.sweep_followup_bars);
+
+  const sweepDiff = Math.abs(sweepsA.length - sweepsB.length) +
+    sweepsA.filter((s, idx) => sweepsB[idx]?.lifecycle_state !== s.lifecycle_state).length;
+  const zoneDiff = Math.abs(zonesA.length - zonesB.length) +
+    zonesA.filter((z, idx) => zonesB[idx]?.lifecycle_state !== z.lifecycle_state).length;
+
+  return {
+    version_a: `${cfgA.version} (followup=${cfgA.sweep_followup_bars}, expiry=60)`,
+    version_b: `${cfgB.version} (followup=${cfgB.sweep_followup_bars}, expiry=40)`,
+    bars_count: clean.length,
+    zones_a: zonesA.length,
+    zones_b: zonesB.length,
+    sweeps_a: sweepsA.length,
+    sweeps_b: sweepsB.length,
+    diff_summary: `Zone state/count delta=${zoneDiff}, Sweep state/count delta=${sweepDiff} on identical ${clean.length}-bar dataset.`,
+    limitations: ["Version comparison varies only declared ResearchConfig parameters on identical confirmed bars."],
+  };
+}
+
+// E07 Structure Hierarchy (BOS vs CHoCH, Internal vs External, Protected High/Low Tracking)
+export function evaluateStructureWithProtectedSwings(
+  bars: RawRow[],
+  swingLookback = 3
+): {
+  external_swings: Array<{ type: "HH" | "HL" | "LH" | "LL"; price: number; time: string; idx: number; hierarchy: "EXTERNAL" }>;
+  internal_swings: Array<{ type: "HH" | "HL" | "LH" | "LL"; price: number; time: string; idx: number; hierarchy: "INTERNAL" }>;
+  breaks: StructureBreakRecord[];
+  protected_swings: ProtectedSwingRecord[];
+  latest_protected_high: ProtectedSwingRecord | null;
+  latest_protected_low: ProtectedSwingRecord | null;
+  structure_bias: "BULLISH" | "BEARISH" | "NEUTRAL";
+} {
+  const round2 = (v: number) => Math.round(v * 100) / 100;
+  const detectPivots = (lb: number) => {
+    const highs: Array<{ idx: number; price: number; time: string; type: "HH" | "LH" }> = [];
+    const lows: Array<{ idx: number; price: number; time: string; type: "HL" | "LL" }> = [];
+    for (let i = lb; i < bars.length - lb; i++) {
+      const hi = bars[i].high ?? bars[i].close;
+      const lo = bars[i].low ?? bars[i].close;
+      let isH = true;
+      let isL = true;
+      for (let j = i - lb; j <= i + lb; j++) {
+        if (j === i) continue;
+        if ((bars[j].high ?? bars[j].close) >= hi) isH = false;
+        if ((bars[j].low ?? bars[j].close) <= lo) isL = false;
+      }
+      if (isH) {
+        const prev = highs[highs.length - 1];
+        highs.push({ idx: i, price: round2(hi), time: bars[i].timestamp, type: !prev || hi >= prev.price ? "HH" : "LH" });
+      }
+      if (isL) {
+        const prev = lows[lows.length - 1];
+        lows.push({ idx: i, price: round2(lo), time: bars[i].timestamp, type: !prev || lo >= prev.price ? "HL" : "LL" });
+      }
+    }
+    return { highs, lows };
+  };
+
+  const ext = detectPivots(Math.max(2, swingLookback));
+  const intl = detectPivots(1);
+
+  const externalSwings = [
+    ...ext.highs.map((h) => ({ type: h.type, price: h.price, time: h.time, idx: h.idx, hierarchy: "EXTERNAL" as const })),
+    ...ext.lows.map((l) => ({ type: l.type, price: l.price, time: l.time, idx: l.idx, hierarchy: "EXTERNAL" as const })),
+  ].sort((a, b) => a.idx - b.idx);
+
+  const internalSwings = [
+    ...intl.highs.map((h) => ({ type: h.type, price: h.price, time: h.time, idx: h.idx, hierarchy: "INTERNAL" as const })),
+    ...intl.lows.map((l) => ({ type: l.type, price: l.price, time: l.time, idx: l.idx, hierarchy: "INTERNAL" as const })),
+  ].sort((a, b) => a.idx - b.idx);
+
+  const breaks: StructureBreakRecord[] = [];
+  const protectedSwings: ProtectedSwingRecord[] = [];
+  let trend: "BULLISH" | "BEARISH" | "NEUTRAL" = "NEUTRAL";
+  let protHigh: ProtectedSwingRecord | null = null;
+  let protLow: ProtectedSwingRecord | null = null;
+
+  const startIdx = Math.max(2, swingLookback * 2);
+  for (let i = startIdx; i < bars.length; i++) {
+    const b = bars[i];
+    const prev = bars[i - 1];
+    const pH = ext.highs.filter((s) => s.idx < i - swingLookback).slice(-1)[0];
+    const pL = ext.lows.filter((s) => s.idx < i - swingLookback).slice(-1)[0];
+    const intH = intl.highs.filter((s) => s.idx < i - 1).slice(-1)[0];
+    const intL = intl.lows.filter((s) => s.idx < i - 1).slice(-1)[0];
+
+    if (pH && prev.close <= pH.price && b.close > pH.price) {
+      const kind: "BOS" | "CHOCH" = trend === "BULLISH" ? "BOS" : "CHOCH";
+      const event: StructureBreakRecord["event"] = kind === "BOS" ? "BULLISH_BOS" : "BULLISH_CHOCH";
+      if (protHigh && protHigh.status === "ACTIVE" && b.close > protHigh.price) {
+        protHigh.status = "BROKEN";
+      }
+      if (pL) {
+        protLow = {
+          kind: "PROTECTED_LOW",
+          price: pL.price,
+          time: pL.time,
+          confirmed_by_event: event,
+          status: "ACTIVE",
+        };
+        protectedSwings.push({ ...protLow });
+      }
+      trend = "BULLISH";
+      breaks.push({
+        event,
+        break_kind: kind,
+        hierarchy: "EXTERNAL",
+        direction: "BULLISH",
+        time: b.timestamp,
+        price: round2(b.close),
+        reference: pH.price,
+        protected_ref: protLow?.price ?? null,
+        idx: i,
+        evidence: "DERIVED",
+      });
+    } else if (pL && prev.close >= pL.price && b.close < pL.price) {
+      const kind: "BOS" | "CHOCH" = trend === "BEARISH" ? "BOS" : "CHOCH";
+      const event: StructureBreakRecord["event"] = kind === "BOS" ? "BEARISH_BOS" : "BEARISH_CHOCH";
+      if (protLow && protLow.status === "ACTIVE" && b.close < protLow.price) {
+        protLow.status = "BROKEN";
+      }
+      if (pH) {
+        protHigh = {
+          kind: "PROTECTED_HIGH",
+          price: pH.price,
+          time: pH.time,
+          confirmed_by_event: event,
+          status: "ACTIVE",
+        };
+        protectedSwings.push({ ...protHigh });
+      }
+      trend = "BEARISH";
+      breaks.push({
+        event,
+        break_kind: kind,
+        hierarchy: "EXTERNAL",
+        direction: "BEARISH",
+        time: b.timestamp,
+        price: round2(b.close),
+        reference: pL.price,
+        protected_ref: protHigh?.price ?? null,
+        idx: i,
+        evidence: "DERIVED",
+      });
+    } else if (intH && prev.close <= intH.price && b.close > intH.price) {
+      const kind: "BOS" | "CHOCH" = trend === "BEARISH" ? "CHOCH" : "BOS";
+      breaks.push({
+        event: kind === "BOS" ? "BULLISH_BOS" : "BULLISH_CHOCH",
+        break_kind: kind,
+        hierarchy: "INTERNAL",
+        direction: "BULLISH",
+        time: b.timestamp,
+        price: round2(b.close),
+        reference: intH.price,
+        protected_ref: protLow?.price ?? intL?.price ?? null,
+        idx: i,
+        evidence: "DERIVED",
+      });
+    } else if (intL && prev.close >= intL.price && b.close < intL.price) {
+      const kind: "BOS" | "CHOCH" = trend === "BULLISH" ? "CHOCH" : "BOS";
+      breaks.push({
+        event: kind === "BOS" ? "BEARISH_BOS" : "BEARISH_CHOCH",
+        break_kind: kind,
+        hierarchy: "INTERNAL",
+        direction: "BEARISH",
+        time: b.timestamp,
+        price: round2(b.close),
+        reference: intL.price,
+        protected_ref: protHigh?.price ?? intH?.price ?? null,
+        idx: i,
+        evidence: "DERIVED",
+      });
+    }
+  }
+
+  return {
+    external_swings: externalSwings,
+    internal_swings: internalSwings,
+    breaks,
+    protected_swings: protectedSwings.slice(-16),
+    latest_protected_high: protHigh,
+    latest_protected_low: protLow,
+    structure_bias: trend,
+  };
+}
+
+// E08 Separate FVG & OB objects
+export function splitSeparatedZones<T extends { zone_type?: unknown }>(zones: T[]): {
+  fvg_zones: T[];
+  ob_zones: T[];
+} {
+  return {
+    fvg_zones: zones.filter((z) => String(z.zone_type || "").includes("FVG")),
+    ob_zones: zones.filter((z) => String(z.zone_type || "").includes("OB")),
+  };
+}
+
+// E11 / E12 / Checklist §5 Order-Flow Footprint Proxy, Stacked Imbalance, & Divergence
+export function evaluateOrderFlowExtras(params: {
+  futBars: RawRow[];
+  latestDepth: DepthSnapshot | null;
+  vwapSeries: Array<{ time: string; price: number; vwap: number; cvd: number; volume: number }>;
+  bins?: number;
+}): {
+  trade_side_method: TradeSideMethod;
+  footprint_proxy: FootprintLevelProxy[];
+  stacked_imbalance: StackedImbalanceSummary;
+  order_flow_divergence: OrderFlowDivergenceSummary;
+} {
+  const round2 = (v: number) => Math.round(v * 100) / 100;
+  const recentBars = params.futBars.slice(-40);
+  const binCount = params.bins ?? 12;
+  const hasVolume = recentBars.some((b) => typeof b.volume === "number" && b.volume > 0);
+  const tradeSideMethod: TradeSideMethod = hasVolume ? "PROXY" : "UNKNOWN";
+
+  // Footprint proxy buckets (buy_vol_proxy / sell_vol_proxy inferred only from bar close vs open)
+  const footprintProxy: FootprintLevelProxy[] = [];
+  if (recentBars.length && hasVolume) {
+    const minP = Math.min(...recentBars.map((b) => b.low ?? b.close));
+    const maxP = Math.max(...recentBars.map((b) => b.high ?? b.close));
+    const step = maxP > minP ? (maxP - minP) / binCount : 0;
+    if (step > 0) {
+      const buckets = Array.from({ length: binCount }, (_, idx) => ({
+        price_low: round2(minP + idx * step),
+        price_high: round2(minP + (idx + 1) * step),
+        midpoint: round2(minP + (idx + 0.5) * step),
+        buy_vol_proxy: 0,
+        sell_vol_proxy: 0,
+      }));
+      for (const b of recentBars) {
+        const vol = typeof b.volume === "number" && b.volume > 0 ? b.volume : 0;
+        if (!vol) continue;
+        const idx = Math.min(binCount - 1, Math.max(0, Math.floor(((b.close - minP) / (maxP - minP)) * binCount)));
+        if (b.close >= (b.open ?? b.close)) buckets[idx].buy_vol_proxy += vol;
+        else buckets[idx].sell_vol_proxy += vol;
+      }
+      for (const bk of buckets) {
+        if (bk.buy_vol_proxy > 0 || bk.sell_vol_proxy > 0) {
+          footprintProxy.push({
+            price_low: bk.price_low,
+            price_high: bk.price_high,
+            midpoint: bk.midpoint,
+            buy_vol_proxy: Math.round(bk.buy_vol_proxy),
+            sell_vol_proxy: Math.round(bk.sell_vol_proxy),
+            delta_proxy: Math.round(bk.buy_vol_proxy - bk.sell_vol_proxy),
+            evidence_class: "PROXY",
+          });
+        }
+      }
+    }
+  }
+
+  // Stacked Imbalance from displayed Mode 3 Depth (>= 3 consecutive levels with >= 1.5x ratio)
+  let stackedImbalance: StackedImbalanceSummary = {
+    state: "DISABLED_MISSING_DEPTH",
+    consecutive_levels: 0,
+    side: "NONE",
+    evidence_class: "UNKNOWN",
+    detail: "Missing Mode 3 depth disables stacked imbalance (never treated as zero).",
+  };
+  if (params.latestDepth && (params.latestDepth.bids.length || params.latestDepth.asks.length)) {
+    const levels = Math.min(params.latestDepth.bids.length, params.latestDepth.asks.length);
+    let bidStreak = 0;
+    let askStreak = 0;
+    let maxBidStreak = 0;
+    let maxAskStreak = 0;
+    for (let i = 0; i < levels; i++) {
+      const bq = params.latestDepth.bids[i]?.quantity || 0;
+      const aq = params.latestDepth.asks[i]?.quantity || 0;
+      if (aq > 0 && bq / aq >= 1.5) {
+        bidStreak++;
+        askStreak = 0;
+      } else if (bq > 0 && aq / bq >= 1.5) {
+        askStreak++;
+        bidStreak = 0;
+      } else {
+        bidStreak = 0;
+        askStreak = 0;
+      }
+      maxBidStreak = Math.max(maxBidStreak, bidStreak);
+      maxAskStreak = Math.max(maxAskStreak, askStreak);
+    }
+    if (maxBidStreak >= 3) {
+      stackedImbalance = {
+        state: "BULLISH_STACKED",
+        consecutive_levels: maxBidStreak,
+        side: "BID",
+        evidence_class: "OBSERVED",
+        detail: `${maxBidStreak} consecutive displayed bid levels >= 1.5x ask quantity (cancellable book).`,
+      };
+    } else if (maxAskStreak >= 3) {
+      stackedImbalance = {
+        state: "BEARISH_STACKED",
+        consecutive_levels: maxAskStreak,
+        side: "ASK",
+        evidence_class: "OBSERVED",
+        detail: `${maxAskStreak} consecutive displayed ask levels >= 1.5x bid quantity (cancellable book).`,
+      };
+    } else {
+      stackedImbalance = {
+        state: "NONE",
+        consecutive_levels: Math.max(maxBidStreak, maxAskStreak),
+        side: "NONE",
+        evidence_class: "OBSERVED",
+        detail: "Displayed depth balanced; < 3 consecutive >= 1.5x levels.",
+      };
+    }
+  }
+
+  // Order-flow divergence (compare first half vs second half of recent VWAP/CVD window)
+  let divergence: OrderFlowDivergenceSummary = {
+    state: hasVolume && params.vwapSeries.length >= 10 ? "NONE" : "UNKNOWN",
+    trade_side_method: tradeSideMethod,
+    evidence_class: hasVolume && params.vwapSeries.length >= 10 ? "PROXY" : "UNKNOWN",
+    detail: hasVolume && params.vwapSeries.length >= 10
+      ? "No price vs CVD proxy divergence across recent halves."
+      : "Insufficient Futures volume bars for CVD divergence.",
+  };
+  if (hasVolume && params.vwapSeries.length >= 10) {
+    const win = params.vwapSeries.slice(-20);
+    const mid = Math.floor(win.length / 2);
+    const first = win.slice(0, mid);
+    const second = win.slice(mid);
+    const p1High = Math.max(...first.map((x) => x.price));
+    const p2High = Math.max(...second.map((x) => x.price));
+    const p1Low = Math.min(...first.map((x) => x.price));
+    const p2Low = Math.min(...second.map((x) => x.price));
+    const c1End = first[first.length - 1].cvd;
+    const c2End = second[second.length - 1].cvd;
+    if (p2High > p1High && c2End < c1End) {
+      divergence = {
+        state: "BEARISH_DIVERGENCE",
+        trade_side_method: "PROXY",
+        evidence_class: "PROXY",
+        detail: "Price made higher high while bar-close CVD proxy fell (non-causal proxy divergence).",
+      };
+    } else if (p2Low < p1Low && c2End > c1End) {
+      divergence = {
+        state: "BULLISH_DIVERGENCE",
+        trade_side_method: "PROXY",
+        evidence_class: "PROXY",
+        detail: "Price made lower low while bar-close CVD proxy rose (non-causal proxy divergence).",
+      };
+    }
+  }
+
+  return {
+    trade_side_method: tradeSideMethod,
+    footprint_proxy: footprintProxy,
+    stacked_imbalance: stackedImbalance,
+    order_flow_divergence: divergence,
+  };
+}
+

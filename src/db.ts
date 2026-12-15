@@ -3,9 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type {
+  AlertDeliveryRecord,
   DepthSnapshot,
   LifecycleTransitionRecord,
   OutcomeAttributionRecord,
+  QuarantinedRecord,
   RawRow,
   ResearchEvent,
   ScenarioMatchCandidate,
@@ -170,6 +172,25 @@ class ResearchDatabase {
           forward_return_pts REAL NOT NULL,
           outcome_label TEXT NOT NULL,
           evidence_class TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS quarantined_records (
+          quarantine_id TEXT PRIMARY KEY,
+          quarantined_at TEXT NOT NULL,
+          asset_class TEXT NOT NULL,
+          instrument TEXT NOT NULL,
+          timestamp TEXT,
+          reason TEXT NOT NULL,
+          raw_ref TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS alert_ledger (
+          alert_id TEXT PRIMARY KEY,
+          signal_id TEXT NOT NULL,
+          channel TEXT NOT NULL,
+          state TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          detail TEXT NOT NULL
         );
       `);
       this.migrateTables(db);
@@ -924,6 +945,87 @@ class ResearchDatabase {
       preserved_copy: preserved,
       integrity: check.result,
     };
+  }
+
+  insertQuarantinedRecords(records: QuarantinedRecord[]): void {
+    if (!this.db || !records.length) return;
+    try {
+      const stmt = this.db.prepare(`
+        INSERT OR IGNORE INTO quarantined_records (
+          quarantine_id, quarantined_at, asset_class, instrument, timestamp, reason, raw_ref
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `);
+      this.db.exec("BEGIN");
+      try {
+        for (const r of records) {
+          stmt.run(r.quarantine_id, r.quarantined_at, r.asset_class, r.instrument, r.timestamp, r.reason, r.raw_ref);
+        }
+        this.db.exec(
+          "DELETE FROM quarantined_records WHERE rowid NOT IN (SELECT rowid FROM quarantined_records ORDER BY rowid DESC LIMIT 2000)"
+        );
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
+    } catch {
+      // non-fatal
+    }
+  }
+
+  loadQuarantinedRecords(limit = 50): QuarantinedRecord[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM quarantined_records ORDER BY quarantined_at DESC LIMIT ?")
+        .all(limit) as Array<Record<string, unknown>>;
+      return rows.map((r) => ({
+        quarantine_id: String(r.quarantine_id),
+        quarantined_at: String(r.quarantined_at),
+        asset_class: String(r.asset_class),
+        instrument: String(r.instrument),
+        timestamp: r.timestamp ? String(r.timestamp) : null,
+        reason: String(r.reason),
+        raw_ref: String(r.raw_ref),
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  recordAlertAttempt(record: AlertDeliveryRecord): void {
+    if (!this.db) return;
+    try {
+      this.db
+        .prepare(
+          "INSERT OR REPLACE INTO alert_ledger (alert_id, signal_id, channel, state, created_at, detail) VALUES (?, ?, ?, ?, ?, ?)"
+        )
+        .run(record.alert_id, record.signal_id, record.channel, record.state, record.created_at, record.detail);
+      this.db.exec(
+        "DELETE FROM alert_ledger WHERE rowid NOT IN (SELECT rowid FROM alert_ledger ORDER BY rowid DESC LIMIT 2000)"
+      );
+    } catch {
+      // non-fatal
+    }
+  }
+
+  loadAlertLedger(limit = 50): AlertDeliveryRecord[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM alert_ledger ORDER BY created_at DESC LIMIT ?")
+        .all(limit) as Array<Record<string, unknown>>;
+      return rows.map((r) => ({
+        alert_id: String(r.alert_id),
+        signal_id: String(r.signal_id),
+        channel: String(r.channel) as "TELEGRAM",
+        state: String(r.state) as AlertDeliveryRecord["state"],
+        created_at: String(r.created_at),
+        detail: String(r.detail),
+      }));
+    } catch {
+      return [];
+    }
   }
 
   close(): void {

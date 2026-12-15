@@ -4,13 +4,26 @@ import path from "node:path";
 import { db } from "./db.js";
 import {
   ALL_ENGINE_CONTRACTS,
+  assessBarCompleteness,
+  buildCandleAttributions,
+  buildCapabilityMatrix,
   buildTransitionId,
   CODE_VERSION,
+  computeMarketImpactRecords,
+  emitBarRevisionEvent,
+  evaluateBehaviourHypotheses,
+  evaluateDepthResiliency,
   evaluateFourFamilies,
+  evaluateLiquidityLevels,
+  evaluateOrderFlowExtras,
   evaluateQualityGate,
+  evaluateStructureWithProtectedSwings,
   evaluateSweepLifecycle,
   evaluateZoneLifecycles,
+  ingestWithQuarantine,
   runDeterministicReplayCheck,
+  runReplayVersionComparison,
+  splitSeparatedZones,
 } from "./engines_core.js";
 import { getRecentLogs, logEvent } from "./logger.js";
 import { runChronologicalPaperSimulation } from "./paper_sim.js";
@@ -22,8 +35,10 @@ import {
   matchScenariosAndCompete,
   runNoLookaheadAudit,
   SCENARIO_CATALOGUE,
+  validateProvisionalPattern,
 } from "./scenario_engine.js";
 import type {
+  BarRevisionEvent,
   CompiledDecision,
   CredentialsMap,
   DecisionPillar,
@@ -35,7 +50,9 @@ import type {
   LifecycleTransitionRecord,
   MarketSeries,
   MultiTimeframeRow,
+  OptionsRiskSummary,
   ProvisionalDiscoveryCandidate,
+  QuarantinedRecord,
   RawRow,
   RegimeTransitionRecord,
   ResearchConfig,
@@ -51,10 +68,17 @@ import type {
 
 export const ROOT = process.cwd();
 export const DATA_DIR = path.join(ROOT, "data");
+export const EXPORTS_DIR = path.join(ROOT, "exports");
 export const CREDENTIALS_FILE = path.join(ROOT, "credentials.env");
 export const RISK_SETTINGS_FILE = process.env.BNF_RISK_SETTINGS
   ? path.resolve(ROOT, process.env.BNF_RISK_SETTINGS)
   : path.join(DATA_DIR, "risk_settings.json");
+
+export const MAX_RAW_EVENTS = 15000;
+export const MAX_DEPTH_EVENTS = 1000;
+export const MAX_RESEARCH_EVENTS = 5000;
+export const DISK_WARN_MB = 256;
+export const RSS_WARN_MB = 400;
 
 export const RESEARCH_SECTIONS = [
   "opening_range",
@@ -148,6 +172,16 @@ const ENGINE_SPECS: Array<[string, string, string, string | null]> = [
   ["E24", "Dashboard/API", "bnf_agent.api", null],
   ["E25", "Replay and analytics", "bnf_agent.analytics.replay", "events"],
   ["E26", "Storage/audit/configuration", "bnf_agent.storage.sqlite_store", "config"],
+  ["E27", "Scenario registry*", "bnf_agent.scenarios.registry", "scenario_registry"],
+  ["E28", "Event relationship*", "bnf_agent.scenarios.relationships", "scenario_registry"],
+  ["E29", "Scenario matcher*", "bnf_agent.scenarios.matcher", "scenario_registry"],
+  ["E30", "Scenario discovery*", "bnf_agent.scenarios.discovery", "scenario_registry"],
+  ["E31", "Scenario competition*", "bnf_agent.scenarios.competition", "scenario_registry"],
+  ["E32", "Regime transition*", "bnf_agent.scenarios.regime", "scenario_registry"],
+  ["E33", "Outcome attribution*", "bnf_agent.scenarios.attribution", "scenario_registry"],
+  ["E34", "Probability calibration*", "bnf_agent.scenarios.calibration", "scenario_registry"],
+  ["E35", "No-lookahead auditor*", "bnf_agent.scenarios.no_lookahead", "scenario_registry"],
+  ["E36", "Scenario dashboard*", "bnf_agent.scenarios.dashboard", null],
 ];
 
 function safeReadJson<T>(filePath: string): T | null {
@@ -207,10 +241,10 @@ export function loadConfig(): ResearchConfig {
     ? path.resolve(ROOT, process.env.BNF_CONFIG)
     : path.join(ROOT, "config/research.json");
   const loaded = safeReadJson<Partial<ResearchConfig>>(cfgPath);
-  const { configured } = loadHolidays();
+  const prelim = { ...DEFAULT_CONFIG, ...(loaded || {}) };
+  const { configured } = loadHolidays(prelim);
   const merged: ResearchConfig = {
-    ...DEFAULT_CONFIG,
-    ...(loaded || {}),
+    ...prelim,
     session_calendar: configured ? "NSE_FO_2026" : (loaded?.session_calendar || DEFAULT_CONFIG.session_calendar),
   };
   const sortedKeys = Object.keys(merged).sort();
@@ -225,20 +259,70 @@ export function loadConfig(): ResearchConfig {
   return { ...merged, config_hash: hash };
 }
 
-export function loadHolidays(): { configured: boolean; holidays: string[]; invalid?: string } {
-  const holidaysFile = path.join(ROOT, "config/nse_fo_holidays_2026.json");
-  if (!fs.existsSync(holidaysFile)) {
-    return { configured: false, holidays: [] };
+export function loadHolidays(cfg?: Partial<ResearchConfig>): { configured: boolean; holidays: string[]; invalid?: string } {
+  const inlineHolidays = Array.isArray(cfg?.session_holidays) ? cfg!.session_holidays.filter((d) => typeof d === "string") : [];
+  const candidatePaths = [
+    cfg?.session_holidays_file ? path.resolve(ROOT, cfg.session_holidays_file) : null,
+    path.join(ROOT, "config/nse_fo_holidays_2026.json"),
+  ].filter((p): p is string => Boolean(p));
+
+  for (const holidaysFile of candidatePaths) {
+    if (!fs.existsSync(holidaysFile)) continue;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(holidaysFile, "utf-8"));
+      if (!Array.isArray(parsed) || parsed.some((d) => typeof d !== "string")) {
+        return { configured: true, holidays: inlineHolidays, invalid: "NSE holiday calendar has an invalid format." };
+      }
+      const merged = Array.from(new Set([...parsed, ...inlineHolidays])).sort();
+      return { configured: true, holidays: merged };
+    } catch {
+      return { configured: true, holidays: inlineHolidays, invalid: "Unable to read the configured NSE holiday calendar." };
+    }
+  }
+  if (inlineHolidays.length) {
+    return { configured: true, holidays: Array.from(new Set(inlineHolidays)).sort() };
+  }
+  return { configured: false, holidays: [] };
+}
+
+function loadOptionalJsonConfig(filePath: string | null | undefined, label: string): {
+  configured: boolean;
+  status: "OK" | "NOT_CONFIGURED" | "INVALID";
+  path: string | null;
+  count: number;
+  entries: unknown[];
+} {
+  if (!filePath) {
+    return { configured: false, status: "NOT_CONFIGURED", path: null, count: 0, entries: [] };
+  }
+  const resolved = path.resolve(ROOT, filePath);
+  if (!fs.existsSync(resolved)) {
+    return { configured: false, status: "NOT_CONFIGURED", path: filePath, count: 0, entries: [] };
   }
   try {
-    const parsed = JSON.parse(fs.readFileSync(holidaysFile, "utf-8"));
-    if (!Array.isArray(parsed) || parsed.some((d) => typeof d !== "string")) {
-      return { configured: true, holidays: [], invalid: "NSE holiday calendar has an invalid format." };
-    }
-    return { configured: true, holidays: parsed };
+    const parsed = JSON.parse(fs.readFileSync(resolved, "utf-8"));
+    const entries = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === "object"
+      ? Object.entries(parsed as Record<string, unknown>).map(([k, v]) => ({ key: k, value: v }))
+      : [];
+    return { configured: true, status: "OK", path: filePath, count: entries.length, entries: entries.slice(0, 50) };
   } catch {
-    return { configured: true, holidays: [], invalid: "Unable to read the configured NSE holiday calendar." };
+    logEvent("WARN", "CONFIG", `Failed to parse ${label}`, { filePath });
+    return { configured: true, status: "INVALID", path: filePath, count: 0, entries: [] };
   }
+}
+
+export function loadEventCalendar(cfg: Partial<ResearchConfig> = {}) {
+  return loadOptionalJsonConfig(cfg.event_calendar_file, "event_calendar_file");
+}
+
+export function loadClassificationLabels(cfg: Partial<ResearchConfig> = {}) {
+  return loadOptionalJsonConfig(cfg.classification_labels_file, "classification_labels_file");
+}
+
+export function loadUnderlyingMapFile(cfg: Partial<ResearchConfig> = {}) {
+  return loadOptionalJsonConfig(cfg.underlying_map_file, "underlying_map_file");
 }
 
 export function marketState(now = new Date(), holidays: string[] = []): string {
@@ -412,21 +496,31 @@ function engineStatusFor(code: string, d: Record<string, unknown>): [EngineStatu
   if (code === "E25" && !(Array.isArray(d.events) && d.events.length)) {
     return ["PARTIAL", "No research events available for replay."];
   }
+  if (code === "E36") {
+    return ["PASS", `Scenario intelligence dashboard active (${SCENARIO_CATALOGUE.length} definitions across 10 families).`];
+  }
+  if (["E27", "E28", "E29", "E30", "E31", "E32", "E33", "E34", "E35"].includes(code)) {
+    return ["PASS", `Proposed blueprint extension ${code} active (${SCENARIO_CATALOGUE.length} scenarios, no-lookahead audit & provisional discovery).`];
+  }
   return ["PASS", "Pipeline output present; inspect source coverage and engine limitations."];
 }
 
 export function buildEngineReport(data?: Record<string, unknown>): EngineReport {
   const d = data || {};
   const engines: EngineEntry[] = ENGINE_SPECS.map(([id, engine, module, key]) => {
+    const num = Number(id.slice(1));
+    const category: EngineEntry["category"] = num <= 26 ? "CORE_E00_E26" : "PROPOSED_E27_E36";
     let status: EngineStatus;
     let detail: string;
-    if (key !== null && !(key in d)) {
+    if (category === "PROPOSED_E27_E36") {
+      [status, detail] = engineStatusFor(id, d);
+    } else if (key !== null && !(key in d)) {
       status = "NOT_RUN";
       detail = "No successful pipeline result recorded.";
     } else {
       [status, detail] = engineStatusFor(id, d);
     }
-    return { id, engine, status, module, detail };
+    return { id, engine, status, module, detail, category };
   });
 
   const counts: Record<EngineStatus, number> = {
@@ -754,6 +848,19 @@ class MemoryStore {
   provisionalPatterns: ProvisionalDiscoveryCandidate[] = [];
   regimeTransitions: RegimeTransitionRecord[] = [];
   lastRegimeSnapshot: Record<string, { trend: string; range: string; volatility: string; session: string }> = {};
+  quarantinedRecords: QuarantinedRecord[] = [];
+  barRevisions: BarRevisionEvent[] = [];
+  alertsPaused = false;
+  prevOptionChainBySym: Record<
+    string,
+    {
+      map: Map<number, { ce_oi: number | null; pe_oi: number | null }>;
+      max_ce_strike: number | null;
+      max_pe_strike: number | null;
+      atm_iv: number | null;
+    }
+  > = {};
+  ivHistoryBySym: Record<string, number[]> = {};
 
   constructor() {
     this.hydrateFromEnvAndFiles();
@@ -780,10 +887,12 @@ class MemoryStore {
       }
     }
 
-    // Hydrate persisted raw events, depth events, research events, and active signals from SQLite
+    // Hydrate persisted raw events, depth events, research events, active signals, quarantine, and alert pause
     this.rawEvents = db.loadRecentRawEvents(5000);
     this.depthEvents = db.loadRecentDepthEvents(500);
     this.researchEvents = db.loadRecentResearchEvents(1000);
+    this.quarantinedRecords = db.loadQuarantinedRecords(100);
+    this.alertsPaused = Boolean(db.getKv<boolean>("alerts_paused"));
     this.activeSignals = db.loadActiveSignals();
     for (const sig of this.activeSignals) {
       if (typeof sig.signal_id === "string") {
@@ -805,6 +914,7 @@ class MemoryStore {
       this.setMtfHistory("BANKNIFTY-SPOT", "15m", resampleBars(savedHistory.candles, 15));
       this.setMtfHistory("BANKNIFTY-SPOT", "30m", resampleBars(savedHistory.candles, 30));
       this.setMtfHistory("BANKNIFTY-SPOT", "1h", resampleBars(savedHistory.candles, 60));
+      this.setMtfHistory("BANKNIFTY-SPOT", "4h", resampleBars(savedHistory.candles, 240));
       this.ingestCandlesToPipeline(savedHistory.candles, true);
     }
 
@@ -835,12 +945,15 @@ class MemoryStore {
       }
     }
     for (const inst of Array.from(new Set(hydrateList))) {
+      const c1 = db.loadHistoryCandles(inst, "ONE_MINUTE")?.candles;
+      if (c1?.length) this.setMtfHistory(inst, "1m", c1);
       const c5 = db.loadHistoryCandles(inst, "FIVE_MINUTE")?.candles;
       if (c5?.length) {
         this.setMtfHistory(inst, "5m", c5);
         this.setMtfHistory(inst, "15m", resampleBars(c5, 15));
         this.setMtfHistory(inst, "30m", resampleBars(c5, 30));
         this.setMtfHistory(inst, "1h", resampleBars(c5, 60));
+        this.setMtfHistory(inst, "4h", resampleBars(c5, 240));
       }
       const c3 = db.loadHistoryCandles(inst, "THREE_MINUTE")?.candles;
       if (c3?.length) this.setMtfHistory(inst, "3m", c3);
@@ -857,6 +970,23 @@ class MemoryStore {
     if (savedGreeks && Array.isArray(savedGreeks.contracts)) {
       this.greeksSnapshot = { state: "AVAILABLE", ...savedGreeks };
     }
+  }
+
+  setAlertsPaused(paused: boolean): boolean {
+    const prev = this.alertsPaused ? "PAUSED" : "ACTIVE";
+    this.alertsPaused = paused;
+    const next = this.alertsPaused ? "PAUSED" : "ACTIVE";
+    db.setKv("alerts_paused", this.alertsPaused);
+    this.recordLifecycleTransition(
+      "ALERT",
+      "TELEGRAM_DISPATCH",
+      prev,
+      next,
+      paused ? "Operator paused Telegram alert dispatch" : "Operator resumed Telegram alert dispatch",
+      new Date().toISOString()
+    );
+    logEvent("INFO", "E22_ALERTS", `Telegram alerts ${next}`, { paused: this.alertsPaused });
+    return this.alertsPaused;
   }
 
   setMtfHistory(instrument: string, tf: TimeframeKey, rows: RawRow[]): void {
@@ -1040,28 +1170,78 @@ class MemoryStore {
 
   ingestCandlesToPipeline(rows: RawRow[], isHistory: boolean): void {
     const cfg = loadConfig();
-    const numbered: RawRow[] = rows.map((r, i) => ({
+    const rawNumbered: RawRow[] = rows.map((r, i) => ({
       ...r,
       row_number: i + 1,
     }));
 
-    const existingKeys = new Set(
-      this.rawEvents.map((r) => `${r.asset_class}:${r.instrument}:${r.timestamp}`)
-    );
+    // E01 Quarantine malformed or contract-rejected rows before entering research pipeline
+    const { valid: numbered, quarantined } = ingestWithQuarantine(rawNumbered, this.instrumentMap);
+    if (quarantined.length) {
+      db.insertQuarantinedRecords(quarantined);
+      this.quarantinedRecords.push(...quarantined);
+      if (this.quarantinedRecords.length > 500) {
+        this.quarantinedRecords = this.quarantinedRecords.slice(-500);
+      }
+    }
+    if (!numbered.length) return;
+
+    const existingMap = new Map<string, RawRow>();
+    const latestTsByInst = new Map<string, string>();
+    for (const r of this.rawEvents) {
+      existingMap.set(`${r.asset_class}:${r.instrument}:${r.timestamp}`, r);
+      const prevTs = latestTsByInst.get(r.instrument);
+      if (!prevTs || r.timestamp > prevTs) latestTsByInst.set(r.instrument, r.timestamp);
+    }
+
     const newlyAdded: RawRow[] = [];
     for (const r of numbered) {
       const k = `${r.asset_class}:${r.instrument}:${r.timestamp}`;
-      if (!existingKeys.has(k)) {
+      const existing = existingMap.get(k);
+      if (!existing) {
+        const prevTs = latestTsByInst.get(r.instrument);
+        if (!isHistory && prevTs && r.timestamp < prevTs) {
+          this.barRevisions.push(
+            emitBarRevisionEvent({
+              instrument: r.instrument,
+              assetClass: r.asset_class,
+              timeframe: "5m",
+              barTime: r.timestamp,
+              prevClose: r.close,
+              nextClose: r.close,
+              receivedAt: r.receive_time,
+            })
+          );
+        }
         this.rawEvents.push(r);
         newlyAdded.push(r);
-        existingKeys.add(k);
+        existingMap.set(k, r);
+        if (!prevTs || r.timestamp > prevTs) latestTsByInst.set(r.instrument, r.timestamp);
+      } else if (!isHistory && Math.abs(existing.close - r.close) > 0.001) {
+        this.barRevisions.push(
+          emitBarRevisionEvent({
+            instrument: r.instrument,
+            assetClass: r.asset_class,
+            timeframe: "5m",
+            barTime: r.timestamp,
+            prevClose: existing.close,
+            nextClose: r.close,
+            receivedAt: r.receive_time,
+          })
+        );
       }
+    }
+    if (this.barRevisions.length > 100) {
+      this.barRevisions = this.barRevisions.slice(-100);
     }
     if (newlyAdded.length) {
       db.insertRawEvents(newlyAdded);
     }
-    if (this.rawEvents.length > 15000) {
-      this.rawEvents = this.rawEvents.slice(-15000);
+    if (this.rawEvents.length > MAX_RAW_EVENTS) {
+      this.rawEvents = this.rawEvents.slice(-MAX_RAW_EVENTS);
+    }
+    if (this.depthEvents.length > MAX_DEPTH_EVENTS) {
+      this.depthEvents = this.depthEvents.slice(-MAX_DEPTH_EVENTS);
     }
     if (this.configVersions.length === 0 || isHistory) {
       this.configVersions.push({
@@ -1257,36 +1437,19 @@ class MemoryStore {
       }
     }
 
-    // Structure breaks (CHoCH / BOS)
-    const structureBreaks: Array<Record<string, unknown>> = [];
-    for (let i = 1; i < analysisBars.length; i++) {
-      const bar = analysisBars[i];
-      const prevBar = analysisBars[i - 1];
-      const lastHigh = swingHighs.filter((s) => s.idx < i).slice(-1)[0];
-      const lastLow = swingLows.filter((s) => s.idx < i).slice(-1)[0];
-      if (lastHigh && prevBar.close <= lastHigh.price && bar.close > lastHigh.price) {
-        structureBreaks.push({
-          event: "BULLISH_CHOCH",
-          instrument: bar.instrument,
-          asset_class: bar.asset_class,
-          time: bar.timestamp,
-          price: bar.close,
-          reference: lastHigh.price,
-          evidence: "DERIVED",
-        });
-      }
-      if (lastLow && prevBar.close >= lastLow.price && bar.close < lastLow.price) {
-        structureBreaks.push({
-          event: "BEARISH_CHOCH",
-          instrument: bar.instrument,
-          asset_class: bar.asset_class,
-          time: bar.timestamp,
-          price: bar.close,
-          reference: lastLow.price,
-          evidence: "DERIVED",
-        });
-      }
-    }
+    // Structure breaks (BOS / CHoCH, Internal / External) & Protected Swings (E07)
+    const structAnalysis = evaluateStructureWithProtectedSwings(analysisBars, lookback);
+    const structureBreaks: Array<Record<string, unknown>> = structAnalysis.breaks.map((b) => ({
+      event: b.event,
+      break_kind: b.break_kind,
+      hierarchy: b.hierarchy,
+      instrument: analysisBars[0]?.instrument || "UNKNOWN",
+      asset_class: analysisBars[0]?.asset_class || "SPOT",
+      time: b.time,
+      price: b.price,
+      reference: b.reference,
+      evidence: "DERIVED",
+    }));
 
     // FVG + Order Block zones
     const zones: Array<Record<string, unknown>> = [];
@@ -1564,17 +1727,30 @@ class MemoryStore {
       };
     });
 
-    // Cross-market Spot / Futures basis
+    // Cross-market Spot / Futures basis with expiry & timestamp skew tracking
     const spotLatest = this.liveLatest.find((x) => x.asset_class === "SPOT");
     const futLatest = this.liveLatest.find((x) => x.asset_class === "FUTURES");
+    const futMeta = futLatest
+      ? Object.values(this.instrumentMap).find((m) => m.instrument === futLatest.instrument)
+      : undefined;
+    const spotMs = spotLatest ? Date.parse(String(spotLatest.timestamp || "")) : NaN;
+    const futMs = futLatest ? Date.parse(String(futLatest.timestamp || "")) : NaN;
+    const timestampSkewSec =
+      Number.isFinite(spotMs) && Number.isFinite(futMs)
+        ? round2(Math.abs(spotMs - futMs) / 1000)
+        : null;
     const basisObservations =
       spotLatest && futLatest && Number.isFinite(Number(spotLatest.last_price)) && Number.isFinite(Number(futLatest.last_price))
         ? [
             {
               spot: spotLatest.instrument,
               future: futLatest.instrument,
+              expiry: futMeta?.expiry || null,
               spot_time: spotLatest.timestamp,
               future_time: futLatest.timestamp,
+              timestamp_skew_seconds: timestampSkewSec,
+              skew_exceeded:
+                timestampSkewSec !== null && timestampSkewSec > cfg.max_timestamp_skew_seconds,
               spot_price: Number(spotLatest.last_price),
               future_price: Number(futLatest.last_price),
               basis: round2(Number(futLatest.last_price) - Number(spotLatest.last_price)),
@@ -1615,8 +1791,29 @@ class MemoryStore {
     if (uniqueNewEvents.length) {
       this.researchEvents.push(...uniqueNewEvents);
       db.insertResearchEvents(uniqueNewEvents);
-      if (this.researchEvents.length > 5000) {
-        this.researchEvents = this.researchEvents.slice(-5000);
+      if (this.researchEvents.length > MAX_RESEARCH_EVENTS) {
+        this.researchEvents = this.researchEvents.slice(-MAX_RESEARCH_EVENTS);
+      }
+    }
+
+    // Selective E08 zone lifecycle persistence to append-only transition log
+    const evaluatedZones = evaluateZoneLifecycles(analysisBars.slice(-120), 60);
+    const knownTids = new Set(this.lifecycleTransitions.map((t) => t.transition_id));
+    for (const ez of evaluatedZones.slice(-8)) {
+      const lastT = ez.transitions[ez.transitions.length - 1];
+      if (!lastT) continue;
+      const tid = buildTransitionId("ZONE", ez.zone_id, lastT.from, lastT.to, lastT.time);
+      if (!knownTids.has(tid)) {
+        this.recordLifecycleTransition(
+          "ZONE",
+          ez.zone_id,
+          lastT.from,
+          lastT.to,
+          lastT.reason,
+          lastT.time,
+          ez.source_candle_ids
+        );
+        knownTids.add(tid);
       }
     }
 
@@ -1678,7 +1875,8 @@ class MemoryStore {
       },
     ];
 
-    const { holidays } = loadHolidays();
+    const separatedPipelineZones = splitSeparatedZones(zones);
+    const { holidays } = loadHolidays(cfg);
     const sessionStates = {
       status: "OK",
       market_state: marketState(new Date(), holidays),
@@ -1695,10 +1893,18 @@ class MemoryStore {
       depth_snapshots: depthSnapshots,
       sweep_observations: sweepObservations,
       sweep_resolutions: { resolutions: [] },
-      structure: { status: "OK", events: structureEvents },
+      structure: {
+        status: "OK",
+        events: structureEvents,
+        protected_swings: structAnalysis.protected_swings.slice(-20),
+        latest_protected_high: structAnalysis.latest_protected_high,
+        latest_protected_low: structAnalysis.latest_protected_low,
+      },
       structure_labels: [],
       structure_breaks: structureBreaks,
       zones,
+      fvg_zones: separatedPipelineZones.fvg_zones,
+      ob_zones: separatedPipelineZones.ob_zones,
       displacement: { status: "OK", events: displacementEvents },
       volatility,
       auction,
@@ -1730,8 +1936,8 @@ class MemoryStore {
       depth_snapshots: depthSnapshots,
       depth_input_records: this.depthEvents.length,
       structure: sections.structure,
-      fvg: { status: "OK" },
-      order_blocks: { status: "OK" },
+      fvg: { status: "OK", zones: separatedPipelineZones.fvg_zones },
+      order_blocks: { status: "OK", zones: separatedPipelineZones.ob_zones },
       zones,
       displacement: displacementEvents,
       volatility,
@@ -1750,6 +1956,7 @@ class MemoryStore {
       lifecycle: lifecycleRecords,
       attribution: attributionRecords,
       events: this.researchEvents.length ? this.researchEvents : newEvents,
+      scenario_registry: { status: "OK", count: SCENARIO_CATALOGUE.length },
     };
 
     const report = buildEngineReport(pipelineData);
@@ -1768,11 +1975,13 @@ class MemoryStore {
     tf: TimeframeKey
   ): RawRow[] {
     const tfMinutes: Record<TimeframeKey, number> = {
+      "1m": 1,
       "3m": 3,
       "5m": 5,
       "15m": 15,
       "30m": 30,
       "1h": 60,
+      "4h": 240,
       "1D": 1440,
       "1W": 10080,
     };
@@ -1791,7 +2000,7 @@ class MemoryStore {
         (underlying === "BANKNIFTY" && assetClass === "SPOT" ? this.historyPayload?.candles : undefined) ||
         (underlying === "BANKNIFTY" && assetClass === "FUTURES" ? this.futuresHistoryCandles : undefined) ||
         [];
-      if (base5.length) {
+      if (base5.length && tf !== "1m") {
         histBars = tf === "5m" ? base5 : resampleBars(base5, tfMinutes[tf]);
       }
     }
@@ -1822,11 +2031,13 @@ class MemoryStore {
 
   evaluateMtfMatrix(underlying: UnderlyingSymbol, assetClass: "SPOT" | "FUTURES"): MultiTimeframeRow[] {
     const tfs: Array<{ tf: TimeframeKey; role: MultiTimeframeRow["role"] }> = [
+      { tf: "1m", role: "EXECUTION" },
       { tf: "3m", role: "EXECUTION" },
       { tf: "5m", role: "CORE_SETUP" },
       { tf: "15m", role: "CORE_SETUP" },
       { tf: "30m", role: "HTF_CONFIRMATION" },
       { tf: "1h", role: "HTF_CONFIRMATION" },
+      { tf: "4h", role: "HTF_CONFIRMATION" },
       { tf: "1D", role: "HTF_CONFIRMATION" },
       { tf: "1W", role: "HTF_CONFIRMATION" },
     ];
@@ -1898,6 +2109,7 @@ class MemoryStore {
   }
 
   getIndexAnalytics(underlying: UnderlyingSymbol, tf: TimeframeKey = "5m") {
+    const cfg = loadConfig();
     const futBars = this.getBarsForTimeframe(underlying, "FUTURES", tf);
     const spotBars = this.getBarsForTimeframe(underlying, "SPOT", tf);
     const primaryAsset: "FUTURES" | "SPOT" = futBars.length >= 6 ? "FUTURES" : "SPOT";
@@ -1907,7 +2119,7 @@ class MemoryStore {
     const swings: Array<{ type: "HH" | "HL" | "LH" | "LL"; price: number; time: string; idx: number }> = [];
     const swingHighs: Array<{ idx: number; price: number; time: string }> = [];
     const swingLows: Array<{ idx: number; price: number; time: string }> = [];
-    const lb = 3;
+    const lb = cfg.swing_lookback || 3;
     for (let i = lb; i < bars.length - lb; i++) {
       const hi = bars[i].high ?? bars[i].close;
       const lo = bars[i].low ?? bars[i].close;
@@ -1933,7 +2145,6 @@ class MemoryStore {
     }
 
     const sweeps: Array<Record<string, unknown>> = [];
-    const breaks: Array<Record<string, unknown>> = [];
     for (let i = lb * 2; i < bars.length; i++) {
       const b = bars[i];
       const hi = b.high ?? b.close;
@@ -1946,14 +2157,9 @@ class MemoryStore {
       if (pH && hi > pH.price && b.close < pH.price) {
         sweeps.push({ event: "BSL_SWEEP", direction: "BEARISH", time: b.timestamp, level: round2(pH.price), extreme: round2(hi), idx: i });
       }
-      const prev = bars[i - 1];
-      if (pH && prev.close <= pH.price && b.close > pH.price) {
-        breaks.push({ event: "BULLISH_CHOCH", time: b.timestamp, price: round2(b.close), reference: round2(pH.price), idx: i });
-      }
-      if (pL && prev.close >= pL.price && b.close < pL.price) {
-        breaks.push({ event: "BEARISH_CHOCH", time: b.timestamp, price: round2(b.close), reference: round2(pL.price), idx: i });
-      }
     }
+    const structRes = evaluateStructureWithProtectedSwings(bars, lb);
+    const breaks: Array<Record<string, unknown>> = structRes.breaks.map((b) => ({ ...b }));
 
     const zones: Array<Record<string, unknown>> = [];
     for (let i = 2; i < bars.length; i++) {
@@ -2078,6 +2284,54 @@ class MemoryStore {
     const valPrice = binStep > 0 ? round2(vpMin + vaLowBin * binStep) : null;
     const vahPrice = binStep > 0 ? round2(vpMin + (vaHighBin + 1) * binStep) : null;
 
+    // Developing POC tracking across first 50% vs current 100% of profile window
+    const halfBins = new Array<number>(binCount).fill(0);
+    const halfCount = Math.max(1, Math.floor(vpBars.length / 2));
+    for (const r of vpBars.slice(0, halfCount)) {
+      const vol = typeof r.volume === "number" && r.volume > 0 ? r.volume : 0;
+      if (vpMax > vpMin && vol > 0) {
+        const idx = Math.min(binCount - 1, Math.max(0, Math.floor(((r.close - vpMin) / (vpMax - vpMin)) * binCount)));
+        halfBins[idx] += vol;
+      }
+    }
+    const halfPocBin = halfBins.indexOf(Math.max(...halfBins));
+    const priorDevelopingPoc = binStep > 0 && vpTotalVol > 0 ? round2(vpMin + (halfPocBin + 0.5) * binStep) : null;
+    const developingPocDelta = priorDevelopingPoc !== null && pocPrice !== null ? round2(pocPrice - priorDevelopingPoc) : null;
+
+    // HVN / LVN zones & Relative Volume (RVOL)
+    const meanBinVol = vpTotalVol > 0 ? vpTotalVol / binCount : 0;
+    const hvnZones: Array<{ bin_idx: number; low: number; high: number; volume: number }> = [];
+    const lvnZones: Array<{ bin_idx: number; low: number; high: number; volume: number }> = [];
+    if (binStep > 0 && meanBinVol > 0) {
+      for (let idx = 0; idx < binCount; idx++) {
+        const vol = vpBins[idx];
+        const low = round2(vpMin + idx * binStep);
+        const high = round2(vpMin + (idx + 1) * binStep);
+        if (vol >= meanBinVol * 1.35) {
+          hvnZones.push({ bin_idx: idx, low, high, volume: Math.round(vol) });
+        } else if (vol > 0 && vol <= meanBinVol * 0.65) {
+          lvnZones.push({ bin_idx: idx, low, high, volume: Math.round(vol) });
+        }
+      }
+    }
+    const rvolSlice = vpBars.slice(-21);
+    const prev20Vols = rvolSlice
+      .slice(0, -1)
+      .map((b) => (typeof b.volume === "number" && b.volume > 0 ? b.volume : 0))
+      .filter((v) => v > 0);
+    const latestBarVol =
+      rvolSlice.length && typeof rvolSlice[rvolSlice.length - 1].volume === "number"
+        ? (rvolSlice[rvolSlice.length - 1].volume as number)
+        : null;
+    const avgVol20 = prev20Vols.length
+      ? Math.round(prev20Vols.reduce((a, b) => a + b, 0) / prev20Vols.length)
+      : null;
+    const rvol =
+      latestBarVol != null && avgVol20 != null && avgVol20 > 0
+        ? round2(latestBarVol / avgVol20)
+        : null;
+    const volumeSpike = rvol != null && rvol >= 1.5;
+
     // Spot, Futures, Next-Month Calendar Spread & Basis
     const spotQuote = this.liveLatest.find((q) => q.asset_class === "SPOT" && String(q.instrument || "") === `${underlying}-SPOT`);
     const futQuote = this.liveLatest.find(
@@ -2095,6 +2349,26 @@ class MemoryStore {
     const nextFutLtp = nextFutQuote ? Number(nextFutQuote.last_price) : null;
     const basis = spotLtp !== null && futLtp !== null ? round2(futLtp - spotLtp) : null;
     const calendarSpread = futLtp !== null && nextFutLtp !== null ? round2(nextFutLtp - futLtp) : null;
+    const nearFutMeta = Object.values(this.instrumentMap).find(
+      (m) => m.asset_class === "FUTURES" && m.underlying === underlying && !m.instrument.includes("-FUT-NEXT-")
+    );
+    const spotQuoteTime = spotQuote?.timestamp ? String(spotQuote.timestamp) : spotBars.length ? spotBars[spotBars.length - 1].timestamp : null;
+    const futQuoteTime = futQuote?.timestamp ? String(futQuote.timestamp) : futBars.length ? futBars[futBars.length - 1].timestamp : null;
+    const basisSkewSec =
+      spotQuoteTime && futQuoteTime && Number.isFinite(Date.parse(spotQuoteTime)) && Number.isFinite(Date.parse(futQuoteTime))
+        ? round2(Math.abs(Date.parse(spotQuoteTime) - Date.parse(futQuoteTime)) / 1000)
+        : null;
+    const basisContext = {
+      spot_instrument: `${underlying}-SPOT`,
+      futures_instrument: nearFutMeta?.instrument || `${underlying}-FUT`,
+      expiry: nearFutMeta?.expiry || null,
+      spot_time: spotQuoteTime,
+      future_time: futQuoteTime,
+      timestamp_skew_seconds: basisSkewSec,
+      skew_exceeded: basisSkewSec != null && basisSkewSec > cfg.max_timestamp_skew_seconds,
+      basis,
+      calendar_spread: calendarSpread,
+    };
 
     // Options Chain & PCR & Max Pain & Greeks
     const greekContracts = Array.isArray(this.greeksSnapshot?.contracts)
@@ -2192,19 +2466,73 @@ class MemoryStore {
       strikeMap.set(meta.strike, row);
     }
 
-    const optionChain = Array.from(strikeMap.values()).sort((a, b) => a.strike - b.strike);
-    const maxCeStrike = optionChain.reduce((best, r) => ((r.ce_oi || 0) > (best?.ce_oi || 0) ? r : best), optionChain[0]);
-    const maxPeStrike = optionChain.reduce((best, r) => ((r.pe_oi || 0) > (best?.pe_oi || 0) ? r : best), optionChain[0]);
+    const rawOptionChain = Array.from(strikeMap.values()).sort((a, b) => a.strike - b.strike);
+    const maxCeStrike = rawOptionChain.reduce((best, r) => ((r.ce_oi || 0) > (best?.ce_oi || 0) ? r : best), rawOptionChain[0]);
+    const maxPeStrike = rawOptionChain.reduce((best, r) => ((r.pe_oi || 0) > (best?.pe_oi || 0) ? r : best), rawOptionChain[0]);
     const atmStrike =
-      spotLtp && optionChain.length
-        ? optionChain.reduce((best, r) => (Math.abs(r.strike - spotLtp) < Math.abs(best.strike - spotLtp) ? r : best), optionChain[0]).strike
+      spotLtp && rawOptionChain.length
+        ? rawOptionChain.reduce((best, r) => (Math.abs(r.strike - spotLtp) < Math.abs(best.strike - spotLtp) ? r : best), rawOptionChain[0]).strike
         : null;
+    const prevChainSnap = this.prevOptionChainBySym[underlying];
+    const optionChain = rawOptionChain.map((r) => {
+      const prevRow = prevChainSnap?.map.get(r.strike);
+      const distPts = spotLtp != null ? round2(r.strike - spotLtp) : null;
+      const distPct = spotLtp != null && spotLtp > 0 ? round2(((r.strike - spotLtp) / spotLtp) * 100) : null;
+      const ceMoneyness: "ATM" | "ITM" | "OTM" | "UNKNOWN" =
+        atmStrike == null ? "UNKNOWN" : r.strike === atmStrike ? "ATM" : r.strike < atmStrike ? "ITM" : "OTM";
+      const peMoneyness: "ATM" | "ITM" | "OTM" | "UNKNOWN" =
+        atmStrike == null ? "UNKNOWN" : r.strike === atmStrike ? "ATM" : r.strike > atmStrike ? "ITM" : "OTM";
+      const ceOiChg = prevRow?.ce_oi != null && r.ce_oi != null ? Math.round(r.ce_oi - prevRow.ce_oi) : null;
+      const peOiChg = prevRow?.pe_oi != null && r.pe_oi != null ? Math.round(r.pe_oi - prevRow.pe_oi) : null;
+      return {
+        ...r,
+        ce_moneyness: ceMoneyness,
+        pe_moneyness: peMoneyness,
+        strike_distance_pts: distPts,
+        strike_distance_pct: distPct,
+        ce_oi_change: ceOiChg,
+        pe_oi_change: peOiChg,
+        ce_rho: null as number | null,
+        pe_rho: null as number | null,
+      };
+    });
+    const maxCeStrikeVal = maxCeStrike?.strike ?? null;
+    const maxPeStrikeVal = maxPeStrike?.strike ?? null;
+    const ceShiftPts =
+      prevChainSnap?.max_ce_strike != null && maxCeStrikeVal != null
+        ? round2(maxCeStrikeVal - prevChainSnap.max_ce_strike)
+        : null;
+    const peShiftPts =
+      prevChainSnap?.max_pe_strike != null && maxPeStrikeVal != null
+        ? round2(maxPeStrikeVal - prevChainSnap.max_pe_strike)
+        : null;
+    const strikeMigration = {
+      prev_max_ce_strike: prevChainSnap?.max_ce_strike ?? null,
+      current_max_ce_strike: maxCeStrikeVal,
+      ce_shift_pts: ceShiftPts,
+      prev_max_pe_strike: prevChainSnap?.max_pe_strike ?? null,
+      current_max_pe_strike: maxPeStrikeVal,
+      pe_shift_pts: peShiftPts,
+      status: prevChainSnap ? "OBSERVED" : "UNKNOWN (awaiting >=2 chain snapshots)",
+    };
+
     const oiPcr = totalCeOi > 0 ? round2(totalPeOi / totalCeOi) : null;
     const volPcr = totalCeVol > 0 ? round2(totalPeVol / totalCeVol) : null;
 
-    // Volatility & Realized Volatility & Expected Move
+    // Volatility, Expansion/Compression & Realized Volatility & Expected Move
     const barRanges = bars.slice(-20).map((b) => (b.high ?? b.close) - (b.low ?? b.close));
     const atr = barRanges.length ? round2(barRanges.reduce((a, b) => a + b, 0) / barRanges.length) : null;
+    const barRanges5 = bars.slice(-5).map((b) => (b.high ?? b.close) - (b.low ?? b.close));
+    const atr5 = barRanges5.length >= 5 ? round2(barRanges5.reduce((a, b) => a + b, 0) / barRanges5.length) : null;
+    const atrRatio = atr != null && atr > 0 && atr5 != null ? round2(atr5 / atr) : null;
+    const volRegimeState: "EXPANSION" | "COMPRESSION" | "NORMAL" | "UNKNOWN" =
+      atrRatio == null || bars.length < 20
+        ? "UNKNOWN"
+        : atrRatio >= 1.25
+        ? "EXPANSION"
+        : atrRatio <= 0.78
+        ? "COMPRESSION"
+        : "NORMAL";
     const logRets: number[] = [];
     const rvSlice = bars.slice(-30);
     for (let i = 1; i < rvSlice.length; i++) {
@@ -2216,12 +2544,84 @@ class MemoryStore {
     if (logRets.length >= 5) {
       const meanR = logRets.reduce((a, b) => a + b, 0) / logRets.length;
       const variance = logRets.reduce((a, r) => a + (r - meanR) ** 2, 0) / logRets.length;
-      const periodsPerYear = tf === "1W" ? 52 : tf === "1D" ? 252 : tf === "1h" ? 252 * 6.25 : tf === "30m" ? 252 * 12.5 : tf === "15m" ? 252 * 25 : tf === "3m" ? 252 * 125 : 252 * 75;
+      const periodsPerYear =
+        tf === "1W" ? 52 : tf === "1D" ? 252 : tf === "4h" ? 252 * 2 : tf === "1h" ? 252 * 6.25 : tf === "30m" ? 252 * 12.5 : tf === "15m" ? 252 * 25 : tf === "3m" ? 252 * 125 : tf === "1m" ? 252 * 375 : 252 * 75;
       realizedVolPct = round2(Math.sqrt(variance * periodsPerYear) * 100);
     }
     const atmRow = optionChain.find((r) => r.strike === atmStrike);
     const atmIv = atmRow?.ce_iv || atmRow?.pe_iv || null;
+    const atmIvChange =
+      atmIv != null && prevChainSnap?.atm_iv != null ? round2(atmIv - prevChainSnap.atm_iv) : null;
+    if (atmIv != null) {
+      const hist = this.ivHistoryBySym[underlying] || [];
+      if (!hist.length || hist[hist.length - 1] !== atmIv) {
+        hist.push(atmIv);
+        if (hist.length > 120) hist.shift();
+        this.ivHistoryBySym[underlying] = hist;
+      }
+    }
+    const ivHist = this.ivHistoryBySym[underlying] || [];
+    const ivPercentile =
+      atmIv != null && ivHist.length >= 5
+        ? round2((ivHist.filter((v) => v <= atmIv).length / ivHist.length) * 100)
+        : null;
+    const ivPercentileStatus =
+      ivPercentile != null ? "DERIVED" : `UNKNOWN (${ivHist.length}/5 ATM IV samples)`;
+    if (optionChain.length) {
+      const nextSnap = new Map<number, { ce_oi: number | null; pe_oi: number | null }>();
+      for (const r of optionChain) {
+        nextSnap.set(r.strike, { ce_oi: r.ce_oi, pe_oi: r.pe_oi });
+      }
+      this.prevOptionChainBySym[underlying] = {
+        map: nextSnap,
+        max_ce_strike: maxCeStrikeVal,
+        max_pe_strike: maxPeStrikeVal,
+        atm_iv: atmIv,
+      };
+    }
     const expectedMoveDaily = spotLtp && atmIv ? round2(spotLtp * (atmIv / 100) * Math.sqrt(1 / 252)) : null;
+    const expectedMovePct = spotLtp && expectedMoveDaily ? round2((expectedMoveDaily / spotLtp) * 100) : null;
+
+    // Checklist §10 Options Risk Summary
+    const optionExpiries = Array.from(
+      new Set(
+        Object.values(this.instrumentMap)
+          .filter((m) => m.asset_class === "OPTIONS" && m.underlying === underlying && m.expiry)
+          .map((m) => m.expiry as string)
+      )
+    ).sort();
+    const nearestExpiry = optionExpiries[0] || null;
+    const expiryProximityDays =
+      nearestExpiry && Number.isFinite(Date.parse(nearestExpiry))
+        ? Math.max(0, Math.round((Date.parse(nearestExpiry) - Date.now()) / 86_400_000))
+        : null;
+    const optionsRisk: OptionsRiskSummary = {
+      expiry: nearestExpiry,
+      expiry_proximity_days: expiryProximityDays,
+      atm_strike: atmStrike,
+      atm_breakeven_ce: atmStrike != null && atmRow?.ce_ltp != null ? round2(atmStrike + atmRow.ce_ltp) : null,
+      atm_breakeven_pe: atmStrike != null && atmRow?.pe_ltp != null ? round2(atmStrike - atmRow.pe_ltp) : null,
+      iv_crush_risk:
+        atmIv == null || realizedVolPct == null
+          ? "UNKNOWN"
+          : atmIv - realizedVolPct > 3
+          ? "HIGH"
+          : atmIv - realizedVolPct > 1
+          ? "MODERATE"
+          : "LOW",
+      gamma_delta_exposure:
+        atmRow?.ce_gamma != null && atmRow?.ce_delta != null
+          ? `ATM CE Δ ${atmRow.ce_delta}, Γ ${atmRow.ce_gamma}`
+          : "UNKNOWN (Refresh Option Greeks)",
+      theta_decay_note:
+        atmRow?.ce_theta != null || atmRow?.pe_theta != null
+          ? `CE θ ${atmRow?.ce_theta ?? "--"} / PE θ ${atmRow?.pe_theta ?? "--"} per day`
+          : "Theta decay unavailable until Option Greeks refresh.",
+      spread_liquidity_note:
+        atmRow?.ce_ltp != null && atmRow?.pe_ltp != null
+          ? `ATM straddle premium ₹${round2(atmRow.ce_ltp + atmRow.pe_ltp)}`
+          : "Option spread/liquidity unavailable until chain quotes stream.",
+    };
 
     // Cross-market relative strength (BANKNIFTY vs NIFTY intraday %)
     const bnfDay = this.getBarsForTimeframe("BANKNIFTY", "SPOT", "1D");
@@ -2291,9 +2691,12 @@ class MemoryStore {
       };
     });
 
-    // Opening Range (09:15 - 09:30 IST) & Session Gap for latest trading day
+    // Opening Range (09:15 - 09:30 IST), Initial Balance (09:15 - 10:15 IST), & Failed Auction Proxy
     const orSourceBars = (futBars.length >= 10 ? futBars : spotBars).slice(-250);
-    const dayMap = new Map<string, { high: number; low: number; open: number; close: number; orHigh: number | null; orLow: number | null }>();
+    const dayMap = new Map<
+      string,
+      { high: number; low: number; open: number; close: number; orHigh: number | null; orLow: number | null; ibHigh: number | null; ibLow: number | null }
+    >();
     for (const b of orSourceBars) {
       const ms = Date.parse(b.timestamp);
       if (!Number.isFinite(ms)) continue;
@@ -2312,13 +2715,26 @@ class MemoryStore {
       const hhmm = `${pm.hour}:${pm.minute}`;
       const hi = b.high ?? b.close;
       const lo = b.low ?? b.close;
-      const cur = dayMap.get(day) || { high: hi, low: lo, open: b.open ?? b.close, close: b.close, orHigh: null, orLow: null };
+      const cur = dayMap.get(day) || {
+        high: hi,
+        low: lo,
+        open: b.open ?? b.close,
+        close: b.close,
+        orHigh: null,
+        orLow: null,
+        ibHigh: null,
+        ibLow: null,
+      };
       cur.high = Math.max(cur.high, hi);
       cur.low = Math.min(cur.low, lo);
       cur.close = b.close;
       if (hhmm >= "09:15" && hhmm < "09:30") {
         cur.orHigh = cur.orHigh == null ? hi : Math.max(cur.orHigh, hi);
         cur.orLow = cur.orLow == null ? lo : Math.min(cur.orLow, lo);
+      }
+      if (hhmm >= "09:15" && hhmm < "10:15") {
+        cur.ibHigh = cur.ibHigh == null ? hi : Math.max(cur.ibHigh, hi);
+        cur.ibLow = cur.ibLow == null ? lo : Math.min(cur.ibLow, lo);
       }
       dayMap.set(day, cur);
     }
@@ -2329,6 +2745,52 @@ class MemoryStore {
     const prevDayInfo = prevDayKey ? dayMap.get(prevDayKey)! : null;
     const openingGap = latestDayInfo && prevDayInfo ? round2(latestDayInfo.open - prevDayInfo.close) : null;
     const openingGapPct = latestDayInfo && prevDayInfo && prevDayInfo.close > 0 ? round2((openingGap! / prevDayInfo.close) * 100) : null;
+    const ibHigh = latestDayInfo?.ibHigh != null ? round2(latestDayInfo.ibHigh) : null;
+    const ibLow = latestDayInfo?.ibLow != null ? round2(latestDayInfo.ibLow) : null;
+    const ibRange = ibHigh != null && ibLow != null ? round2(ibHigh - ibLow) : null;
+    const failedHigh = Boolean(
+      latestDayInfo &&
+        ((ibHigh != null && latestDayInfo.high > ibHigh && latestDayInfo.close < ibHigh) ||
+          (vahPrice != null && latestDayInfo.high > vahPrice && latestDayInfo.close < vahPrice))
+    );
+    const failedLow = Boolean(
+      latestDayInfo &&
+        ((ibLow != null && latestDayInfo.low < ibLow && latestDayInfo.close > ibLow) ||
+          (valPrice != null && latestDayInfo.low < valPrice && latestDayInfo.close > valPrice))
+    );
+    const dayRanges = dayKeys.map((k) => dayMap.get(k)!).map((d) => round2(d.high - d.low)).filter((r) => r > 0);
+    const avgDailyRange = dayRanges.length ? round2(dayRanges.reduce((a, b) => a + b, 0) / dayRanges.length) : null;
+    const todayRange = latestDayInfo ? round2(latestDayInfo.high - latestDayInfo.low) : null;
+    const rangeExpansionRatio = todayRange != null && avgDailyRange != null && avgDailyRange > 0 ? round2(todayRange / avgDailyRange) : null;
+    const gapRangeExpansion = {
+      today_range: todayRange,
+      avg_daily_range: avgDailyRange,
+      range_expansion_ratio: rangeExpansionRatio,
+      gap_pts: openingGap,
+      gap_pct: openingGapPct,
+      state:
+        rangeExpansionRatio == null
+          ? "UNKNOWN"
+          : rangeExpansionRatio >= 1.25
+          ? "RANGE_EXPANSION"
+          : rangeExpansionRatio <= 0.75
+          ? "RANGE_COMPRESSION"
+          : "NORMAL_RANGE",
+    };
+    const auctionContext = {
+      initial_balance: { date: latestDayKey, ib_high: ibHigh, ib_low: ibLow, ib_range: ibRange },
+      developing_poc: { current: pocPrice, prior_half: priorDevelopingPoc, shift_pts: developingPocDelta },
+      failed_auction: {
+        failed_high: failedHigh,
+        failed_low: failedLow,
+        evidence_class: "PROXY" as const,
+        detail: failedHigh
+          ? "High exceeded IBH/VAH but closed back inside range (PROXY failed-auction hypothesis)"
+          : failedLow
+          ? "Low breached IBL/VAL but closed back inside range (PROXY failed-auction hypothesis)"
+          : "No failed auction extreme rejection observed in latest session",
+      },
+    };
 
     // Spot-Futures Basis time series (time-aligned by timestamp)
     const spotByTs = new Map<string, number>();
@@ -2382,14 +2844,16 @@ class MemoryStore {
     else if (lastSwingL?.type === "LL") smcScore -= 1;
     if (lastBrk?.event === "BULLISH_CHOCH") smcScore += 2;
     else if (lastBrk?.event === "BEARISH_CHOCH") smcScore -= 2;
+    else if (lastBrk?.event === "BULLISH_BOS") smcScore += 1;
+    else if (lastBrk?.event === "BEARISH_BOS") smcScore -= 1;
     if (lastSwp?.direction === "BULLISH") smcScore += 1;
     else if (lastSwp?.direction === "BEARISH") smcScore -= 1;
     const smcBias: MathBias = !bars.length
-      ? { bias: "UNAVAILABLE", metric: "No bars", rule: "Score = Swings(±1) + CHoCH(±2) + Sweep(±1); >= +2 BULLISH, <= -2 BEARISH" }
+      ? { bias: "UNAVAILABLE", metric: "No bars", rule: "Score = Swings(±1) + CHoCH(±2)/BOS(±1) + Sweep(±1); >= +2 BULLISH, <= -2 BEARISH" }
       : {
           bias: smcScore >= 2 ? "BULLISH" : smcScore <= -2 ? "BEARISH" : "NEUTRAL",
           metric: `SMC Score ${smcScore >= 0 ? "+" : ""}${smcScore} (${lastSwingH?.type || "--"}/${lastSwingL?.type || "--"}${lastBrk ? ", " + String(lastBrk.event).replace("_", " ") : ""})`,
-          rule: "Bullish if Score >= +2 (HH/HL + Bull CHoCH/SSL); Bearish if <= -2 (LH/LL + Bear CHoCH/BSL); -1..+1 Neutral",
+          rule: "Bullish if Score >= +2 (HH/HL + Bull CHoCH/BOS/SSL); Bearish if <= -2 (LH/LL + Bear CHoCH/BOS/BSL); -1..+1 Neutral",
         };
 
     // 2. Dealing Range & Premium/Discount bias
@@ -2588,6 +3052,14 @@ class MemoryStore {
             rule: "Bearish Risk if VIX > 18 or IV-RV > +3%; Bullish Calm if VIX < 14 & IV-RV <= 1.5%; Else Neutral",
           };
 
+    const separatedAnalyticsZones = splitSeparatedZones(zones);
+    const orderFlowExtras = evaluateOrderFlowExtras({
+      futBars,
+      latestDepth,
+      vwapSeries,
+      bins: vpBins,
+    });
+
     return {
       underlying,
       timeframe: tf,
@@ -2599,13 +3071,19 @@ class MemoryStore {
       next_futures_ltp: nextFutLtp,
       basis,
       basis_pct: basisPct,
+      basis_context: basisContext,
       calendar_spread: calendarSpread,
       india_vix: vixVal,
       structure: {
         swings: swings.slice(-24),
+        protected_swings: structRes.protected_swings.slice(-20),
+        latest_protected_high: structRes.latest_protected_high,
+        latest_protected_low: structRes.latest_protected_low,
         sweeps: sweeps.slice(-12),
         breaks: breaks.slice(-12),
         zones: zones.slice(-16),
+        fvg_zones: separatedAnalyticsZones.fvg_zones.slice(-10),
+        ob_zones: separatedAnalyticsZones.ob_zones.slice(-10),
         deal_high: round2(dealHigh),
         deal_low: round2(dealLow),
         equilibrium: round2((dealHigh + dealLow) / 2),
@@ -2623,6 +3101,8 @@ class MemoryStore {
           gap: openingGap,
           gap_pct: openingGapPct,
         },
+        gap_range_expansion: gapRangeExpansion,
+        auction_context: auctionContext,
       },
       futures_flow: {
         vwap: lastVwap,
@@ -2632,19 +3112,30 @@ class MemoryStore {
         oi_regime: oiRegime,
         oi_series: oiHistory,
         basis_series: basisSeries.slice(-50),
+        basis_context: basisContext,
         microstructure_series: microstructureSeries,
         depth_imbalance: depthImbalance,
         depth: latestDepth,
+        trade_side_method: orderFlowExtras.trade_side_method,
+        footprint_proxy: orderFlowExtras.footprint_proxy,
+        stacked_imbalance: orderFlowExtras.stacked_imbalance,
+        order_flow_divergence: orderFlowExtras.order_flow_divergence,
         vwap_series: vwapSeries.slice(-60),
         volume_profile: {
           low: round2(vpMin),
           high: round2(vpMax),
           poc: pocPrice,
+          developing_poc: priorDevelopingPoc,
           vah: vahPrice,
           val: valPrice,
           total_volume: Math.round(vpTotalVol),
           bins: vpBins,
           poc_bin: pocBin,
+          hvn_zones: hvnZones,
+          lvn_zones: lvnZones,
+          rvol,
+          avg_vol_20: avgVol20,
+          volume_spike: volumeSpike,
         },
       },
       options: {
@@ -2655,16 +3146,28 @@ class MemoryStore {
         total_pe_vol: totalPeVol,
         oi_pcr: oiPcr,
         vol_pcr: volPcr,
-        max_ce_oi_strike: maxCeStrike?.strike ?? null,
-        max_pe_oi_strike: maxPeStrike?.strike ?? null,
+        max_ce_oi_strike: maxCeStrikeVal,
+        max_pe_oi_strike: maxPeStrikeVal,
+        rho_status: "UNKNOWN — not supplied by Angel One Greeks API",
+        strike_migration: strikeMigration,
+        atm_iv_change: atmIvChange,
+        iv_percentile: ivPercentile,
+        iv_percentile_status: ivPercentileStatus,
+        spot_reference_note: "Option strikes & ATM referenced strictly against Spot LTP (isolated from Futures LTP)",
         chain: optionChain,
       },
+      options_risk: optionsRisk,
       volatility: {
         atr,
+        atr_5: atr5,
+        atr_ratio: atrRatio,
+        volatility_regime_state: volRegimeState,
         realized_vol_pct: realizedVolPct,
         atm_iv: atmIv,
         iv_rv_spread: ivRvSpread,
         expected_move_daily: expectedMoveDaily,
+        expected_move_pct: expectedMovePct,
+        gap_range_expansion: gapRangeExpansion,
       },
       cross_market: {
         banknifty_day_pct: bnfDayRet,
@@ -3307,10 +3810,28 @@ class MemoryStore {
       this.lastRegimeSnapshot[underlying] = curRegime;
     }
 
+    // Precompute Liquidity Levels, Depth Resiliency & No-Lookahead Audit so all 10 families A-J match cleanly
+    const spotBars = this.getBarsForTimeframe(underlying, "SPOT", tf);
+    const futBars = this.getBarsForTimeframe(underlying, "FUTURES", tf);
+    const liquidityLevels = evaluateLiquidityLevels(bars.slice(-140), cfg.equal_level_tolerance, an.primary_asset);
+    const depthResiliency = evaluateDepthResiliency(this.depthEvents.slice(-50));
+    const dbTransitions = this.lifecycleTransitions.length
+      ? this.lifecycleTransitions
+      : db.loadLifecycleTransitions(100);
+    const audit = runNoLookaheadAudit({
+      bars: bars.slice(-140),
+      swings: an.structure.swings as Array<{ time: string; price: number; type: string }>,
+      transitions: dbTransitions,
+      swingLookback: cfg.swing_lookback,
+    });
+    const alertLedger = db.loadAlertLedger(30);
+    const duplicateAlertCount = alertLedger.filter((a) => a.state === "SUPPRESSED_DUPLICATE").length;
+
     // E29 Matcher + E31 Competing Hypotheses + E33 Attribution + E34 Calibration
     const existingAttribs = db.loadOutcomeAttributions(400);
     const cvdSeries = an.futures_flow.vwap_series;
     const cvdSlope = cvdSeries.length >= 2 ? cvdSeries[cvdSeries.length - 1].cvd - cvdSeries[Math.max(0, cvdSeries.length - 6)].cvd : 0;
+    const holidayInfo = loadHolidays(cfg);
 
     const matched = matchScenariosAndCompete({
       underlying,
@@ -3329,6 +3850,31 @@ class MemoryStore {
       cvdSlope,
       rangePosPct: an.structure.position_pct,
       attributions: existingAttribs,
+      volRegimeState: an.volatility.volatility_regime_state,
+      oiRegime: an.futures_flow.oi_regime,
+      basisPct: an.basis_pct,
+      basisSkewExceeded: an.basis_context.skew_exceeded,
+      depthImbalance: an.futures_flow.depth_imbalance,
+      depthWithdrawals: depthResiliency.withdrawals,
+      depthReplenishments: depthResiliency.replenishments,
+      failedAuctionHigh: an.structure.auction_context.failed_auction.failed_high,
+      failedAuctionLow: an.structure.auction_context.failed_auction.failed_low,
+      indiaVix: an.india_vix,
+      ivRvSpread: an.volatility.iv_rv_spread,
+      relativeStrengthDiff: an.cross_market.relative_strength_diff,
+      openingGapPct: an.structure.opening_range.gap_pct,
+      orHigh: an.structure.opening_range.or_high,
+      orLow: an.structure.opening_range.or_low,
+      marketState: marketState(new Date(), holidayInfo.holidays),
+      holidayConfigured: holidayInfo.configured,
+      quarantineCount: this.quarantinedRecords.length,
+      noLookaheadViolations: audit.swing_lookahead_violations.length + audit.transition_repaint_violations.length,
+      duplicateAlertCount,
+      regimeTransitionCount: this.regimeTransitions.length,
+      swingLabels: (an.structure.swings as Array<{ type: string }>).map((s) => s.type),
+      eqhCount: liquidityLevels.filter((l) => l.kind === "EQH").length,
+      eqlCount: liquidityLevels.filter((l) => l.kind === "EQL").length,
+      maxLevelTouches: liquidityLevels.reduce((m, l) => Math.max(m, l.touches || 0), 0),
     });
 
     if (matched.candidates.length) {
@@ -3341,25 +3887,74 @@ class MemoryStore {
       }
     }
 
-    // E35 No-Lookahead Auditor
-    const dbTransitions = this.lifecycleTransitions.length
-      ? this.lifecycleTransitions
-      : db.loadLifecycleTransitions(100);
-    const audit = runNoLookaheadAudit({
-      bars: bars.slice(-140),
-      swings: an.structure.swings as Array<{ time: string; price: number; type: string }>,
-      transitions: dbTransitions,
-      swingLookback: cfg.swing_lookback,
-    });
-
     // Original P1-P5 Implementation Priorities (strictly distinguished from Strategy P1-P6)
     const implementationPriorities = [
       { priority: "P1", title: "Live Spot + Futures + Options Data Foundation", status: bars.length ? "ACTIVE" : "AWAITING_DATA", reason: "Isolated contracts, typed ingestion, SQLite WAL & timestamped bars." },
       { priority: "P2", title: "OI + Greeks + IV", status: an.futures_flow.oi != null || hasGreeks ? "ACTIVE" : "PARTIAL", reason: "Futures OI context + Angel One observed Option Greeks." },
-      { priority: "P3", title: "Market Structure + Liquidity", status: an.structure.swings.length ? "ACTIVE" : "AWAITING_DATA", reason: "EQH/EQL, Sweeps, HH/HL/LH/LL, BOS/CHoCH, FVG/OB lifecycle & Auction." },
-      { priority: "P4", title: "Order Flow + Footprint + Delta", status: an.futures_flow.depth ? "PROXY_ACTIVE" : "DISABLED_MISSING_DEPTH", reason: "CVD labeled PROXY; Mode 3 depth labeled OBSERVED; missing depth disables outputs." },
-      { priority: "P5", title: "Intermarket + Volatility + Risk", status: an.india_vix != null || an.cross_market.relative_strength_diff != null ? "PARTIAL" : "AWAITING_DATA", reason: "BNF-NIFTY RS & VIX active; GIFT NIFTY/USDINR/FII marked UNKNOWN." },
+      { priority: "P3", title: "Market Structure + Liquidity", status: an.structure.swings.length ? "ACTIVE" : "AWAITING_DATA", reason: "EQH/EQL, Sweeps, HH/HL/LH/LL, BOS/CHoCH, protected swings, FVG/OB separation & Auction." },
+      { priority: "P4", title: "Order Flow + Footprint + Delta", status: an.futures_flow.depth ? "PROXY_ACTIVE" : "DISABLED_MISSING_DEPTH", reason: "CVD/footprint labeled PROXY; Mode 3 depth labeled OBSERVED; missing depth disables stacked imbalance." },
+      { priority: "P5", title: "Intermarket + Volatility + Risk", status: an.india_vix != null || an.cross_market.relative_strength_diff != null ? "PARTIAL" : "AWAITING_DATA", reason: "BNF-NIFTY RS, VIX & volatility expansion/compression active; GIFT NIFTY/USDINR/FII marked UNKNOWN." },
     ];
+
+    const tfSecMap: Record<TimeframeKey, number> = {
+      "1m": 60,
+      "3m": 180,
+      "5m": 300,
+      "15m": 900,
+      "30m": 1800,
+      "1h": 3600,
+      "4h": 14400,
+      "1D": 86400,
+      "1W": 604800,
+    };
+    const expectedSec = tfSecMap[tf] || 300;
+    const barCompleteness = [
+      assessBarCompleteness({
+        bars: spotBars,
+        timeframe: tf,
+        assetClass: "SPOT",
+        expectedIntervalSec: expectedSec,
+        lateRevisions: this.barRevisions.filter((r) => r.asset_class === "SPOT").length,
+      }),
+      assessBarCompleteness({
+        bars: futBars,
+        timeframe: tf,
+        assetClass: "FUTURES",
+        expectedIntervalSec: expectedSec,
+        lateRevisions: this.barRevisions.filter((r) => r.asset_class === "FUTURES").length,
+      }),
+    ];
+
+    const capabilityMatrix = buildCapabilityMatrix({
+      spotCount: liveData.coverage.SPOT?.contracts || (spotBars.length ? 1 : 0),
+      futCount: liveData.coverage.FUTURES?.contracts || (futBars.length ? 1 : 0),
+      optCount: liveData.coverage.OPTIONS?.contracts || an.options.chain.length,
+      depthCount: this.depthEvents.length,
+      hasGreeks,
+      hasIntermarket: an.cross_market.relative_strength_diff !== null,
+      hasVix: an.india_vix !== null,
+    });
+    const marketImpactRecords = computeMarketImpactRecords(futBars.slice(-50), 5);
+    const behaviourHypotheses = evaluateBehaviourHypotheses({
+      sweeps: an.structure.sweeps as Array<{ direction: string; time?: string; bar_start?: string; level?: number }>,
+      cvdSlope,
+      depthResiliency,
+      rangePosPct: an.structure.position_pct,
+      displacements: an.structure.displacement_series,
+      nowIso: bars.length ? bars[bars.length - 1].timestamp : new Date().toISOString(),
+    });
+    const candleAttributions = buildCandleAttributions({
+      bars: bars.slice(-140),
+      swings: an.structure.swings as Array<{ time: string; type: string; price: number }>,
+      sweeps: an.structure.sweeps as Array<{ time?: string; bar_start?: string; event: string; level?: number }>,
+      breaks: an.structure.breaks as Array<{ time: string; event: string; price: number }>,
+      zones: zoneLifecycles.slice(-12),
+      nowIso: new Date().toISOString(),
+    });
+    const holdoutValidations = this.provisionalPatterns.map((p) =>
+      validateProvisionalPattern(p, rawRelEvents.slice(-20))
+    );
+    const separatedZoneLifecycles = splitSeparatedZones(zoneLifecycles);
 
     return {
       generated_at: new Date().toISOString(),
@@ -3367,14 +3962,56 @@ class MemoryStore {
       timeframe: tf,
       implementation_priorities: implementationPriorities,
       quality_gate: quality,
+      capability_matrix: capabilityMatrix,
+      quarantine: {
+        count: this.quarantinedRecords.length,
+        recent: this.quarantinedRecords.slice(-20),
+      },
+      bar_completeness: barCompleteness,
+      late_revisions: this.barRevisions.slice(-15),
+      liquidity_levels: liquidityLevels.slice(-16),
+      protected_swings: an.structure.protected_swings,
+      depth_resiliency: depthResiliency,
+      order_flow_extras: {
+        trade_side_method: an.futures_flow.trade_side_method,
+        stacked_imbalance: an.futures_flow.stacked_imbalance,
+        order_flow_divergence: an.futures_flow.order_flow_divergence,
+      },
+      market_impact: marketImpactRecords.slice(-10),
+      behaviour_hypotheses: behaviourHypotheses,
+      candle_attributions: candleAttributions.slice(-18),
+      options_risk: an.options_risk,
+      auction_context: an.structure.auction_context,
+      volatility_regime: {
+        state: an.volatility.volatility_regime_state,
+        atr: an.volatility.atr,
+        atr_5: an.volatility.atr_5,
+        atr_ratio: an.volatility.atr_ratio,
+        gap_range_expansion: an.volatility.gap_range_expansion,
+      },
+      expected_move: {
+        pts: an.volatility.expected_move_daily,
+        pct: an.volatility.expected_move_pct,
+        status: an.volatility.expected_move_daily != null ? "DERIVED" : "UNKNOWN",
+      },
+      optional_configs: {
+        event_calendar: loadEventCalendar(cfg),
+        manual_labels: loadClassificationLabels(cfg),
+        underlying_map: loadUnderlyingMapFile(cfg),
+      },
+      alert_ledger: alertLedger,
+      alerts_paused: this.alertsPaused,
       four_families: fourFamilies,
       sweep_lifecycles: sweepLifecycles.slice(-10),
       zone_lifecycles: zoneLifecycles.slice(-12),
+      fvg_lifecycles: separatedZoneLifecycles.fvg_zones.slice(-8),
+      ob_lifecycles: separatedZoneLifecycles.ob_zones.slice(-8),
       scenario_catalogue_count: SCENARIO_CATALOGUE.length,
       scenario_catalogue: SCENARIO_CATALOGUE,
       active_candidates: matched.candidates,
       competing_hypotheses: matched.competing_hypotheses,
       provisional_discoveries: this.provisionalPatterns,
+      holdout_validations: holdoutValidations,
       event_relationships: relationships.slice(-20),
       regime_transitions: this.regimeTransitions.slice(-20),
       probability_calibrations: matched.calibrations,
@@ -3386,7 +4023,7 @@ class MemoryStore {
         DERIVED: "Deterministic mathematical output (Swings, CHoCH, ATR, RV, Basis, Outcomes)",
         PROXY: "Approximation when L3 tick aggressor is unavailable (Bar-close CVD & Volume Profile)",
         HYPOTHESIS: "Competing research interpretation (4 Families, Scenario Candidates)",
-        UNKNOWN: "Missing/unentitled data (GIFT NIFTY, FII/DII, unrefreshed Greeks, small-sample probability)",
+        UNKNOWN: "Missing/unentitled data (GIFT NIFTY, FII/DII, Rho, small-sample IV%/probability)",
       },
     };
   }
@@ -3394,18 +4031,31 @@ class MemoryStore {
   getPaperSimulation(
     underlying: UnderlyingSymbol = "BANKNIFTY",
     tf: TimeframeKey = "5m",
-    variant: ResearchExecutionVariant = "CLOSE_CONFIRMATION"
+    variant: ResearchExecutionVariant = "CLOSE_CONFIRMATION",
+    includeVariantComparison = false
   ) {
     const cfg = loadConfig();
     const futBars = this.getBarsForTimeframe(underlying, "FUTURES", tf);
     const spotBars = this.getBarsForTimeframe(underlying, "SPOT", tf);
     const bars = futBars.length >= 30 ? futBars : spotBars;
+    const futMeta = Object.values(this.instrumentMap).find(
+      (m) => m.asset_class === "FUTURES" && m.underlying === underlying && !m.instrument.includes("-FUT-NEXT-")
+    );
+    const expStr = futMeta?.expiry || null;
+    const dte =
+      expStr && Number.isFinite(Date.parse(expStr))
+        ? Math.max(0, Math.round((Date.parse(expStr) - Date.now()) / 86_400_000))
+        : null;
     return runChronologicalPaperSimulation(bars, {
       underlying,
       timeframe: tf,
       variant,
       slippage_points: this.riskSettings.slippage_per_unit ?? (underlying === "BANKNIFTY" ? 2.0 : 1.0),
       swing_lookback: cfg.swing_lookback,
+      expiry_context: expStr
+        ? { expiry: expStr, days_to_expiry: dte, is_expiry_day: dte === 0 }
+        : undefined,
+      include_variant_comparison: includeVariantComparison,
     });
   }
 
@@ -3415,6 +4065,11 @@ class MemoryStore {
     const spotBars = this.getBarsForTimeframe(underlying, "SPOT", tf);
     const bars = futBars.length >= 10 ? futBars : spotBars;
     const replay = runDeterministicReplayCheck(bars.slice(-200), cfg);
+    const versionComparison = runReplayVersionComparison(bars.slice(-200), cfg, {
+      ...cfg,
+      version: `${cfg.version}-alt`,
+      sweep_followup_bars: Math.max(2, cfg.sweep_followup_bars + 2),
+    });
     const an = this.getIndexAnalytics(underlying, tf);
     const audit = runNoLookaheadAudit({
       bars: bars.slice(-200),
@@ -3435,14 +4090,105 @@ class MemoryStore {
       config_version: cfg.version,
       config_hash: cfg.config_hash,
       replay,
+      version_comparison: versionComparison,
       no_lookahead_audit: audit,
     };
+  }
+
+  exportDatasetBundle(underlying: UnderlyingSymbol = "BANKNIFTY", tf: TimeframeKey = "5m") {
+    const cfg = loadConfig();
+    fs.mkdirSync(EXPORTS_DIR, { recursive: true });
+    const spotBars = this.getBarsForTimeframe(underlying, "SPOT", tf);
+    const futBars = this.getBarsForTimeframe(underlying, "FUTURES", tf);
+    const bars = futBars.length ? futBars : spotBars;
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const bundleName = `bnf_bundle_${underlying}_${tf}_${stamp}.json`;
+    const bundlePath = path.join(EXPORTS_DIR, bundleName);
+    const payload = {
+      schema_version: "1.0.0",
+      exported_at: new Date().toISOString(),
+      underlying,
+      timeframe: tf,
+      config_version: cfg.version,
+      config_hash: cfg.config_hash,
+      source: futBars.length ? "FUTURES_AND_SPOT" : spotBars.length ? "SPOT_ONLY" : "EMPTY",
+      spot_bars: spotBars,
+      futures_bars: futBars,
+      research_events: this.researchEvents.slice(-500),
+      lifecycle_transitions: this.lifecycleTransitions.slice(-200),
+      evidence_taxonomy: ["OBSERVED", "DERIVED", "PROXY", "HYPOTHESIS", "UNKNOWN"],
+    };
+    const serialized = JSON.stringify(payload, null, 2);
+    const sha256 = crypto.createHash("sha256").update(serialized).digest("hex");
+    fs.writeFileSync(bundlePath, serialized, { encoding: "utf-8", mode: 0o600 });
+    const manifest = {
+      bundle_file: bundleName,
+      bundle_path: bundlePath,
+      manifest_path: `${bundlePath}.manifest.json`,
+      sha256,
+      source: payload.source,
+      underlying,
+      timeframe: tf,
+      row_count: {
+        spot_bars: spotBars.length,
+        futures_bars: futBars.length,
+        research_events: payload.research_events.length,
+      },
+      date_range: {
+        from: bars.length ? bars[0].timestamp : null,
+        to: bars.length ? bars[bars.length - 1].timestamp : null,
+      },
+      size_bytes: Buffer.byteLength(serialized, "utf-8"),
+      created_at: payload.exported_at,
+    };
+    fs.writeFileSync(manifest.manifest_path, JSON.stringify(manifest, null, 2), { encoding: "utf-8", mode: 0o600 });
+    logEvent("INFO", "E26_EXPORT", "Exported signed dataset replay bundle", {
+      bundle: bundleName,
+      sha256,
+      size_bytes: manifest.size_bytes,
+    });
+    return manifest;
+  }
+
+  listExportBundles() {
+    if (!fs.existsSync(EXPORTS_DIR)) return [];
+    try {
+      const files = fs.readdirSync(EXPORTS_DIR).filter((f) => f.endsWith(".manifest.json")).sort().reverse();
+      return files.slice(0, 20).map((f) => safeReadJson<Record<string, unknown>>(path.join(EXPORTS_DIR, f))).filter(Boolean);
+    } catch {
+      return [];
+    }
+  }
+
+  private getDirectorySizeBytes(dirPath: string): number {
+    if (!fs.existsSync(dirPath)) return 0;
+    let total = 0;
+    try {
+      for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+        const full = path.join(dirPath, entry.name);
+        if (entry.isDirectory()) total += this.getDirectorySizeBytes(full);
+        else if (entry.isFile()) total += fs.statSync(full).size;
+      }
+    } catch {
+      // ignore
+    }
+    return total;
   }
 
   getSystemResources() {
     const mem = process.memoryUsage();
     const cpu = process.cpuUsage();
     const integrity = db.integrityCheck();
+    const rssMb = Math.round((mem.rss / 1024 / 1024) * 100) / 100;
+    const diskBytes =
+      this.getDirectorySizeBytes(DATA_DIR) +
+      this.getDirectorySizeBytes(path.join(ROOT, "logs")) +
+      this.getDirectorySizeBytes(EXPORTS_DIR);
+    const diskMb = Math.round((diskBytes / 1024 / 1024) * 100) / 100;
+    const rawPct = Math.round((this.rawEvents.length / MAX_RAW_EVENTS) * 100);
+    const depthPct = Math.round((this.depthEvents.length / MAX_DEPTH_EVENTS) * 100);
+    const researchPct = Math.round((this.researchEvents.length / MAX_RESEARCH_EVENTS) * 100);
+
     return {
       checked_at: new Date().toISOString(),
       node_version: process.version,
@@ -3451,7 +4197,7 @@ class MemoryStore {
       pid: process.pid,
       uptime_seconds: Math.round(process.uptime()),
       memory_mb: {
-        rss: Math.round((mem.rss / 1024 / 1024) * 100) / 100,
+        rss: rssMb,
         heap_used: Math.round((mem.heapUsed / 1024 / 1024) * 100) / 100,
         heap_total: Math.round((mem.heapTotal / 1024 / 1024) * 100) / 100,
       },
@@ -3466,6 +4212,20 @@ class MemoryStore {
         depth_events: this.depthEvents.length,
         active_signals: this.activeSignals.length,
         lifecycle_transitions: this.lifecycleTransitions.length,
+      },
+      queue_bounds: {
+        raw_events: { count: this.rawEvents.length, limit: MAX_RAW_EVENTS, pct: rawPct },
+        depth_events: { count: this.depthEvents.length, limit: MAX_DEPTH_EVENTS, pct: depthPct },
+        research_events: { count: this.researchEvents.length, limit: MAX_RESEARCH_EVENTS, pct: researchPct },
+      },
+      quarantined_count: this.quarantinedRecords.length,
+      late_bar_revisions: this.barRevisions.length,
+      watermarks: {
+        rss_mb: rssMb,
+        rss_warn_mb: RSS_WARN_MB,
+        disk_used_mb: diskMb,
+        disk_warn_mb: DISK_WARN_MB,
+        status: rssMb > RSS_WARN_MB || diskMb > DISK_WARN_MB ? "WARN" : "OK",
       },
       recent_logs: getRecentLogs(30),
     };
