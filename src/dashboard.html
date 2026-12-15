@@ -1,0 +1,2151 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BNF-AI Terminal · NIFTY & BANKNIFTY F&O Research & Signal Desk</title>
+  <meta name="description" content="27-Engine Multi-Timeframe NIFTY & BANKNIFTY Spot, Futures & Options Analytics & Signal Research Terminal" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-canvas: #0b111a;
+      --bg-surface: #111a26;
+      --bg-elevated: #152030;
+      --bg-hover: #1b293d;
+      --border: #223044;
+      --border-strong: #2e415b;
+      --text-primary: #f1f5f9;
+      --text-secondary: #94a3b8;
+      --text-muted: #64748b;
+      --bull: #34d399;
+      --bull-bg: rgba(16, 185, 129, 0.12);
+      --bull-border: rgba(52, 211, 153, 0.35);
+      --bear: #f87171;
+      --bear-bg: rgba(239, 68, 68, 0.12);
+      --bear-border: rgba(248, 113, 113, 0.35);
+      --warn: #fbbf24;
+      --warn-bg: rgba(245, 158, 11, 0.12);
+      --warn-border: rgba(251, 191, 36, 0.35);
+      --info: #38bdf8;
+      --info-bg: rgba(56, 189, 248, 0.12);
+      --info-border: rgba(56, 189, 248, 0.35);
+      --font-display: "Plus Jakarta Sans", "DM Sans", system-ui, sans-serif;
+      --font-sans: "DM Sans", system-ui, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; background: var(--bg-canvas); color: var(--text-primary); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+    body { overflow-x: hidden; font-size: 13px; line-height: 1.45; }
+
+    .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+    .num { font-variant-numeric: tabular-nums; }
+    .heading { font-family: var(--font-display); letter-spacing: -0.02em; }
+
+    .app-shell { display: flex; min-height: 100vh; width: 100%; }
+
+    /* Sidebar */
+    .sidebar {
+      width: 244px;
+      flex-shrink: 0;
+      background: var(--bg-surface);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      z-index: 30;
+    }
+    .brand-box {
+      height: 56px;
+      padding: 0 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .brand-title { font-family: var(--font-display); font-weight: 700; font-size: 15px; color: var(--text-primary); letter-spacing: -0.02em; }
+    .brand-sub { font-size: 11px; color: var(--text-muted); margin-top: 1px; }
+
+    .nav-list { padding: 14px 10px; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+    .nav-section-label { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-muted); padding: 10px 10px 4px; }
+    .nav-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 12px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      text-align: left;
+      transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+    }
+    .nav-btn:hover { background: var(--bg-elevated); color: var(--text-primary); }
+    .nav-btn.active {
+      background: var(--bg-elevated);
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+    .nav-btn svg { width: 16px; height: 16px; flex-shrink: 0; opacity: 0.85; }
+    .nav-btn.active svg { color: var(--info); opacity: 1; }
+    .nav-badge { margin-left: auto; font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); }
+
+    .sidebar-foot {
+      padding: 12px 14px;
+      border-top: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--text-muted);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .foot-row { display: flex; justify-content: space-between; align-items: center; }
+
+    /* Main Column */
+    .main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+
+    /* Strict 3-Zone Top Header */
+    .topbar {
+      height: 56px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border);
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .menu-toggle {
+      display: none;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      color: var(--text-primary);
+      border-radius: 6px;
+      padding: 6px 8px;
+      cursor: pointer;
+    }
+    .breadcrumb { display: flex; align-items: center; gap: 8px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .breadcrumb-root { color: var(--text-muted); font-weight: 500; }
+    .breadcrumb-sep { color: var(--border-strong); }
+    .breadcrumb-curr { color: var(--text-primary); font-weight: 600; font-family: var(--font-display); }
+
+    .topbar-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 6px;
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      transition: background 120ms ease, border-color 120ms ease;
+    }
+    .btn:hover:not(:disabled) { background: var(--bg-hover); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: #16a34a; border-color: #22c55e; color: #ffffff; }
+    .btn-primary:hover:not(:disabled) { background: #15803d; }
+    .btn-danger { background: rgba(220, 38, 38, 0.18); border-color: rgba(248, 113, 113, 0.4); color: #fca5a5; }
+    .btn-danger:hover:not(:disabled) { background: rgba(220, 38, 38, 0.28); }
+    .btn-info { background: rgba(14, 165, 233, 0.16); border-color: rgba(56, 189, 248, 0.4); color: #7dd3fc; }
+
+    /* Workspace Control Bar (Dual-Index Switcher + Live Stream Telemetry + 1m Countdown) */
+    .control-strip {
+      background: var(--bg-canvas);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .index-switcher { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .idx-tab {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 7px 14px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: all 120ms ease;
+    }
+    .idx-tab:hover { border-color: var(--border-strong); color: var(--text-primary); }
+    .idx-tab.active {
+      background: var(--bg-elevated);
+      border-color: var(--info);
+      color: var(--text-primary);
+    }
+    .idx-name { font-family: var(--font-display); font-weight: 700; font-size: 13px; }
+    .idx-price { font-family: var(--font-mono); font-size: 13px; font-weight: 600; color: var(--text-primary); }
+    .idx-verdict { font-family: var(--font-mono); font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 4px; }
+
+    .live-strip { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--text-secondary); }
+    .strip-item { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+    .strip-label { color: var(--text-muted); font-size: 11px; }
+    .strip-val { font-family: var(--font-mono); font-weight: 600; color: var(--text-primary); }
+    .dot { width: 7px; height: 7px; border-radius: 2px; display: inline-block; flex-shrink: 0; }
+    .dot-ok { background: var(--bull); }
+    .dot-warn { background: var(--warn); }
+    .dot-bad { background: var(--bear); }
+
+    /* Page Body */
+    .workspace { padding: 20px 24px 36px; display: flex; flex-direction: column; gap: 18px; max-width: 1600px; width: 100%; }
+    .view-pane { display: none; flex-direction: column; gap: 18px; }
+    .view-pane.active { display: flex; }
+
+    /* Alert / Feedback Banner */
+    .notice-bar {
+      padding: 10px 14px;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-elevated);
+      font-size: 12px;
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .notice-bar.show { display: flex; }
+    .notice-bar.ok { border-color: var(--bull-border); background: var(--bull-bg); color: #a7f3d0; }
+    .notice-bar.err { border-color: var(--bear-border); background: var(--bear-bg); color: #fecaca; }
+    .notice-bar.info { border-color: var(--info-border); background: var(--info-bg); color: #bae6fd; }
+
+    /* Cards & Grids */
+    .grid { display: grid; gap: 16px; }
+    .g-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .g-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .g-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .g-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    .g-7 { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+    .g-hero { grid-template-columns: 1.45fr 1fr; }
+
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+    .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .card-title { font-family: var(--font-display); font-size: 14px; font-weight: 600; color: var(--text-primary); }
+    .card-sub { font-size: 12px; color: var(--text-muted); }
+
+    .kpi-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); }
+    .kpi-value { font-family: var(--font-mono); font-size: 22px; font-weight: 600; color: var(--text-primary); margin-top: 2px; }
+    .kpi-note { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
+
+    /* Semantic Tags (Strictly Crisp Boxes, No Multi-word Pills) */
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-elevated);
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+    .tag-bull { color: var(--bull); background: var(--bull-bg); border-color: var(--bull-border); }
+    .tag-bear { color: var(--bear); background: var(--bear-bg); border-color: var(--bear-border); }
+    .tag-warn { color: var(--warn); background: var(--warn-bg); border-color: var(--warn-border); }
+    .tag-info { color: var(--info); background: var(--info-bg); border-color: var(--info-border); }
+
+    /* Verdict Hero */
+    .verdict-row { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+    .verdict-big { font-family: var(--font-display); font-size: 32px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.1; }
+    .verdict-buy { color: var(--bull); }
+    .verdict-sell { color: var(--bear); }
+    .verdict-wait { color: var(--warn); }
+    .verdict-unavail { color: var(--text-secondary); }
+
+    .plan-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .plan-cell { background: var(--bg-canvas); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; }
+    .plan-cell-lbl { font-size: 11px; color: var(--text-muted); }
+    .plan-cell-val { font-family: var(--font-mono); font-size: 15px; font-weight: 600; color: var(--text-primary); margin-top: 2px; }
+
+    /* Timeframe Strip */
+    .tf-card {
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      cursor: pointer;
+      transition: border-color 120ms ease;
+    }
+    .tf-card:hover { border-color: var(--border-strong); }
+    .tf-card.important { border-color: var(--info-border); }
+    .tf-top { display: flex; align-items: center; justify-content: space-between; }
+    .tf-name { font-family: var(--font-mono); font-size: 13px; font-weight: 700; color: var(--text-primary); }
+    .tf-role { font-size: 10px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+
+    /* Tables */
+    .table-wrap { width: 100%; overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border-strong);
+      color: var(--text-muted);
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
+    td { padding: 9px 10px; border-bottom: 1px solid var(--border); color: var(--text-primary); vertical-align: middle; }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: rgba(255, 255, 255, 0.02); }
+    .tr-num { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+    .atm-row td { background: rgba(56, 189, 248, 0.07); border-top: 1px solid var(--info-border); border-bottom: 1px solid var(--info-border); }
+
+    /* Segmented Controls & Overlays */
+    .seg-group { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--bg-canvas); }
+    .seg-btn {
+      padding: 5px 10px;
+      border: none;
+      border-right: 1px solid var(--border);
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .seg-btn:last-child { border-right: none; }
+    .seg-btn.active { background: var(--bg-hover); color: var(--text-primary); }
+
+    .check-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; font-size: 12px; color: var(--text-secondary); }
+    .check-lbl { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; user-select: none; }
+
+    /* Canvas Charts */
+    .chart-box { position: relative; width: 100%; background: var(--bg-canvas); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+    canvas.chart-canvas { display: block; width: 100%; }
+    .chart-hud {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-elevated);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    /* Depth Bars */
+    .depth-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .depth-row { display: grid; grid-template-columns: 78px 1fr 54px; gap: 8px; align-items: center; padding: 5px 8px; border-bottom: 1px solid var(--border); font-family: var(--font-mono); font-size: 12px; }
+    .depth-track { height: 6px; background: var(--bg-canvas); border-radius: 2px; overflow: hidden; }
+    .depth-fill-bid { height: 100%; background: var(--bull); }
+    .depth-fill-ask { height: 100%; background: var(--bear); }
+
+    /* Forms & Modal */
+    .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label { font-size: 11px; font-weight: 600; color: var(--text-secondary); }
+    .field input, .field select {
+      height: 34px;
+      padding: 0 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: var(--font-mono);
+      font-size: 12px;
+    }
+    .field input:focus, .field select:focus { outline: none; border-color: var(--info); }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(5, 8, 13, 0.78);
+      z-index: 60;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-panel {
+      width: 100%;
+      max-width: 620px;
+      max-height: 92vh;
+      overflow-y: auto;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .pre-box {
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 12px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.55;
+      color: var(--text-secondary);
+      white-space: pre-wrap;
+    }
+
+    @media (max-width: 1220px) {
+      .g-7 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      .g-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .g-hero { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 960px) {
+      .sidebar {
+        position: fixed;
+        left: -260px;
+        transition: left 160ms ease;
+      }
+      .sidebar.open { left: 0; }
+      .menu-toggle { display: inline-flex; }
+      .g-4, .g-3, .g-2 { grid-template-columns: 1fr; }
+      .g-7 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .field-grid { grid-template-columns: 1fr; }
+      .workspace { padding: 14px; }
+      .topbar, .control-strip { padding: 10px 14px; }
+    }
+  </style>
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand-box">
+      <div>
+        <div class="brand-title">BNF-AI Terminal</div>
+        <div class="brand-sub">NIFTY & BANKNIFTY · 27 Engines</div>
+      </div>
+      <span class="tag tag-info" id="sidebar-mode-tag">RESEARCH</span>
+    </div>
+
+    <nav class="nav-list" id="nav-list">
+      <div class="nav-section-label">Signal & Multi-Timeframe</div>
+      <button class="nav-btn active" data-view="overview">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+        <span>Decision &amp; MTF</span>
+        <span class="nav-badge" id="nav-verdict-badge">--</span>
+      </button>
+      <button class="nav-btn" data-view="charts">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 10v4"/><path d="M12 8v8"/><path d="M16 11v5"/></svg>
+        <span>Price &amp; Structure Charts</span>
+        <span class="nav-badge">7 TF</span>
+      </button>
+
+      <div class="nav-section-label">Derivatives &amp; Order Flow</div>
+      <button class="nav-btn" data-view="futures">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3-9 4 18 3-9h4"/></svg>
+        <span>Futures, VWAP &amp; Flow</span>
+      </button>
+      <button class="nav-btn" data-view="options">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19h16"/><path d="M6 16V9"/><path d="M10 16V5"/><path d="M14 16v-4"/><path d="M18 16V7"/></svg>
+        <span>Options Chain &amp; Greeks</span>
+      </button>
+      <button class="nav-btn" data-view="crossmarket">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3v18"/><path d="M3 12h18"/></svg>
+        <span>Cross-Market &amp; VIX</span>
+      </button>
+
+      <div class="nav-section-label">Outcomes &amp; System</div>
+      <button class="nav-btn" data-view="signals">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+        <span>Signal Ledger &amp; R:R</span>
+        <span class="nav-badge" id="nav-signals-count">0</span>
+      </button>
+      <button class="nav-btn" data-view="engines">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>27 Engines &amp; Risk</span>
+        <span class="nav-badge" id="nav-engines-pass">0/27</span>
+      </button>
+    </nav>
+
+    <div class="sidebar-foot">
+      <div class="foot-row">
+        <span>SQLite Ledger</span>
+        <span class="mono" id="sb-db-status">--</span>
+      </div>
+      <div class="foot-row">
+        <span>Telegram Desk</span>
+        <span class="mono" id="sb-tg-status">--</span>
+      </div>
+      <div class="foot-row">
+        <span>Risk Cap</span>
+        <span class="mono">0.5% Max · 1:2–1:3</span>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main-col">
+    <!-- 3-Zone Top Header: Left Breadcrumb, Right Actions -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button class="menu-toggle" id="menu-toggle" aria-label="Toggle Menu">☰</button>
+        <div class="breadcrumb">
+          <span class="breadcrumb-root">BNF-AI Desk</span>
+          <span class="breadcrumb-sep">/</span>
+          <span class="breadcrumb-curr" id="topbar-view-title">Decision &amp; Multi-Timeframe Analysis</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button class="btn" id="btn-sync-history">Sync 7-TF History</button>
+        <button class="btn" id="btn-open-settings">Connection Settings</button>
+        <button class="btn btn-primary" id="btn-connect-primary">Connect &amp; Start</button>
+      </div>
+    </header>
+
+    <!-- Dual-Index Selector + Live Tick & 1-Minute Auto-Sync Bar -->
+    <div class="control-strip">
+      <div class="index-switcher">
+        <button class="idx-tab active" data-sym="BANKNIFTY" id="idx-btn-bnf">
+          <div>
+            <div class="idx-name">BANKNIFTY</div>
+            <div class="strip-label" id="idx-bnf-fut-lbl">Spot / Fut</div>
+          </div>
+          <div class="idx-price" id="idx-bnf-price">--</div>
+          <span class="idx-verdict tag" id="idx-bnf-verdict">WAIT</span>
+        </button>
+
+        <button class="idx-tab" data-sym="NIFTY" id="idx-btn-nifty">
+          <div>
+            <div class="idx-name">NIFTY 50</div>
+            <div class="strip-label" id="idx-nifty-fut-lbl">Spot / Fut</div>
+          </div>
+          <div class="idx-price" id="idx-nifty-price">--</div>
+          <span class="idx-verdict tag" id="idx-nifty-verdict">WAIT</span>
+        </button>
+      </div>
+
+      <div class="live-strip">
+        <div class="strip-item">
+          <span class="dot dot-warn" id="feed-dot"></span>
+          <span class="strip-label">Stream:</span>
+          <span class="strip-val" id="strip-stream-state">--</span>
+        </div>
+        <div class="strip-item">
+          <span class="strip-label">Ticks:</span>
+          <span class="strip-val" id="strip-ticks">0</span>
+        </div>
+        <div class="strip-item">
+          <span class="strip-label">Age:</span>
+          <span class="strip-val" id="strip-age">--</span>
+        </div>
+        <div class="strip-item">
+          <span class="strip-label">India VIX:</span>
+          <span class="strip-val" id="strip-vix">--</span>
+        </div>
+        <div class="strip-item">
+          <span class="strip-label">NSE:</span>
+          <span class="strip-val" id="strip-market">--</span>
+        </div>
+        <div class="strip-item">
+          <span class="strip-label">1m Auto-Sync:</span>
+          <span class="strip-val" id="strip-countdown">60s</span>
+        </div>
+      </div>
+    </div>
+
+    <main class="workspace">
+      <div class="notice-bar" id="notice-bar">
+        <span id="notice-text"></span>
+        <button class="btn" style="height:24px;padding:0 8px;" onclick="hideNotice()">Dismiss</button>
+      </div>
+
+      <!-- VIEW 1: DECISION & MULTI-TIMEFRAME -->
+      <section class="view-pane active" id="view-overview">
+        <div class="grid g-hero">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Compiled Core Trade Decision · <span id="ov-sym-label">BANKNIFTY</span></div>
+                <div class="card-sub" id="ov-source-label">Higher-timeframe trend confirmation + 15m/5m SMC execution</div>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <span class="tag" id="ov-mode-tag">--</span>
+                <button class="btn btn-info" id="btn-send-tg-summary" style="height:26px;padding:0 9px;font-size:11px;">Send Telegram Snapshot</button>
+              </div>
+            </div>
+
+            <div class="verdict-row">
+              <div>
+                <div class="verdict-big verdict-wait" id="ov-verdict-big">AWAITING DATA</div>
+                <div class="kpi-note" id="ov-rationale" style="margin-top:6px;">Connect Angel One or sync historical candles to compile multi-timeframe decision.</div>
+              </div>
+              <div style="display:flex;gap:14px;align-items:center;">
+                <div style="text-align:right;">
+                  <div class="kpi-label">HTF Trend (30m–1W)</div>
+                  <div class="mono" style="font-size:16px;font-weight:700;" id="ov-htf-trend">--</div>
+                </div>
+                <div style="text-align:right;">
+                  <div class="kpi-label">Confidence</div>
+                  <div class="mono" style="font-size:16px;font-weight:700;" id="ov-confidence">0%</div>
+                </div>
+                <div style="text-align:right;">
+                  <div class="kpi-label">Pillars Passed</div>
+                  <div class="mono" style="font-size:16px;font-weight:700;" id="ov-pillars-count">0 / 6</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="plan-grid">
+              <div class="plan-cell">
+                <div class="plan-cell-lbl">Entry Price (<span id="ov-entry-tf">5m / 3m</span>)</div>
+                <div class="plan-cell-val" id="ov-entry">--</div>
+              </div>
+              <div class="plan-cell">
+                <div class="plan-cell-lbl">Structural Stop Loss</div>
+                <div class="plan-cell-val" style="color:var(--bear);" id="ov-sl">--</div>
+              </div>
+              <div class="plan-cell">
+                <div class="plan-cell-lbl">Risk · Min 1:2 R:R</div>
+                <div class="plan-cell-val" id="ov-risk-rr">--</div>
+              </div>
+              <div class="plan-cell">
+                <div class="plan-cell-lbl">Target 1 (1:2.0)</div>
+                <div class="plan-cell-val" style="color:var(--bull);" id="ov-t1">--</div>
+              </div>
+              <div class="plan-cell">
+                <div class="plan-cell-lbl">Target 2 (1:2.5)</div>
+                <div class="plan-cell-val" style="color:var(--bull);" id="ov-t2">--</div>
+              </div>
+              <div class="plan-cell">
+                <div class="plan-cell-lbl">Target 3 (1:3.0) · Sizing</div>
+                <div class="plan-cell-val" style="color:var(--bull);" id="ov-t3">--</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Dual Market Snapshot + Futures/Options Telemetry -->
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Live Market Telemetry · <span id="ov-sym-label-2">BANKNIFTY</span></div>
+                <div class="card-sub">Spot, Futures, Calendar Spread, OI &amp; PCR Context</div>
+              </div>
+              <span class="tag tag-info" id="ov-oi-regime">NEUTRAL</span>
+            </div>
+            <div class="grid g-2" style="gap:10px;">
+              <div class="plan-cell">
+                <div class="plan-cell-lbl">Spot Index LTP</div>
+                <div class="plan-cell-val" id="tel-spot">--</div>
+              </div>
+              <div class="plan-cell">
+                <div class="plan-cell-lbl">Near Futures LTP</div>
+                <div class="plan-cell-val" id="tel-fut">--</div>
+              </div>
+              <div class="plan-cell">
+                <div class="plan-cell-lbl">Spot–Fut Basis</div>
+                <div class="plan-cell-val" id="tel-basis">--</div>
+              </div>
+              <div class="plan-cell">
+                <div class="plan-cell-lbl">Calendar Spread (Next−Near)</div>
+                <div class="plan-cell-val" id="tel-cal">--</div>
+              </div>
+              <div class="plan-cell">
+                <div class="plan-cell-lbl">Options OI PCR / Vol PCR</div>
+                <div class="plan-cell-val" id="tel-pcr">--</div>
+              </div>
+              <div class="plan-cell">
+                <div class="plan-cell-lbl">Dealing Range Position</div>
+                <div class="plan-cell-val" id="tel-range">--</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 7 Timeframe Matrix -->
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">7-Timeframe Confluence Matrix (3m · 5m · 15m · 30m · 1h · 1D · 1W)</div>
+              <div class="card-sub">Higher timeframes (30m–1W) confirm macro trend; 15m &amp; 5m lead institutional structure &amp; setup; 3m refines entry. Click any timeframe to inspect chart.</div>
+            </div>
+          </div>
+          <div class="grid g-7" id="mtf-cards-grid"></div>
+        </div>
+
+        <!-- 6 SMC Pillars Table -->
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">6-Pillar Core Strategy Gate</div>
+              <div class="card-sub">Every BUY/SELL signal must clear HTF alignment, 15m sweep/CHoCH, 5m displacement, 3m zone retest, derivatives flow, and 1:2+ risk parameters.</div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Pillar</th>
+                  <th>Timeframe</th>
+                  <th>Directional Bias</th>
+                  <th>Gate Status</th>
+                  <th>Observed Evidence Summary</th>
+                </tr>
+              </thead>
+              <tbody id="pillars-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: PRICE & STRUCTURE CHARTS -->
+      <section class="view-pane" id="view-charts">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">Interactive Multi-Timeframe SMC &amp; Price Action Chart</div>
+              <div class="card-sub">Isolated Spot &amp; Futures candles across 3m, 5m, 15m, 30m, 1h, 1D, and 1W with live swings, sweeps, FVG/OB zones &amp; R:R levels.</div>
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+              <div class="seg-group" id="chart-asset-seg">
+                <button class="seg-btn active" data-asset="SPOT">SPOT</button>
+                <button class="seg-btn" data-asset="FUTURES">FUTURES</button>
+              </div>
+              <div class="seg-group" id="chart-tf-seg">
+                <button class="seg-btn" data-tf="3m">3m</button>
+                <button class="seg-btn active" data-tf="5m">5m</button>
+                <button class="seg-btn" data-tf="15m">15m</button>
+                <button class="seg-btn" data-tf="30m">30m</button>
+                <button class="seg-btn" data-tf="1h">1h</button>
+                <button class="seg-btn" data-tf="1D">1D</button>
+                <button class="seg-btn" data-tf="1W">1W</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="check-row">
+            <label class="check-lbl"><input type="checkbox" id="ov-swings" checked /> HH / HL / LH / LL Swings</label>
+            <label class="check-lbl"><input type="checkbox" id="ov-zones" checked /> FVG &amp; Order Blocks</label>
+            <label class="check-lbl"><input type="checkbox" id="ov-sweeps" checked /> Sweeps &amp; CHoCH</label>
+            <label class="check-lbl"><input type="checkbox" id="ov-range" checked /> Dealing Range &amp; Equilibrium</label>
+            <label class="check-lbl"><input type="checkbox" id="ov-plan" checked /> Entry / SL / Targets (1:2–1:3)</label>
+          </div>
+
+          <div class="chart-box">
+            <div class="chart-hud" id="main-chart-hud">Hover chart candles to inspect OHLC, Volume &amp; Timestamp</div>
+            <canvas id="canvas-candles" class="chart-canvas" height="440"></canvas>
+          </div>
+        </div>
+
+        <div class="grid g-2">
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">Detected Liquidity Sweeps &amp; BOS/CHoCH Events</div>
+              <span class="tag" id="ch-events-count">0</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Time (IST)</th><th>Event</th><th>Direction</th><th class="tr-num">Level</th></tr></thead>
+                <tbody id="ch-events-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">Active Fair Value Gaps &amp; Order Blocks</div>
+              <span class="tag" id="ch-zones-count">0</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Type</th><th>Origin Time</th><th class="tr-num">Range</th><th>Lifecycle</th></tr></thead>
+                <tbody id="ch-zones-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: FUTURES, VWAP & ORDER FLOW -->
+      <section class="view-pane" id="view-futures">
+        <div class="grid g-4">
+          <div class="card"><div class="kpi-label">Futures VWAP</div><div class="kpi-value" id="fut-vwap">--</div><div class="kpi-note" id="fut-vwap-note">Session anchor</div></div>
+          <div class="card"><div class="kpi-label">Cumulative Delta (Proxy)</div><div class="kpi-value" id="fut-cvd">--</div><div class="kpi-note">Signed bar volume proxy</div></div>
+          <div class="card"><div class="kpi-label">Volume Profile POC</div><div class="kpi-value" id="fut-poc">--</div><div class="kpi-note" id="fut-va-note">VAH / VAL</div></div>
+          <div class="card"><div class="kpi-label">Futures OI &amp; Regime</div><div class="kpi-value" id="fut-oi">--</div><div class="kpi-note" id="fut-oi-note">Open Interest delta</div></div>
+        </div>
+
+        <div class="grid g-2">
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">Futures Price vs Anchored VWAP</div><div class="card-sub">Futures contract LTP &amp; volume-weighted benchmark</div></div>
+            </div>
+            <div class="chart-box"><canvas id="canvas-vwap" class="chart-canvas" height="260"></canvas></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">Volume Profile (POC, VAH, VAL)</div><div class="card-sub">20-bin futures price-volume acceptance histogram</div></div>
+            </div>
+            <div class="chart-box"><canvas id="canvas-vp" class="chart-canvas" height="260"></canvas></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">Cumulative Volume Delta (CVD Proxy) &amp; Bar Volume</div><div class="card-sub">Derived proxy from Futures trades/bars — never inferred as institutional identity</div></div>
+            </div>
+            <div class="chart-box"><canvas id="canvas-cvd" class="chart-canvas" height="250"></canvas></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">Live 5-Level Futures Bid/Ask Market Depth</div><div class="card-sub">Displayed broker order book · Imbalance: <span class="mono" id="fut-depth-imb">--</span></div></div>
+            </div>
+            <div class="depth-grid" id="depth-ladder-box"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: OPTIONS CHAIN & GREEKS -->
+      <section class="view-pane" id="view-options">
+        <div class="grid g-4">
+          <div class="card"><div class="kpi-label">OI Put-Call Ratio</div><div class="kpi-value" id="opt-oi-pcr">--</div><div class="kpi-note" id="opt-tot-oi">CE / PE OI</div></div>
+          <div class="card"><div class="kpi-label">Volume PCR</div><div class="kpi-value" id="opt-vol-pcr">--</div><div class="kpi-note">Active strike turnover</div></div>
+          <div class="card"><div class="kpi-label">ATM &amp; Max OI Walls</div><div class="kpi-value" id="opt-atm">--</div><div class="kpi-note" id="opt-walls">Max CE / Max PE</div></div>
+          <div class="card">
+            <div class="kpi-label">Option Greeks Snapshot</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px;">
+              <div class="kpi-value" style="font-size:16px;" id="opt-iv-atm">--</div>
+              <button class="btn btn-info" id="btn-refresh-greeks">Refresh Greeks</button>
+            </div>
+            <div class="kpi-note" id="opt-greeks-status">ATM Implied Volatility</div>
+          </div>
+        </div>
+
+        <div class="grid g-2">
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">Strike-Wise CE vs PE Open Interest Distribution</div><div class="card-sub">Red = Call OI Resistance Zone · Emerald = Put OI Support Zone</div></div>
+            </div>
+            <div class="chart-box"><canvas id="canvas-oi" class="chart-canvas" height="270"></canvas></div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">Options Implied Volatility (IV) Skew Across Strikes</div><div class="card-sub">CE IV vs PE IV term structure from Angel One Option Greeks</div></div>
+            </div>
+            <div class="chart-box"><canvas id="canvas-iv" class="chart-canvas" height="270"></canvas></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Live Options Chain · <span id="opt-sym-label">BANKNIFTY</span></div>
+            <div class="card-sub">ATM-centered CE &amp; PE Premium, OI, Volume, IV &amp; Delta</div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th class="tr-num">CE Delta</th>
+                  <th class="tr-num">CE IV%</th>
+                  <th class="tr-num">CE Vol</th>
+                  <th class="tr-num">CE OI</th>
+                  <th class="tr-num">CE LTP</th>
+                  <th style="text-align:center;">Strike</th>
+                  <th class="tr-num">PE LTP</th>
+                  <th class="tr-num">PE OI</th>
+                  <th class="tr-num">PE Vol</th>
+                  <th class="tr-num">PE IV%</th>
+                  <th class="tr-num">PE Delta</th>
+                </tr>
+              </thead>
+              <tbody id="opt-chain-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: CROSS-MARKET & VOLATILITY -->
+      <section class="view-pane" id="view-crossmarket">
+        <div class="grid g-4">
+          <div class="card"><div class="kpi-label">ATR (Selected TF)</div><div class="kpi-value" id="vol-atr">--</div><div class="kpi-note">20-bar average range</div></div>
+          <div class="card"><div class="kpi-label">Realized Vol (RV)</div><div class="kpi-value" id="vol-rv">--</div><div class="kpi-note">Annualized price variance</div></div>
+          <div class="card"><div class="kpi-label">ATM IV vs RV Spread</div><div class="kpi-value" id="vol-spread">--</div><div class="kpi-note" id="vol-em">Daily Expected Move</div></div>
+          <div class="card"><div class="kpi-label">BANKNIFTY − NIFTY Rel Strength</div><div class="kpi-value" id="cm-rs">--</div><div class="kpi-note" id="cm-rs-note">Daily % spread</div></div>
+        </div>
+
+        <div class="grid g-2">
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">NIFTY vs BANKNIFTY Relative Strength &amp; Volatility Gauge</div><div class="card-sub">Cross-index performance &amp; IV vs RV volatility comparison</div></div>
+            </div>
+            <div class="chart-box"><canvas id="canvas-cm" class="chart-canvas" height="270"></canvas></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">Four Market-Behaviour Research Families (Engine E21)</div><div class="card-sub">Strict separation of Reversal vs Continuation hypotheses per PDF §7</div></div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Research Family</th><th>Status</th><th>Evidence Summary</th></tr></thead>
+                <tbody id="families-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 6: SIGNAL LEDGER & OUTCOMES -->
+      <section class="view-pane" id="view-signals">
+        <div class="grid g-4">
+          <div class="card"><div class="kpi-label">Total Signals Logged</div><div class="kpi-value" id="sig-total">0</div><div class="kpi-note" id="sig-active">0 Active</div></div>
+          <div class="card"><div class="kpi-label">Targets Hit (T1 / T2 / T3)</div><div class="kpi-value" style="color:var(--bull);" id="sig-targets">0</div><div class="kpi-note" id="sig-t-breakdown">T1: 0 · T2: 0 · T3: 0</div></div>
+          <div class="card"><div class="kpi-label">Stop Losses Hit</div><div class="kpi-value" style="color:var(--bear);" id="sig-sl">0</div><div class="kpi-note" id="sig-winrate">Win Rate: --</div></div>
+          <div class="card"><div class="kpi-label">Net Cumulative Points</div><div class="kpi-value" id="sig-pnl">0.00</div><div class="kpi-note" id="sig-avgrr">Avg R:R: -- (Min 1:2)</div></div>
+        </div>
+
+        <div class="grid g-2">
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">Target Hit vs SL Hit &amp; Trade Points Curve</div><div class="card-sub">Live automated outcome tracking stored in SQLite</div></div>
+            </div>
+            <div class="chart-box"><canvas id="canvas-outcomes" class="chart-canvas" height="250"></canvas></div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">Standard Telegram Signal Format Preview</div><div class="card-sub">Includes HTF Trend, Entry TF, Entry, SL, T1–T3 (1:2–1:3) &amp; 0.5% Lots</div></div>
+            </div>
+            <pre class="pre-box" id="tg-preview-box">Waiting for live signal plan...</pre>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Historical &amp; Active Signal Outcome Ledger</div>
+            <div class="card-sub">Persistent across server restarts via SQLite active_signals table</div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Index / Instrument</th>
+                  <th>Side</th>
+                  <th>TF</th>
+                  <th class="tr-num">Entry</th>
+                  <th class="tr-num">SL</th>
+                  <th class="tr-num">T1 / T2 / T3</th>
+                  <th class="tr-num">R:R</th>
+                  <th>Outcome</th>
+                  <th class="tr-num">PnL (Pts)</th>
+                </tr>
+              </thead>
+              <tbody id="signals-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 7: 27 ENGINES & RISK SETTINGS -->
+      <section class="view-pane" id="view-engines">
+        <div class="grid g-2">
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">0.5% Max Risk &amp; Lot Sizing Parameters</div><div class="card-sub">Enforces strict institutional 0.5% capital risk per setup (E22/Risk Gate)</div></div>
+            </div>
+            <form id="risk-form" class="grid" style="gap:12px;">
+              <div class="field-grid">
+                <div class="field"><label>Trading Capital (INR)</label><input type="number" id="rk-capital" step="1000" min="0" placeholder="e.g. 500000" /></div>
+                <div class="field"><label>Max Risk % (Locked &le; 0.5%)</label><input type="number" id="rk-pct" step="0.05" min="0.1" max="0.5" value="0.5" /></div>
+                <div class="field"><label>Est. Cost / Lot (INR)</label><input type="number" id="rk-cost" step="10" min="0" placeholder="e.g. 120" /></div>
+                <div class="field"><label>Slippage / Unit (Pts)</label><input type="number" id="rk-slip" step="0.5" min="0" placeholder="e.g. 2" /></div>
+              </div>
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <span class="card-sub">Quantity sizing: <strong id="rk-sizing-state">--</strong></span>
+                <button type="submit" class="btn btn-primary">Save Risk Rules</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">Database, Pipeline &amp; Connection Diagnostics</div><div class="card-sub">Real-time health of SQLite tables, Spot/Futures isolation &amp; SmartAPI stream</div></div>
+            </div>
+            <div class="grid g-2" id="diag-grid" style="gap:10px;"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div><div class="card-title">All 27 Research &amp; Governance Engines (E00–E26)</div><div class="card-sub">PDF §4 Catalogue readiness across live &amp; historical streams</div></div>
+            <div class="seg-group" id="eng-filter-seg">
+              <button class="seg-btn active" data-ef="ALL">ALL</button>
+              <button class="seg-btn" data-ef="PASS">PASS</button>
+              <button class="seg-btn" data-ef="PARTIAL">PARTIAL</button>
+              <button class="seg-btn" data-ef="OTHER">ISSUES</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>ID</th><th>Engine Name</th><th>Module</th><th>Status</th><th>Runtime Readiness Detail</th></tr>
+              </thead>
+              <tbody id="engines-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- CONNECTION SETTINGS MODAL (Essential Fields Only) -->
+<div class="modal-backdrop" id="conn-modal">
+  <div class="modal-panel">
+    <div class="card-head">
+      <div>
+        <div class="card-title" style="font-size:16px;">Angel One SmartAPI &amp; Telegram Settings</div>
+        <div class="card-sub">Essential fields only · Stored locally in protected SQLite &amp; env (0600)</div>
+      </div>
+      <button class="btn" id="btn-close-modal">Close</button>
+    </div>
+
+    <form id="conn-form" class="grid" style="gap:12px;">
+      <div class="field-grid">
+        <div class="field"><label>Angel One API Key *</label><input type="password" id="cf-api-key" required autocomplete="off" placeholder="Enter SmartAPI Key" /></div>
+        <div class="field"><label>Angel One Client ID *</label><input type="text" id="cf-client-code" required autocomplete="off" placeholder="e.g. A123456" /></div>
+        <div class="field"><label>Angel One PIN *</label><input type="password" id="cf-pin" required autocomplete="off" placeholder="4-digit MPIN" /></div>
+        <div class="field"><label>Angel One TOTP Secret *</label><input type="password" id="cf-totp" required autocomplete="off" placeholder="Authenticator Base32 Key" /></div>
+        <div class="field"><label>Telegram Bot Token</label><input type="password" id="cf-tg-token" autocomplete="off" placeholder="123456:ABC-DEF..." /></div>
+        <div class="field"><label>Telegram Chat ID</label><input type="text" id="cf-tg-chat" autocomplete="off" placeholder="e.g. -1001234567890" /></div>
+      </div>
+      <div class="field-grid">
+        <div class="field"><label>ATM Override (Optional)</label><input type="number" id="cf-atm" placeholder="Auto-detect live ATM if blank" /></div>
+        <div class="field"><label>Strikes Each Side (1–25)</label><input type="number" id="cf-strikes" min="1" max="25" value="10" /></div>
+      </div>
+      <label class="check-lbl" style="font-size:12px;color:var(--text-secondary);">
+        <input type="checkbox" id="cf-save-local" checked /> Save encrypted/restricted locally for live WebSocket &amp; historical sync
+      </label>
+      <div style="display:flex;justify-content:flex-end;gap:10px;">
+        <button type="button" class="btn" id="btn-cancel-modal">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save &amp; Connect Live</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+(function () {
+  var state = {
+    view: "overview",
+    sym: "BANKNIFTY",
+    tf: "5m",
+    asset: "SPOT",
+    engFilter: "ALL",
+    countdown: 60,
+    health: null,
+    connection: null,
+    stream: null,
+    live: null,
+    market: null,
+    marketData: null,
+    decisions: null,
+    analytics: null,
+    candles: [],
+    engines: null,
+    signalsData: null,
+    research: null,
+    risk: null,
+    hoverIdx: -1
+  };
+
+  var VIEW_TITLES = {
+    overview: "Decision & Multi-Timeframe Analysis",
+    charts: "Price Action & SMC Structure Charts",
+    futures: "Futures, Anchored VWAP & Order Flow",
+    options: "Options Chain, Open Interest & Greeks",
+    crossmarket: "Cross-Market Relative Strength & Volatility",
+    signals: "Signal Outcome Ledger & R:R Analytics",
+    engines: "27 Engines, Data Quality & Risk Settings"
+  };
+
+  function el(id) { return document.getElementById(id); }
+
+  function esc(v) {
+    return String(v == null ? "" : v)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function fmtNum(v, d) {
+    if (v == null || !isFinite(Number(v))) return "--";
+    var dec = d == null ? 2 : d;
+    return Number(v).toLocaleString("en-IN", { minimumFractionDigits: dec, maximumFractionDigits: dec });
+  }
+
+  function fmtInt(v) {
+    if (v == null || !isFinite(Number(v))) return "--";
+    return Math.round(Number(v)).toLocaleString("en-IN");
+  }
+
+  function fmtIst(iso) {
+    if (!iso) return "--";
+    var ms = Date.parse(iso);
+    if (!isFinite(ms)) return String(iso);
+    return new Date(ms).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false });
+  }
+
+  function fmtIstFull(iso) {
+    if (!iso) return "--";
+    var ms = Date.parse(iso);
+    if (!isFinite(ms)) return String(iso);
+    return new Date(ms).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+  }
+
+  function showNotice(msg, kind) {
+    var box = el("notice-bar");
+    box.className = "notice-bar show " + (kind || "info");
+    el("notice-text").textContent = msg;
+  }
+
+  window.hideNotice = function () {
+    el("notice-bar").className = "notice-bar";
+  };
+
+  async function api(url, opts) {
+    var res = await fetch(url, opts);
+    var text = await res.text();
+    var body = null;
+    try { body = text ? JSON.parse(text) : null; } catch (_) { body = { detail: text }; }
+    if (!res.ok) {
+      throw new Error((body && body.detail) || ("Request failed (" + res.status + ")"));
+    }
+    return body;
+  }
+
+  function tagClassForTrend(t) {
+    if (t === "BULLISH" || t === "BUY" || t === "PASS" || t === "CONFIRMED" || t === "TARGET_HIT" || t === "CONNECTED") return "tag-bull";
+    if (t === "BEARISH" || t === "SELL" || t === "FAILED" || t === "SL_HIT" || t === "BLOCKED") return "tag-bear";
+    if (t === "WAIT" || t === "PARTIAL" || t === "PENDING" || t === "NEUTRAL" || t === "TESTED") return "tag-warn";
+    return "";
+  }
+
+  function switchView(v) {
+    state.view = v;
+    el("topbar-view-title").textContent = VIEW_TITLES[v] || "Research Terminal";
+    document.querySelectorAll(".nav-btn").forEach(function (b) {
+      b.classList.toggle("active", b.getAttribute("data-view") === v);
+    });
+    document.querySelectorAll(".view-pane").forEach(function (p) {
+      p.classList.toggle("active", p.id === "view-" + v);
+    });
+    el("sidebar").classList.remove("open");
+    renderAll();
+  }
+
+  function selectUnderlying(sym) {
+    state.sym = sym;
+    el("idx-btn-bnf").classList.toggle("active", sym === "BANKNIFTY");
+    el("idx-btn-nifty").classList.toggle("active", sym === "NIFTY");
+    el("ov-sym-label").textContent = sym;
+    el("ov-sym-label-2").textContent = sym;
+    el("opt-sym-label").textContent = sym;
+    loadAnalyticsAndCandles();
+  }
+
+  function renderHeaderStrip() {
+    var conn = state.connection || {};
+    var stream = state.stream || {};
+    var md = state.marketData || {};
+    var mkt = state.market || {};
+    var hl = state.health || {};
+
+    var primaryBtn = el("btn-connect-primary");
+    if (conn.worker_running) {
+      primaryBtn.textContent = "Stop Live Stream";
+      primaryBtn.className = "btn btn-danger";
+    } else if (conn.credentials_configured) {
+      primaryBtn.textContent = "Connect & Start";
+      primaryBtn.className = "btn btn-primary";
+    } else {
+      primaryBtn.textContent = "Configure Keys";
+      primaryBtn.className = "btn btn-primary";
+    }
+
+    el("sb-db-status").textContent = hl.database_connected ? "CONNECTED" : "CHECK";
+    el("sb-tg-status").textContent = conn.telegram_configured ? "READY" : "DISABLED";
+
+    var feedState = stream.state || conn.state || "OFFLINE";
+    var ageSec = md.age_seconds;
+    var stale = md.is_stale;
+    el("strip-stream-state").textContent = feedState;
+    el("strip-ticks").textContent = fmtInt(stream.received != null ? stream.received : (stream.ticks_received || 0));
+    el("strip-age").textContent = ageSec == null ? "--" : (ageSec + "s");
+    el("strip-market").textContent = mkt.state || "--";
+
+    var dot = el("feed-dot");
+    if (feedState === "CONNECTED" && !stale) dot.className = "dot dot-ok";
+    else if (feedState === "CONNECTING" || feedState === "PREPARING" || feedState === "AUTHENTICATING") dot.className = "dot dot-warn";
+    else dot.className = "dot dot-bad";
+
+    var latest = Array.isArray(md.latest) ? md.latest : [];
+    var vixRow = latest.find(function (r) { return r.instrument === "INDIA-VIX"; });
+    el("strip-vix").textContent = vixRow ? fmtNum(vixRow.last_price, 2) : (state.analytics && state.analytics.india_vix != null ? fmtNum(state.analytics.india_vix, 2) : "--");
+
+    var decs = state.decisions || {};
+    ["BANKNIFTY", "NIFTY"].forEach(function (sym) {
+      var spot = latest.find(function (r) { return r.asset_class === "SPOT" && r.instrument === sym + "-SPOT"; });
+      var fut = latest.find(function (r) { return r.asset_class === "FUTURES" && String(r.instrument || "").indexOf(sym + "-FUT") === 0 && String(r.instrument || "").indexOf("-FUT-NEXT-") === -1; });
+      var priceEl = el(sym === "BANKNIFTY" ? "idx-bnf-price" : "idx-nifty-price");
+      var subEl = el(sym === "BANKNIFTY" ? "idx-bnf-fut-lbl" : "idx-nifty-fut-lbl");
+      var vEl = el(sym === "BANKNIFTY" ? "idx-bnf-verdict" : "idx-nifty-verdict");
+      var pVal = fut ? fut.last_price : (spot ? spot.last_price : null);
+      priceEl.textContent = pVal != null ? fmtNum(pVal, 2) : "--";
+      subEl.textContent = "Spot " + (spot ? fmtNum(spot.last_price, 1) : "--") + " · Fut " + (fut ? fmtNum(fut.last_price, 1) : "--");
+      var d = decs[sym];
+      if (d) {
+        vEl.textContent = d.verdict || "WAIT";
+        vEl.className = "idx-verdict tag " + tagClassForTrend(d.verdict);
+      }
+    });
+
+    var activeDec = (decs && decs[state.sym]) || (state.analytics && state.analytics.decision);
+    if (activeDec) {
+      el("nav-verdict-badge").textContent = activeDec.verdict || "--";
+      el("sidebar-mode-tag").textContent = activeDec.execution_mode === "LIVE_FUTURES_CONFIRMED" ? "LIVE" : "RESEARCH";
+    }
+  }
+
+  function renderOverview() {
+    var dec = (state.decisions && state.decisions[state.sym]) || (state.analytics && state.analytics.decision);
+    var an = state.analytics || {};
+    if (dec) {
+      var vb = el("ov-verdict-big");
+      vb.textContent = dec.verdict_label || dec.verdict || "WAIT";
+      vb.className = "verdict-big " + (dec.verdict === "BUY" ? "verdict-buy" : dec.verdict === "SELL" ? "verdict-sell" : dec.verdict === "WAIT" ? "verdict-wait" : "verdict-unavail");
+      el("ov-rationale").textContent = dec.rationale || "--";
+      el("ov-source-label").textContent = dec.source_label || "Higher-timeframe confirmation + 15m/5m setup";
+      el("ov-mode-tag").textContent = (dec.execution_mode || "RESEARCH").replace(/_/g, " ");
+      el("ov-htf-trend").textContent = dec.htf_trend || "--";
+      el("ov-htf-trend").style.color = dec.htf_trend === "BULLISH" ? "var(--bull)" : dec.htf_trend === "BEARISH" ? "var(--bear)" : "var(--text-primary)";
+      el("ov-confidence").textContent = (dec.confidence_score || 0) + "%";
+      el("ov-pillars-count").textContent = (dec.confirmed_pillars || 0) + " / " + (dec.total_pillars || 6);
+      el("ov-entry-tf").textContent = dec.entry_timeframe || "5m / 3m";
+
+      var plan = dec.trade_plan || {};
+      el("ov-entry").textContent = plan.entry != null ? fmtNum(plan.entry, 2) : "--";
+      el("ov-sl").textContent = plan.stop_loss != null ? fmtNum(plan.stop_loss, 2) : "--";
+      el("ov-risk-rr").textContent = plan.risk_points != null ? (fmtNum(plan.risk_points, 1) + " pts · 1:" + (plan.reward_ratio || 2.5)) : "--";
+      el("ov-t1").textContent = plan.target_1 != null ? fmtNum(plan.target_1, 2) : "--";
+      el("ov-t2").textContent = plan.target_2 != null ? fmtNum(plan.target_2, 2) : "--";
+      el("ov-t3").textContent = (plan.target_3 != null ? fmtNum(plan.target_3, 2) : "--") + (plan.lots != null ? " (" + plan.lots + " lot)" : "");
+
+      var mtfList = Array.isArray(dec.multi_timeframe) ? dec.multi_timeframe : (an.multi_timeframe || []);
+      el("mtf-cards-grid").innerHTML = mtfList.map(function (row) {
+        var imp = row.timeframe === "5m" || row.timeframe === "15m";
+        var roleLbl = row.role === "HTF_CONFIRMATION" ? "HTF Trend" : row.role === "CORE_SETUP" ? "Core Setup" : "Entry Timing";
+        var chg = row.change_pct != null ? ((row.change_pct >= 0 ? "+" : "") + fmtNum(row.change_pct, 2) + "%") : "--";
+        return '<div class="tf-card ' + (imp ? "important" : "") + '" onclick="window.__jumpChartTf(\'' + esc(row.timeframe) + '\')">'
+          + '<div class="tf-top"><span class="tf-name">' + esc(row.timeframe) + '</span><span class="tag ' + tagClassForTrend(row.trend) + '">' + esc(row.trend) + '</span></div>'
+          + '<div class="tf-role">' + roleLbl + '</div>'
+          + '<div class="mono" style="font-size:13px;font-weight:600;margin-top:2px;">' + fmtNum(row.last_close, 2) + '</div>'
+          + '<div class="mono" style="font-size:11px;color:var(--text-secondary);">' + esc(row.structure) + ' · ' + chg + '</div>'
+          + '<div style="font-size:10px;color:var(--text-muted);">Bars: ' + fmtInt(row.bars_count) + '</div>'
+          + '</div>';
+      }).join("");
+
+      var pillars = Array.isArray(dec.pillars) ? dec.pillars : [];
+      el("pillars-tbody").innerHTML = pillars.map(function (p) {
+        return '<tr>'
+          + '<td><strong>' + esc(p.name) + '</strong></td>'
+          + '<td class="mono">' + esc(p.timeframe) + '</td>'
+          + '<td><span class="tag ' + tagClassForTrend(p.bias) + '">' + esc(p.bias) + '</span></td>'
+          + '<td><span class="tag ' + tagClassForTrend(p.status) + '">' + esc(p.status) + '</span></td>'
+          + '<td style="color:var(--text-secondary);">' + esc(p.summary) + '</td>'
+          + '</tr>';
+      }).join("");
+    }
+
+    el("tel-spot").textContent = an.spot_ltp != null ? fmtNum(an.spot_ltp, 2) : "--";
+    el("tel-fut").textContent = an.futures_ltp != null ? fmtNum(an.futures_ltp, 2) : "--";
+    el("tel-basis").textContent = an.basis != null ? ((an.basis >= 0 ? "+" : "") + fmtNum(an.basis, 2) + " pts") : "--";
+    el("tel-cal").textContent = an.calendar_spread != null ? ((an.calendar_spread >= 0 ? "+" : "") + fmtNum(an.calendar_spread, 2) + " pts") : "--";
+    var opt = an.options || {};
+    el("tel-pcr").textContent = (opt.oi_pcr != null ? fmtNum(opt.oi_pcr, 2) : "--") + " / " + (opt.vol_pcr != null ? fmtNum(opt.vol_pcr, 2) : "--");
+    var st = an.structure || {};
+    el("tel-range").textContent = st.position_pct != null ? (fmtNum(st.position_pct, 1) + "% (" + (st.premium_discount || "--") + ")") : "--";
+    var regEl = el("ov-oi-regime");
+    var reg = (an.futures_flow && an.futures_flow.oi_regime) || "NEUTRAL";
+    regEl.textContent = reg.replace(/_/g, " ");
+    regEl.className = "tag " + (reg.indexOf("LONG_BUILDUP") >= 0 || reg.indexOf("COVERING") >= 0 ? "tag-bull" : reg.indexOf("SHORT") >= 0 ? "tag-bear" : "tag-info");
+  }
+
+  window.__jumpChartTf = function (tf) {
+    state.tf = tf;
+    document.querySelectorAll("#chart-tf-seg .seg-btn").forEach(function (b) {
+      b.classList.toggle("active", b.getAttribute("data-tf") === tf);
+    });
+    switchView("charts");
+    loadAnalyticsAndCandles();
+  };
+
+  function setupCanvas(canvas, cssHeight) {
+    var parent = canvas.parentElement;
+    var w = Math.max(320, parent ? parent.clientWidth : 640);
+    var h = cssHeight || 280;
+    var dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.floor(w * dpr);
+    canvas.height = Math.floor(h * dpr);
+    canvas.style.width = w + "px";
+    canvas.style.height = h + "px";
+    var ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx: ctx, w: w, h: h };
+  }
+
+  function drawEmptyCanvas(ctx, w, h, msg) {
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = "#0b111a";
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = "#64748b";
+    ctx.font = "12px 'DM Sans', sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(msg || "Waiting for data...", w / 2, h / 2);
+  }
+
+  function drawCandleChart() {
+    var canvas = el("canvas-candles");
+    var s = setupCanvas(canvas, 440);
+    var ctx = s.ctx, w = s.w, h = s.h;
+    var bars = (state.candles || []).slice(-110);
+    if (!bars.length) {
+      drawEmptyCanvas(ctx, w, h, "No " + state.sym + " " + state.asset + " " + state.tf + " bars available yet. Click Connect & Start or Sync History.");
+      return;
+    }
+
+    var an = state.analytics || {};
+    var st = an.structure || {};
+    var dec = (state.decisions && state.decisions[state.sym]) || an.decision || {};
+    var plan = dec.trade_plan || {};
+
+    var pad = { top: 20, right: 76, bottom: 28, left: 12 };
+    var plotW = w - pad.left - pad.right;
+    var plotH = h - pad.top - pad.bottom;
+
+    var minP = Infinity, maxP = -Infinity;
+    bars.forEach(function (b) {
+      var lo = b.low != null ? b.low : b.close;
+      var hi = b.high != null ? b.high : b.close;
+      if (lo < minP) minP = lo;
+      if (hi > maxP) maxP = hi;
+    });
+    if (el("ov-plan").checked && plan.stop_loss && plan.target_1) {
+      minP = Math.min(minP, plan.stop_loss, plan.target_1);
+      maxP = Math.max(maxP, plan.stop_loss, plan.target_1);
+    }
+    if (maxP <= minP) { maxP = minP + 10; }
+    var margin = (maxP - minP) * 0.08;
+    minP -= margin;
+    maxP += margin;
+
+    function yOf(p) { return pad.top + ((maxP - p) / (maxP - minP)) * plotH; }
+    var step = plotW / bars.length;
+    var bodyW = Math.max(2, Math.min(11, step * 0.66));
+
+    ctx.fillStyle = "#0b111a";
+    ctx.fillRect(0, 0, w, h);
+
+    // Horizontal Grid & Right Price Axis
+    ctx.strokeStyle = "#192434";
+    ctx.lineWidth = 1;
+    ctx.fillStyle = "#64748b";
+    ctx.font = "11px 'JetBrains Mono', monospace";
+    ctx.textAlign = "left";
+    for (var g = 0; g <= 5; g++) {
+      var py = pad.top + (plotH * g) / 5;
+      var pVal = maxP - ((maxP - minP) * g) / 5;
+      ctx.beginPath();
+      ctx.moveTo(pad.left, py);
+      ctx.lineTo(w - pad.right, py);
+      ctx.stroke();
+      ctx.fillText(fmtNum(pVal, 1), w - pad.right + 6, py + 4);
+    }
+
+    // Dealing range & Equilibrium
+    if (el("ov-range").checked && st.deal_high > st.deal_low) {
+      var yEq = yOf(st.equilibrium);
+      ctx.strokeStyle = "rgba(148,163,184,0.45)";
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(pad.left, yEq); ctx.lineTo(w - pad.right, yEq); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#94a3b8";
+      ctx.fillText("EQ " + fmtNum(st.equilibrium, 1), pad.left + 6, yEq - 4);
+    }
+
+    // FVG & OB Zones
+    if (el("ov-zones").checked && Array.isArray(st.zones)) {
+      st.zones.slice(-8).forEach(function (z) {
+        if (z.status === "INVALIDATED") return;
+        var y1 = yOf(z.upper), y2 = yOf(z.lower);
+        var isBull = String(z.zone_type || "").indexOf("BULLISH") >= 0;
+        ctx.fillStyle = isBull ? "rgba(52, 211, 153, 0.12)" : "rgba(248, 113, 113, 0.12)";
+        ctx.strokeStyle = isBull ? "rgba(52, 211, 153, 0.35)" : "rgba(248, 113, 113, 0.35)";
+        ctx.fillRect(pad.left, y1, plotW, Math.max(2, y2 - y1));
+        ctx.strokeRect(pad.left, y1, plotW, Math.max(2, y2 - y1));
+      });
+    }
+
+    // Candlesticks
+    bars.forEach(function (b, idx) {
+      var cx = pad.left + idx * step + step / 2;
+      var o = b.open != null ? b.open : b.close;
+      var hi = b.high != null ? b.high : b.close;
+      var lo = b.low != null ? b.low : b.close;
+      var c = b.close;
+      var bull = c >= o;
+      var col = bull ? "#34d399" : "#f87171";
+
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(cx, yOf(hi));
+      ctx.lineTo(cx, yOf(lo));
+      ctx.stroke();
+
+      var yo = yOf(o), yc = yOf(c);
+      var rectY = Math.min(yo, yc);
+      var rectH = Math.max(1.5, Math.abs(yc - yo));
+      ctx.fillStyle = col;
+      ctx.fillRect(cx - bodyW / 2, rectY, bodyW, rectH);
+    });
+
+    // Swings Overlay (HH/HL/LH/LL)
+    if (el("ov-swings").checked && Array.isArray(st.swings)) {
+      var mapIdx = {};
+      bars.forEach(function (b, i) { mapIdx[b.timestamp] = i; });
+      ctx.font = "10px 'JetBrains Mono', monospace";
+      ctx.textAlign = "center";
+      st.swings.forEach(function (sw) {
+        var bi = mapIdx[sw.time];
+        if (bi == null) return;
+        var sx = pad.left + bi * step + step / 2;
+        var isHigh = sw.type === "HH" || sw.type === "LH";
+        var sy = yOf(sw.price) + (isHigh ? -8 : 14);
+        ctx.fillStyle = isHigh ? "#fbbf24" : "#38bdf8";
+        ctx.fillText(sw.type, sx, sy);
+      });
+    }
+
+    // Sweeps / CHoCH markers
+    if (el("ov-sweeps").checked && Array.isArray(st.breaks)) {
+      var mapB = {};
+      bars.forEach(function (b, i) { mapB[b.timestamp] = i; });
+      ctx.font = "10px 'JetBrains Mono', monospace";
+      st.breaks.forEach(function (br) {
+        var bi = mapB[br.time];
+        if (bi == null) return;
+        var bx = pad.left + bi * step + step / 2;
+        var by = yOf(br.reference);
+        ctx.strokeStyle = br.event === "BULLISH_CHOCH" ? "#34d399" : "#f87171";
+        ctx.beginPath();
+        ctx.moveTo(Math.max(pad.left, bx - step * 6), by);
+        ctx.lineTo(bx + step * 2, by);
+        ctx.stroke();
+      });
+    }
+
+    // Trade Plan Levels
+    if (el("ov-plan").checked && plan.entry && plan.stop_loss && plan.target_1) {
+      var levels = [
+        { lbl: "ENTRY", val: plan.entry, col: "#38bdf8" },
+        { lbl: "SL", val: plan.stop_loss, col: "#f87171" },
+        { lbl: "T1 1:2", val: plan.target_1, col: "#34d399" },
+        { lbl: "T2 1:2.5", val: plan.target_2, col: "#34d399" }
+      ];
+      ctx.font = "10px 'JetBrains Mono', monospace";
+      ctx.textAlign = "right";
+      levels.forEach(function (lv) {
+        if (!lv.val) return;
+        var ly = yOf(lv.val);
+        ctx.strokeStyle = lv.col;
+        ctx.setLineDash([5, 3]);
+        ctx.beginPath(); ctx.moveTo(pad.left, ly); ctx.lineTo(w - pad.right, ly); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = lv.col;
+        ctx.fillText(lv.lbl + " " + fmtNum(lv.val, 1), w - pad.right - 6, ly - 3);
+      });
+    }
+
+    // Crosshair Hover
+    if (state.hoverIdx >= 0 && state.hoverIdx < bars.length) {
+      var hb = bars[state.hoverIdx];
+      var hx = pad.left + state.hoverIdx * step + step / 2;
+      ctx.strokeStyle = "rgba(148,163,184,0.45)";
+      ctx.setLineDash([2, 2]);
+      ctx.beginPath(); ctx.moveTo(hx, pad.top); ctx.lineTo(hx, h - pad.bottom); ctx.stroke();
+      ctx.setLineDash([]);
+      el("main-chart-hud").textContent =
+        state.sym + " " + state.asset + " (" + state.tf + ")  |  " + fmtIstFull(hb.timestamp)
+        + "  |  O: " + fmtNum(hb.open != null ? hb.open : hb.close, 2)
+        + "  H: " + fmtNum(hb.high != null ? hb.high : hb.close, 2)
+        + "  L: " + fmtNum(hb.low != null ? hb.low : hb.close, 2)
+        + "  C: " + fmtNum(hb.close, 2)
+        + (hb.volume != null ? "  Vol: " + fmtInt(hb.volume) : "");
+    } else {
+      var lb = bars[bars.length - 1];
+      el("main-chart-hud").textContent =
+        state.sym + " " + state.asset + " (" + state.tf + ")  |  Latest: " + fmtIstFull(lb.timestamp)
+        + "  |  Close: " + fmtNum(lb.close, 2) + "  |  Bars: " + bars.length;
+    }
+
+    // Time Axis Labels
+    ctx.fillStyle = "#64748b";
+    ctx.font = "10px 'JetBrains Mono', monospace";
+    ctx.textAlign = "center";
+    var labelStep = Math.max(1, Math.floor(bars.length / 6));
+    for (var ti = 0; ti < bars.length; ti += labelStep) {
+      var tx = pad.left + ti * step + step / 2;
+      ctx.fillText(fmtIst(bars[ti].timestamp), tx, h - 8);
+    }
+  }
+
+  function renderChartsTabTables() {
+    var st = (state.analytics && state.analytics.structure) || {};
+    var evs = [];
+    (st.sweeps || []).forEach(function (s) { evs.push({ time: s.time, event: s.event, dir: s.direction, level: s.level }); });
+    (st.breaks || []).forEach(function (b) { evs.push({ time: b.time, event: b.event, dir: b.event.indexOf("BULL") >= 0 ? "BULLISH" : "BEARISH", level: b.reference }); });
+    evs.sort(function (a, b) { return Date.parse(b.time) - Date.parse(a.time); });
+    el("ch-events-count").textContent = evs.length;
+    el("ch-events-tbody").innerHTML = evs.slice(0, 12).map(function (e) {
+      return '<tr><td class="mono">' + fmtIstFull(e.time) + '</td><td class="mono">' + esc(e.event) + '</td><td><span class="tag ' + tagClassForTrend(e.dir) + '">' + esc(e.dir) + '</span></td><td class="tr-num">' + fmtNum(e.level, 2) + '</td></tr>';
+    }).join("") || '<tr><td colspan="4" style="color:var(--text-muted);">No sweeps or CHoCH events on this slice.</td></tr>';
+
+    var zones = (st.zones || []).slice().reverse().slice(0, 12);
+    el("ch-zones-count").textContent = zones.length;
+    el("ch-zones-tbody").innerHTML = zones.map(function (z) {
+      var tCls = String(z.zone_type).indexOf("BULLISH") >= 0 ? "tag-bull" : "tag-bear";
+      var sCls = z.status === "FRESH" ? "tag-bull" : z.status === "TESTED" ? "tag-warn" : "";
+      return '<tr><td><span class="tag ' + tCls + '">' + esc(z.zone_type) + '</span></td><td class="mono">' + fmtIstFull(z.time) + '</td><td class="tr-num">' + fmtNum(z.lower, 1) + ' – ' + fmtNum(z.upper, 1) + '</td><td><span class="tag ' + sCls + '">' + esc(z.status) + '</span></td></tr>';
+    }).join("") || '<tr><td colspan="4" style="color:var(--text-muted);">No active FVG or Order Block zones yet.</td></tr>';
+  }
+
+  function renderFuturesView() {
+    var an = state.analytics || {};
+    var ff = an.futures_flow || {};
+    var vp = ff.volume_profile || {};
+    el("fut-vwap").textContent = ff.vwap != null ? fmtNum(ff.vwap, 2) : "--";
+    el("fut-cvd").textContent = ff.cvd != null ? ((ff.cvd >= 0 ? "+" : "") + fmtInt(ff.cvd)) : "--";
+    el("fut-cvd").style.color = ff.cvd > 0 ? "var(--bull)" : ff.cvd < 0 ? "var(--bear)" : "var(--text-primary)";
+    el("fut-poc").textContent = vp.poc != null ? fmtNum(vp.poc, 2) : "--";
+    el("fut-va-note").textContent = "VAH: " + (vp.vah != null ? fmtNum(vp.vah, 1) : "--") + " · VAL: " + (vp.val != null ? fmtNum(vp.val, 1) : "--");
+    el("fut-oi").textContent = ff.oi != null ? fmtInt(ff.oi) : "--";
+    el("fut-oi-note").textContent = (ff.oi_regime || "NEUTRAL").replace(/_/g, " ") + " (dOI: " + fmtInt(ff.oi_delta || 0) + ")";
+    el("fut-depth-imb").textContent = ff.depth_imbalance != null ? ((ff.depth_imbalance * 100).toFixed(1) + "%") : "--";
+
+    // Draw VWAP Chart
+    var vSeries = Array.isArray(ff.vwap_series) ? ff.vwap_series : [];
+    var c1 = setupCanvas(el("canvas-vwap"), 260);
+    if (!vSeries.length) {
+      drawEmptyCanvas(c1.ctx, c1.w, c1.h, "Futures bars with volume required for VWAP.");
+    } else {
+      var ctx = c1.ctx, w = c1.w, h = c1.h;
+      ctx.fillStyle = "#0b111a"; ctx.fillRect(0, 0, w, h);
+      var vals = vSeries.flatMap(function (x) { return [x.price, x.vwap]; });
+      var mn = Math.min.apply(null, vals), mx = Math.max.apply(null, vals);
+      if (mx <= mn) mx = mn + 5;
+      var p = { t: 18, r: 64, b: 24, l: 12 };
+      function yV(v) { return p.t + ((mx - v) / (mx - mn)) * (h - p.t - p.b); }
+      function xV(i) { return p.l + (i / Math.max(1, vSeries.length - 1)) * (w - p.l - p.r); }
+      ctx.strokeStyle = "#192434"; ctx.fillStyle = "#64748b"; ctx.font = "10px 'JetBrains Mono', monospace";
+      for (var g = 0; g <= 3; g++) {
+        var gy = p.t + ((h - p.t - p.b) * g) / 3;
+        ctx.beginPath(); ctx.moveTo(p.l, gy); ctx.lineTo(w - p.r, gy); ctx.stroke();
+        ctx.fillText(fmtNum(mx - ((mx - mn) * g) / 3, 1), w - p.r + 6, gy + 3);
+      }
+      ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 1.8; ctx.beginPath();
+      vSeries.forEach(function (pt, i) { if (i === 0) ctx.moveTo(xV(i), yV(pt.price)); else ctx.lineTo(xV(i), yV(pt.price)); });
+      ctx.stroke();
+      ctx.strokeStyle = "#fbbf24"; ctx.lineWidth = 1.6; ctx.setLineDash([4, 3]); ctx.beginPath();
+      vSeries.forEach(function (pt, i) { if (i === 0) ctx.moveTo(xV(i), yV(pt.vwap)); else ctx.lineTo(xV(i), yV(pt.vwap)); });
+      ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = "#38bdf8"; ctx.fillText("Futures Price", 14, 14);
+      ctx.fillStyle = "#fbbf24"; ctx.fillText("VWAP", 110, 14);
+    }
+
+    // Draw Volume Profile
+    var c2 = setupCanvas(el("canvas-vp"), 260);
+    var bins = Array.isArray(vp.bins) ? vp.bins : [];
+    var maxBin = bins.length ? Math.max.apply(null, bins) : 0;
+    if (!bins.length || maxBin <= 0) {
+      drawEmptyCanvas(c2.ctx, c2.w, c2.h, "Volume profile inactive until Futures volume arrives.");
+    } else {
+      var ctx2 = c2.ctx, w2 = c2.w, h2 = c2.h;
+      ctx2.fillStyle = "#0b111a"; ctx2.fillRect(0, 0, w2, h2);
+      var barH = (h2 - 36) / bins.length;
+      bins.forEach(function (vol, i) {
+        var rowY = h2 - 18 - (i + 1) * barH;
+        var barW = (vol / maxBin) * (w2 - 110);
+        ctx2.fillStyle = i === vp.poc_bin ? "#fbbf24" : "rgba(56, 189, 248, 0.55)";
+        ctx2.fillRect(80, rowY + 1, barW, Math.max(2, barH - 2));
+      });
+      ctx2.fillStyle = "#94a3b8"; ctx2.font = "10px 'JetBrains Mono', monospace";
+      ctx2.fillText("VAH " + fmtNum(vp.vah, 1), 8, 22);
+      ctx2.fillStyle = "#fbbf24";
+      ctx2.fillText("POC " + fmtNum(vp.poc, 1), 8, h2 / 2);
+      ctx2.fillStyle = "#94a3b8";
+      ctx2.fillText("VAL " + fmtNum(vp.val, 1), 8, h2 - 14);
+    }
+
+    // Draw CVD Chart
+    var c3 = setupCanvas(el("canvas-cvd"), 250);
+    if (!vSeries.length) {
+      drawEmptyCanvas(c3.ctx, c3.w, c3.h, "Awaiting Futures volume bars for CVD calculation.");
+    } else {
+      var ctx3 = c3.ctx, w3 = c3.w, h3 = c3.h;
+      ctx3.fillStyle = "#0b111a"; ctx3.fillRect(0, 0, w3, h3);
+      var cVals = vSeries.map(function (x) { return x.cvd; });
+      var mnC = Math.min.apply(null, cVals), mxC = Math.max.apply(null, cVals);
+      if (mxC <= mnC) mxC = mnC + 10;
+      var pad3 = { t: 18, r: 64, b: 20, l: 12 };
+      ctx3.strokeStyle = "#34d399"; ctx3.lineWidth = 1.8; ctx3.beginPath();
+      vSeries.forEach(function (pt, i) {
+        var x = pad3.l + (i / Math.max(1, vSeries.length - 1)) * (w3 - pad3.l - pad3.r);
+        var y = pad3.t + ((mxC - pt.cvd) / (mxC - mnC)) * (h3 - pad3.t - pad3.b);
+        if (i === 0) ctx3.moveTo(x, y); else ctx3.lineTo(x, y);
+      });
+      ctx3.stroke();
+      ctx3.fillStyle = "#94a3b8"; ctx3.font = "10px 'JetBrains Mono', monospace";
+      ctx3.fillText("Max " + fmtInt(mxC), w3 - pad3.r + 4, 22);
+      ctx3.fillText("Min " + fmtInt(mnC), w3 - pad3.r + 4, h3 - 14);
+    }
+
+    // Depth Ladder
+    var dBox = el("depth-ladder-box");
+    var depth = ff.depth;
+    if (!depth || (!depth.bids.length && !depth.asks.length)) {
+      dBox.innerHTML = '<div style="grid-column:1/-1;color:var(--text-muted);padding:20px;">Waiting for 5-level Futures depth snapshot from Angel One WebSocket (Mode 3).</div>';
+    } else {
+      var maxQ = Math.max(1, Math.max.apply(null, depth.bids.concat(depth.asks).map(function (x) { return x.quantity || 0; })));
+      var bidHtml = '<div><div style="font-size:11px;font-weight:600;color:var(--bull);margin-bottom:6px;">BID DEPTH</div>' + depth.bids.map(function (b) {
+        return '<div class="depth-row"><span>' + fmtNum(b.price, 2) + '</span><div class="depth-track"><div class="depth-fill-bid" style="width:' + Math.round((b.quantity / maxQ) * 100) + '%"></div></div><span style="text-align:right;">' + fmtInt(b.quantity) + '</span></div>';
+      }).join("") + '</div>';
+      var askHtml = '<div><div style="font-size:11px;font-weight:600;color:var(--bear);margin-bottom:6px;">ASK DEPTH</div>' + depth.asks.map(function (a) {
+        return '<div class="depth-row"><span>' + fmtNum(a.price, 2) + '</span><div class="depth-track"><div class="depth-fill-ask" style="width:' + Math.round((a.quantity / maxQ) * 100) + '%"></div></div><span style="text-align:right;">' + fmtInt(a.quantity) + '</span></div>';
+      }).join("") + '</div>';
+      dBox.innerHTML = bidHtml + askHtml;
+    }
+  }
+
+  function renderOptionsView() {
+    var opt = (state.analytics && state.analytics.options) || {};
+    var chain = Array.isArray(opt.chain) ? opt.chain : [];
+    el("opt-oi-pcr").textContent = opt.oi_pcr != null ? fmtNum(opt.oi_pcr, 2) : "--";
+    el("opt-tot-oi").textContent = "CE: " + fmtInt(opt.total_ce_oi || 0) + " · PE: " + fmtInt(opt.total_pe_oi || 0);
+    el("opt-vol-pcr").textContent = opt.vol_pcr != null ? fmtNum(opt.vol_pcr, 2) : "--";
+    el("opt-atm").textContent = opt.atm_strike != null ? fmtInt(opt.atm_strike) : "--";
+    el("opt-walls").textContent = "Max CE: " + (opt.max_ce_oi_strike || "--") + " · Max PE: " + (opt.max_pe_oi_strike || "--");
+    var vol = (state.analytics && state.analytics.volatility) || {};
+    el("opt-iv-atm").textContent = vol.atm_iv != null ? (fmtNum(vol.atm_iv, 2) + "%") : "--";
+    el("opt-greeks-status").textContent = vol.atm_iv != null ? "Live Angel One Option Greeks" : "Click Refresh Greeks when connected";
+
+    // Strike-wise CE vs PE OI Chart
+    var c1 = setupCanvas(el("canvas-oi"), 270);
+    if (!chain.length) {
+      drawEmptyCanvas(c1.ctx, c1.w, c1.h, "Connect Angel One to populate live " + state.sym + " CE/PE Option Chain.");
+    } else {
+      var ctx = c1.ctx, w = c1.w, h = c1.h;
+      ctx.fillStyle = "#0b111a"; ctx.fillRect(0, 0, w, h);
+      var maxOi = Math.max(1, Math.max.apply(null, chain.flatMap(function (r) { return [r.ce_oi || 0, r.pe_oi || 0]; })));
+      var p = { t: 24, r: 16, b: 30, l: 16 };
+      var slotW = (w - p.l - p.r) / chain.length;
+      var bw = Math.max(3, slotW * 0.36);
+      chain.forEach(function (r, idx) {
+        var cx = p.l + idx * slotW + slotW / 2;
+        var ceH = ((r.ce_oi || 0) / maxOi) * (h - p.t - p.b);
+        var peH = ((r.pe_oi || 0) / maxOi) * (h - p.t - p.b);
+        ctx.fillStyle = "#f87171";
+        ctx.fillRect(cx - bw - 1, h - p.b - ceH, bw, ceH);
+        ctx.fillStyle = "#34d399";
+        ctx.fillRect(cx + 1, h - p.b - peH, bw, peH);
+        if (idx % Math.max(1, Math.floor(chain.length / 8)) === 0 || r.strike === opt.atm_strike) {
+          ctx.fillStyle = r.strike === opt.atm_strike ? "#38bdf8" : "#64748b";
+          ctx.font = "10px 'JetBrains Mono', monospace"; ctx.textAlign = "center";
+          ctx.fillText(String(r.strike), cx, h - 10);
+        }
+      });
+      ctx.font = "10px 'JetBrains Mono', monospace"; ctx.textAlign = "left";
+      ctx.fillStyle = "#f87171"; ctx.fillText("CE OI", 16, 15);
+      ctx.fillStyle = "#34d399"; ctx.fillText("PE OI", 72, 15);
+    }
+
+    // IV Skew Chart
+    var c2 = setupCanvas(el("canvas-iv"), 270);
+    var ivRows = chain.filter(function (r) { return r.ce_iv != null || r.pe_iv != null; });
+    if (!ivRows.length) {
+      drawEmptyCanvas(c2.ctx, c2.w, c2.h, "Click Refresh Greeks to plot strike-wise CE/PE Implied Volatility.");
+    } else {
+      var ctx2 = c2.ctx, w2 = c2.w, h2 = c2.h;
+      ctx2.fillStyle = "#0b111a"; ctx2.fillRect(0, 0, w2, h2);
+      var ivs = ivRows.flatMap(function (r) { return [r.ce_iv, r.pe_iv].filter(function (x) { return x != null; }); });
+      var mnI = Math.min.apply(null, ivs) * 0.9, mxI = Math.max.apply(null, ivs) * 1.1;
+      if (mxI <= mnI) mxI = mnI + 5;
+      var p2 = { t: 22, r: 44, b: 26, l: 14 };
+      function drawLine(key, col) {
+        ctx2.strokeStyle = col; ctx2.lineWidth = 1.8; ctx2.beginPath();
+        var started = false;
+        ivRows.forEach(function (r, idx) {
+          if (r[key] == null) return;
+          var x = p2.l + (idx / Math.max(1, ivRows.length - 1)) * (w2 - p2.l - p2.r);
+          var y = p2.t + ((mxI - r[key]) / (mxI - mnI)) * (h2 - p2.t - p2.b);
+          if (!started) { ctx2.moveTo(x, y); started = true; } else { ctx2.lineTo(x, y); }
+        });
+        ctx2.stroke();
+      }
+      drawLine("ce_iv", "#f87171");
+      drawLine("pe_iv", "#34d399");
+      ctx2.fillStyle = "#f87171"; ctx2.font = "10px 'JetBrains Mono', monospace"; ctx2.fillText("CE IV%", 16, 14);
+      ctx2.fillStyle = "#34d399"; ctx2.fillText("PE IV%", 80, 14);
+    }
+
+    el("opt-chain-tbody").innerHTML = chain.map(function (r) {
+      var isAtm = r.strike === opt.atm_strike;
+      return '<tr class="' + (isAtm ? "atm-row" : "") + '">'
+        + '<td class="tr-num">' + (r.ce_delta != null ? fmtNum(r.ce_delta, 2) : "--") + '</td>'
+        + '<td class="tr-num">' + (r.ce_iv != null ? fmtNum(r.ce_iv, 1) : "--") + '</td>'
+        + '<td class="tr-num">' + fmtInt(r.ce_vol) + '</td>'
+        + '<td class="tr-num">' + fmtInt(r.ce_oi) + '</td>'
+        + '<td class="tr-num" style="color:var(--bull);">' + fmtNum(r.ce_ltp, 2) + '</td>'
+        + '<td style="text-align:center;" class="mono"><strong>' + fmtInt(r.strike) + '</strong></td>'
+        + '<td class="tr-num" style="color:var(--bear);">' + fmtNum(r.pe_ltp, 2) + '</td>'
+        + '<td class="tr-num">' + fmtInt(r.pe_oi) + '</td>'
+        + '<td class="tr-num">' + fmtInt(r.pe_vol) + '</td>'
+        + '<td class="tr-num">' + (r.pe_iv != null ? fmtNum(r.pe_iv, 1) : "--") + '</td>'
+        + '<td class="tr-num">' + (r.pe_delta != null ? fmtNum(r.pe_delta, 2) : "--") + '</td>'
+        + '</tr>';
+    }).join("") || '<tr><td colspan="11" style="color:var(--text-muted);">No live option strikes loaded yet.</td></tr>';
+  }
+
+  function renderCrossMarketView() {
+    var an = state.analytics || {};
+    var vol = an.volatility || {};
+    var cm = an.cross_market || {};
+    el("vol-atr").textContent = vol.atr != null ? (fmtNum(vol.atr, 2) + " pts") : "--";
+    el("vol-rv").textContent = vol.realized_vol_pct != null ? (fmtNum(vol.realized_vol_pct, 2) + "%") : "--";
+    el("vol-spread").textContent = vol.iv_rv_spread != null ? ((vol.iv_rv_spread >= 0 ? "+" : "") + fmtNum(vol.iv_rv_spread, 2) + "%") : "--";
+    el("vol-em").textContent = vol.expected_move_daily != null ? ("Daily EM ±" + fmtNum(vol.expected_move_daily, 1) + " pts") : "Requires ATM IV";
+    el("cm-rs").textContent = cm.relative_strength_diff != null ? ((cm.relative_strength_diff >= 0 ? "+" : "") + fmtNum(cm.relative_strength_diff, 2) + "%") : "--";
+    el("cm-rs-note").textContent = "BNF: " + (cm.banknifty_day_pct != null ? fmtNum(cm.banknifty_day_pct, 2) + "%" : "--") + " · NIFTY: " + (cm.nifty_day_pct != null ? fmtNum(cm.nifty_day_pct, 2) + "%" : "--");
+
+    var c = setupCanvas(el("canvas-cm"), 270);
+    var items = [
+      { label: "BNF Daily %", val: cm.banknifty_day_pct || 0 },
+      { label: "NIFTY Daily %", val: cm.nifty_day_pct || 0 },
+      { label: "Realized Vol %", val: vol.realized_vol_pct || 0 },
+      { label: "ATM IV %", val: vol.atm_iv || 0 },
+      { label: "India VIX", val: an.india_vix || 0 }
+    ];
+    var ctx = c.ctx, w = c.w, h = c.h;
+    ctx.fillStyle = "#0b111a"; ctx.fillRect(0, 0, w, h);
+    var maxV = Math.max(5, Math.max.apply(null, items.map(function (x) { return Math.abs(x.val); })));
+    var step = (w - 40) / items.length;
+    var baseY = h - 38;
+    items.forEach(function (it, i) {
+      var x = 20 + i * step + step * 0.25;
+      var bw = step * 0.5;
+      var bh = (Math.abs(it.val) / maxV) * (h - 74);
+      ctx.fillStyle = it.val >= 0 ? "#38bdf8" : "#f87171";
+      ctx.fillRect(x, baseY - bh, bw, bh);
+      ctx.fillStyle = "#f1f5f9"; ctx.font = "11px 'JetBrains Mono', monospace"; ctx.textAlign = "center";
+      ctx.fillText(fmtNum(it.val, 2), x + bw / 2, baseY - bh - 6);
+      ctx.fillStyle = "#94a3b8"; ctx.font = "10px 'DM Sans', sans-serif";
+      ctx.fillText(it.label, x + bw / 2, h - 14);
+    });
+
+    var research = (state.research && state.research.sections && state.research.sections.research_cases) || {};
+    var fams = Array.isArray(research.cases) ? research.cases : [
+      { family: "BULLISH_REVERSAL", status: "HYPOTHESIS", detail: "SSL sweep + Bullish CHoCH + Bull FVG/OB" },
+      { family: "BEARISH_REVERSAL", status: "HYPOTHESIS", detail: "BSL sweep + Bearish CHoCH + Bear FVG/OB" },
+      { family: "BULLISH_CONTINUATION", status: "HYPOTHESIS", detail: "HTF Bullish BOS + HL retest above VWAP/VAL" },
+      { family: "BEARISH_CONTINUATION", status: "HYPOTHESIS", detail: "HTF Bearish BOS + LH retest below VWAP/VAH" }
+    ];
+    el("families-tbody").innerHTML = fams.map(function (f) {
+      var nm = f.family || f.case_id || "--";
+      var st = f.status || f.state || "TRACKING";
+      return '<tr><td class="mono"><strong>' + esc(nm) + '</strong></td><td><span class="tag ' + tagClassForTrend(st) + '">' + esc(st) + '</span></td><td style="color:var(--text-secondary);">' + esc(f.detail || f.summary || "--") + '</td></tr>';
+    }).join("");
+  }
+
+  function renderSignalsView() {
+    var sd = state.signalsData || { signals: [], analytics: {} };
+    var an = sd.analytics || {};
+    var rows = Array.isArray(sd.signals) ? sd.signals : [];
+    el("nav-signals-count").textContent = String(an.active || 0);
+    el("sig-total").textContent = fmtInt(an.total_signals || 0);
+    el("sig-active").textContent = fmtInt(an.active || 0) + " Active · " + fmtInt(an.closed || 0) + " Closed";
+    el("sig-targets").textContent = fmtInt(an.target_hits || 0);
+    el("sig-t-breakdown").textContent = "T1: " + fmtInt(an.t1_hits || 0) + " · T2: " + fmtInt(an.t2_hits || 0) + " · T3: " + fmtInt(an.t3_hits || 0);
+    el("sig-sl").textContent = fmtInt(an.sl_hits || 0);
+    el("sig-winrate").textContent = "Win Rate: " + (an.win_rate_pct != null ? fmtNum(an.win_rate_pct, 1) + "%" : "--");
+    el("sig-pnl").textContent = (an.net_points >= 0 ? "+" : "") + fmtNum(an.net_points || 0, 2);
+    el("sig-pnl").style.color = (an.net_points || 0) >= 0 ? "var(--bull)" : "var(--bear)";
+    el("sig-avgrr").textContent = "Avg R:R: " + (an.avg_rr != null ? "1:" + fmtNum(an.avg_rr, 2) : "--") + " (Min 1:2)";
+
+    // Outcomes Bar Chart
+    var c = setupCanvas(el("canvas-outcomes"), 250);
+    var ctx = c.ctx, w = c.w, h = c.h;
+    var stats = [
+      { lbl: "Target 1", val: an.t1_hits || 0, col: "#34d399" },
+      { lbl: "Target 2", val: an.t2_hits || 0, col: "#10b981" },
+      { lbl: "Target 3", val: an.t3_hits || 0, col: "#059669" },
+      { lbl: "SL Hit", val: an.sl_hits || 0, col: "#f87171" },
+      { lbl: "Active", val: an.active || 0, col: "#fbbf24" }
+    ];
+    ctx.fillStyle = "#0b111a"; ctx.fillRect(0, 0, w, h);
+    var mx = Math.max(1, Math.max.apply(null, stats.map(function (s) { return s.val; })));
+    var stW = (w - 40) / stats.length;
+    stats.forEach(function (st, i) {
+      var x = 20 + i * stW + stW * 0.22;
+      var bw = stW * 0.56;
+      var bh = (st.val / mx) * (h - 70);
+      ctx.fillStyle = st.col;
+      ctx.fillRect(x, h - 34 - bh, bw, Math.max(2, bh));
+      ctx.fillStyle = "#f1f5f9"; ctx.font = "12px 'JetBrains Mono', monospace"; ctx.textAlign = "center";
+      ctx.fillText(String(st.val), x + bw / 2, h - 40 - bh);
+      ctx.fillStyle = "#94a3b8"; ctx.font = "11px 'DM Sans', sans-serif";
+      ctx.fillText(st.lbl, x + bw / 2, h - 14);
+    });
+
+    // Telegram Preview
+    var dec = (state.decisions && state.decisions[state.sym]) || (state.analytics && state.analytics.decision);
+    if (dec) {
+      var p = dec.trade_plan || {};
+      el("tg-preview-box").textContent =
+        "🏛️ " + state.sym + " SMC FUTURES SIGNAL\n"
+        + "Verdict: " + (dec.verdict_label || dec.verdict) + "\n"
+        + "Instrument: " + (dec.instrument || state.sym) + "\n"
+        + "HTF Trend: " + (dec.htf_trend || "--") + " | Entry TF: " + (dec.entry_timeframe || "5m / 3m") + "\n"
+        + "Entry Price: ₹" + (p.entry != null ? fmtNum(p.entry, 2) : "--") + "\n"
+        + "Stop Loss: ₹" + (p.stop_loss != null ? fmtNum(p.stop_loss, 2) : "--") + " (Risk: " + (p.risk_points || "--") + " pts)\n"
+        + "T1 (1:2.0): ₹" + (p.target_1 != null ? fmtNum(p.target_1, 2) : "--") + "\n"
+        + "T2 (1:2.5): ₹" + (p.target_2 != null ? fmtNum(p.target_2, 2) : "--") + "\n"
+        + "T3 (1:3.0): ₹" + (p.target_3 != null ? fmtNum(p.target_3, 2) : "--") + "\n"
+        + "R:R Ratio: 1:" + (p.reward_ratio || "2.5") + " | Lots (0.5% cap): " + (p.lots != null ? p.lots : (p.quantity_status || "--")) + "\n"
+        + "Reason: " + (dec.rationale || "--");
+    }
+
+    el("signals-tbody").innerHTML = rows.map(function (s) {
+      var ts = Array.isArray(s.targets) ? s.targets : [];
+      var outCls = s.outcome === "TARGET_HIT" ? "tag-bull" : s.outcome === "SL_HIT" ? "tag-bear" : "tag-warn";
+      return '<tr>'
+        + '<td class="mono">' + fmtIstFull(s.signal_time) + '</td>'
+        + '<td><strong>' + esc(s.instrument) + '</strong></td>'
+        + '<td><span class="tag ' + tagClassForTrend(s.direction) + '">' + (s.direction === "BULLISH" ? "BUY" : "SELL") + '</span></td>'
+        + '<td class="mono">' + esc(s.timeframe || "5m") + '</td>'
+        + '<td class="tr-num">' + fmtNum(s.entry, 2) + '</td>'
+        + '<td class="tr-num" style="color:var(--bear);">' + fmtNum(s.stop_loss, 2) + '</td>'
+        + '<td class="tr-num">' + ts.map(function (t) { return fmtNum(t, 0); }).join(" / ") + '</td>'
+        + '<td class="tr-num">1:' + fmtNum(s.reward_ratio || 2.5, 1) + '</td>'
+        + '<td><span class="tag ' + outCls + '">' + esc(s.state || s.outcome) + '</span></td>'
+        + '<td class="tr-num" style="color:' + ((s.pnl_points || 0) >= 0 ? "var(--bull)" : "var(--bear)") + ';">' + (s.pnl_points != null ? ((s.pnl_points >= 0 ? "+" : "") + fmtNum(s.pnl_points, 2)) : "--") + '</td>'
+        + '</tr>';
+    }).join("") || '<tr><td colspan="10" style="color:var(--text-muted);">No signals generated yet. Signals persist automatically once HTF + 15m/5m SMC conditions confirm live.</td></tr>';
+  }
+
+  function renderEnginesView() {
+    var rep = state.engines || {};
+    var engines = Array.isArray(rep.engines) ? rep.engines : [];
+    var passCount = (rep.counts && rep.counts.PASS) || 0;
+    el("nav-engines-pass").textContent = passCount + "/27";
+
+    var filtered = engines.filter(function (e) {
+      if (state.engFilter === "PASS") return e.status === "PASS";
+      if (state.engFilter === "PARTIAL") return e.status === "PARTIAL";
+      if (state.engFilter === "OTHER") return e.status !== "PASS" && e.status !== "PARTIAL";
+      return true;
+    });
+    el("engines-tbody").innerHTML = filtered.map(function (e) {
+      var cls = e.status === "PASS" ? "tag-bull" : e.status === "PARTIAL" ? "tag-warn" : e.status === "FAILED" ? "tag-bear" : "";
+      return '<tr><td class="mono"><strong>' + esc(e.id) + '</strong></td><td>' + esc(e.engine) + '</td><td class="mono" style="color:var(--text-secondary);">' + esc(e.module) + '</td><td><span class="tag ' + cls + '">' + esc(e.status) + '</span></td><td style="color:var(--text-secondary);">' + esc(e.detail) + '</td></tr>';
+    }).join("");
+
+    var hl = state.health || {};
+    var cnt = hl.database_counts || {};
+    var md = state.marketData || {};
+    var cov = md.coverage || {};
+    el("diag-grid").innerHTML = [
+      { lbl: "SQLite Connection", val: hl.database_connected ? "HEALTHY (WAL)" : "DISCONNECTED" },
+      { lbl: "Stored History Bars", val: fmtInt(cnt.history_candles || 0) + " rows" },
+      { lbl: "Active Series Coverage", val: "Spot " + ((cov.SPOT && cov.SPOT.contracts) || 0) + " · Fut " + ((cov.FUTURES && cov.FUTURES.contracts) || 0) + " · Opt " + ((cov.OPTIONS && cov.OPTIONS.contracts) || 0) },
+      { lbl: "Broker Order Execution", val: "DISABLED (Read-Only)" }
+    ].map(function (d) {
+      return '<div class="plan-cell"><div class="plan-cell-lbl">' + d.lbl + '</div><div class="plan-cell-val" style="font-size:13px;">' + d.val + '</div></div>';
+    }).join("");
+
+    if (state.risk) {
+      if (document.activeElement !== el("rk-capital")) el("rk-capital").value = state.risk.capital != null ? state.risk.capital : "";
+      if (document.activeElement !== el("rk-pct")) el("rk-pct").value = state.risk.risk_percent != null ? state.risk.risk_percent : 0.5;
+      if (document.activeElement !== el("rk-cost")) el("rk-cost").value = state.risk.estimated_cost_per_lot != null ? state.risk.estimated_cost_per_lot : "";
+      if (document.activeElement !== el("rk-slip")) el("rk-slip").value = state.risk.slippage_per_unit != null ? state.risk.slippage_per_unit : "";
+      el("rk-sizing-state").textContent = state.risk.quantity_sizing || "DISABLED";
+    }
+  }
+
+  function renderAll() {
+    renderHeaderStrip();
+    if (state.view === "overview") renderOverview();
+    else if (state.view === "charts") { drawCandleChart(); renderChartsTabTables(); }
+    else if (state.view === "futures") renderFuturesView();
+    else if (state.view === "options") renderOptionsView();
+    else if (state.view === "crossmarket") renderCrossMarketView();
+    else if (state.view === "signals") renderSignalsView();
+    else if (state.view === "engines") renderEnginesView();
+  }
+
+  async function loadFastTicks() {
+    try {
+      var res = await Promise.all([
+        api("/connection"),
+        api("/stream"),
+        api("/market"),
+        api("/market-data"),
+        api("/decisions")
+      ]);
+      state.connection = res[0];
+      state.stream = res[1];
+      state.market = res[2];
+      state.marketData = res[3];
+      state.decisions = res[4];
+      renderHeaderStrip();
+      if (state.view === "overview") renderOverview();
+    } catch (_) {
+      // keep polling quietly
+    }
+  }
+
+  async function loadAnalyticsAndCandles() {
+    try {
+      var res = await Promise.all([
+        api("/analytics?underlying=" + state.sym + "&tf=" + state.tf),
+        api("/candles?underlying=" + state.sym + "&asset=" + state.asset + "&tf=" + state.tf),
+        api("/engines"),
+        api("/signals"),
+        api("/health"),
+        api("/research"),
+        api("/risk-settings")
+      ]);
+      state.analytics = res[0];
+      state.candles = (res[1] && res[1].candles) || [];
+      state.engines = res[2];
+      state.signalsData = res[3];
+      state.health = res[4];
+      state.research = res[5];
+      state.risk = res[6];
+      renderAll();
+    } catch (err) {
+      showNotice(err.message, "err");
+    }
+  }
+
+  // Event Bindings
+  document.querySelectorAll(".nav-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () { switchView(btn.getAttribute("data-view")); });
+  });
+  el("menu-toggle").addEventListener("click", function () { el("sidebar").classList.toggle("open"); });
+  el("idx-btn-bnf").addEventListener("click", function () { selectUnderlying("BANKNIFTY"); });
+  el("idx-btn-nifty").addEventListener("click", function () { selectUnderlying("NIFTY"); });
+
+  document.querySelectorAll("#chart-asset-seg .seg-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      state.asset = btn.getAttribute("data-asset");
+      document.querySelectorAll("#chart-asset-seg .seg-btn").forEach(function (b) { b.classList.toggle("active", b === btn); });
+      loadAnalyticsAndCandles();
+    });
+  });
+
+  document.querySelectorAll("#chart-tf-seg .seg-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      state.tf = btn.getAttribute("data-tf");
+      document.querySelectorAll("#chart-tf-seg .seg-btn").forEach(function (b) { b.classList.toggle("active", b === btn); });
+      loadAnalyticsAndCandles();
+    });
+  });
+
+  ["ov-swings", "ov-zones", "ov-sweeps", "ov-range", "ov-plan"].forEach(function (id) {
+    el(id).addEventListener("change", drawCandleChart);
+  });
+
+  document.querySelectorAll("#eng-filter-seg .seg-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      state.engFilter = btn.getAttribute("data-ef");
+      document.querySelectorAll("#eng-filter-seg .seg-btn").forEach(function (b) { b.classList.toggle("active", b === btn); });
+      renderEnginesView();
+    });
+  });
+
+  var candleCanvas = el("canvas-candles");
+  candleCanvas.addEventListener("mousemove", function (e) {
+    var bars = (state.candles || []).slice(-110);
+    if (!bars.length) return;
+    var rect = candleCanvas.getBoundingClientRect();
+    var x = e.clientX - rect.left - 12;
+    var plotW = rect.width - 88;
+    if (x < 0 || x > plotW) { state.hoverIdx = -1; }
+    else { state.hoverIdx = Math.min(bars.length - 1, Math.max(0, Math.floor((x / plotW) * bars.length))); }
+    drawCandleChart();
+  });
+  candleCanvas.addEventListener("mouseleave", function () {
+    state.hoverIdx = -1;
+    drawCandleChart();
+  });
+
+  el("btn-open-settings").addEventListener("click", function () { el("conn-modal").classList.add("open"); });
+  el("btn-close-modal").addEventListener("click", function () { el("conn-modal").classList.remove("open"); });
+  el("btn-cancel-modal").addEventListener("click", function () { el("conn-modal").classList.remove("open"); });
+
+  el("btn-connect-primary").addEventListener("click", async function () {
+    var conn = state.connection || {};
+    if (conn.worker_running) {
+      try {
+        await api("/services/stop", { method: "POST" });
+        showNotice("Live stream stopped.", "info");
+        await loadFastTicks();
+      } catch (err) { showNotice(err.message, "err"); }
+      return;
+    }
+    if (!conn.credentials_configured) {
+      el("conn-modal").classList.add("open");
+      return;
+    }
+    try {
+      await api("/services/start", { method: "POST" });
+      showNotice("Starting Angel One authentication, multi-index sync & live WebSocket stream...", "ok");
+      await loadFastTicks();
+    } catch (err) { showNotice(err.message, "err"); }
+  });
+
+  el("btn-sync-history").addEventListener("click", async function () {
+    try {
+      await api("/history/sync", { method: "POST" });
+      showNotice("Syncing BANKNIFTY & NIFTY 3m, 5m, 15m, 30m, 1h, 1D, 1W history...", "info");
+      setTimeout(loadAnalyticsAndCandles, 4000);
+    } catch (err) { showNotice(err.message, "err"); }
+  });
+
+  el("btn-refresh-greeks").addEventListener("click", async function () {
+    try {
+      showNotice("Fetching live Option Greeks for BANKNIFTY & NIFTY...", "info");
+      await api("/market-data/greeks/refresh?force=1", { method: "POST" });
+      await loadAnalyticsAndCandles();
+      showNotice("Option Greeks refreshed.", "ok");
+    } catch (err) { showNotice(err.message, "err"); }
+  });
+
+  el("btn-send-tg-summary").addEventListener("click", async function () {
+    try {
+      await api("/alerts/send-summary", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ underlying: state.sym })
+      });
+      showNotice(state.sym + " decision snapshot sent to Telegram.", "ok");
+    } catch (err) { showNotice(err.message, "err"); }
+  });
+
+  el("conn-form").addEventListener("submit", async function (e) {
+    e.preventDefault();
+    try {
+      var atmRaw = el("cf-atm").value.trim();
+      var payload = {
+        api_key: el("cf-api-key").value.trim(),
+        client_code: el("cf-client-code").value.trim(),
+        pin: el("cf-pin").value.trim(),
+        totp_secret: el("cf-totp").value.trim(),
+        telegram_bot_token: el("cf-tg-token").value.trim(),
+        telegram_chat_id: el("cf-tg-chat").value.trim(),
+        atm: atmRaw ? Number(atmRaw) : null,
+        strikes_each_side: Number(el("cf-strikes").value || 10),
+        save_locally: el("cf-save-local").checked
+      };
+      await api("/connection/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      el("conn-modal").classList.remove("open");
+      showNotice("Credentials saved locally. Connecting Angel One WebSocket & syncing 7-timeframe history...", "ok");
+      setTimeout(function () { loadFastTicks(); loadAnalyticsAndCandles(); }, 1800);
+    } catch (err) { showNotice(err.message, "err"); }
+  });
+
+  el("risk-form").addEventListener("submit", async function (e) {
+    e.preventDefault();
+    try {
+      var cap = el("rk-capital").value.trim();
+      var cost = el("rk-cost").value.trim();
+      var slip = el("rk-slip").value.trim();
+      await api("/risk-settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          capital: cap ? Number(cap) : null,
+          risk_percent: Number(el("rk-pct").value || 0.5),
+          estimated_cost_per_lot: cost ? Number(cost) : null,
+          slippage_per_unit: slip ? Number(slip) : null
+        })
+      });
+      await loadAnalyticsAndCandles();
+      showNotice("Risk sizing rules saved.", "ok");
+    } catch (err) { showNotice(err.message, "err"); }
+  });
+
+  window.addEventListener("resize", renderAll);
+
+  // Initial Load + Live 4s Tick Poll + 60s (1-Minute) Analytics Countdown
+  loadFastTicks();
+  loadAnalyticsAndCandles();
+  setInterval(loadFastTicks, 4000);
+  setInterval(function () {
+    state.countdown -= 1;
+    if (state.countdown <= 0) {
+      state.countdown = 60;
+      loadAnalyticsAndCandles();
+    }
+    el("strip-countdown").textContent = state.countdown + "s";
+  }, 1000);
+})();
+</script>
+</body>
+</html>

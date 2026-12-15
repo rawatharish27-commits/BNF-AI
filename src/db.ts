@@ -1,0 +1,612 @@
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import type { DepthSnapshot, RawRow, ResearchEvent } from "./types.js";
+
+const ROOT = process.cwd();
+const DATA_DIR = path.join(ROOT, "data");
+export const DB_PATH = path.join(DATA_DIR, "bnf_research.sqlite");
+
+class ResearchDatabase {
+  private db: DatabaseSync | null = null;
+  private initError: string | null = null;
+
+  constructor() {
+    this.connect();
+  }
+
+  private connect(): void {
+    try {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      const db = new DatabaseSync(DB_PATH);
+      db.exec(`
+        PRAGMA journal_mode = WAL;
+        PRAGMA synchronous = NORMAL;
+        PRAGMA busy_timeout = 5000;
+
+        CREATE TABLE IF NOT EXISTS raw_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          asset_class TEXT NOT NULL,
+          instrument TEXT NOT NULL,
+          timestamp TEXT NOT NULL,
+          receive_time TEXT,
+          open REAL,
+          high REAL,
+          low REAL,
+          close REAL NOT NULL,
+          volume REAL,
+          oi REAL,
+          bid REAL,
+          ask REAL,
+          bid_size REAL,
+          ask_size REAL,
+          trade_price REAL,
+          trade_size REAL,
+          source TEXT,
+          evidence TEXT,
+          UNIQUE(asset_class, instrument, timestamp)
+        );
+        CREATE INDEX IF NOT EXISTS idx_raw_events_ts ON raw_events(timestamp DESC);
+
+        CREATE TABLE IF NOT EXISTS history_candles (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          instrument TEXT NOT NULL,
+          interval TEXT NOT NULL DEFAULT 'FIVE_MINUTE',
+          timestamp TEXT NOT NULL,
+          open REAL NOT NULL,
+          high REAL NOT NULL,
+          low REAL NOT NULL,
+          close REAL NOT NULL,
+          volume REAL,
+          source TEXT,
+          fetched_at TEXT,
+          UNIQUE(instrument, interval, timestamp)
+        );
+        CREATE INDEX IF NOT EXISTS idx_history_ts ON history_candles(instrument, interval, timestamp ASC);
+
+        CREATE TABLE IF NOT EXISTS research_events (
+          event_id TEXT PRIMARY KEY,
+          event_type TEXT NOT NULL,
+          section TEXT NOT NULL,
+          payload_json TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS depth_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          instrument TEXT NOT NULL,
+          asset_class TEXT,
+          timestamp TEXT NOT NULL,
+          receive_time TEXT,
+          bids_json TEXT NOT NULL,
+          asks_json TEXT NOT NULL,
+          UNIQUE(instrument, timestamp)
+        );
+
+        CREATE TABLE IF NOT EXISTS active_signals (
+          signal_id TEXT PRIMARY KEY,
+          underlying TEXT NOT NULL DEFAULT 'BANKNIFTY',
+          instrument TEXT NOT NULL,
+          expiry TEXT,
+          direction TEXT NOT NULL,
+          timeframe TEXT NOT NULL DEFAULT '5m',
+          signal_time TEXT NOT NULL,
+          entry REAL NOT NULL,
+          stop_loss REAL NOT NULL,
+          targets_json TEXT NOT NULL,
+          risk_points REAL,
+          reward_ratio REAL,
+          zone TEXT,
+          depth_status TEXT,
+          state TEXT NOT NULL,
+          outcome TEXT NOT NULL DEFAULT 'PENDING',
+          exit_price REAL,
+          exit_time TEXT,
+          pnl_points REAL,
+          telegram_status TEXT,
+          rationale TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS config_versions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          version TEXT NOT NULL,
+          config_hash TEXT NOT NULL,
+          recorded_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS kv_state (
+          key TEXT PRIMARY KEY,
+          value_json TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+      this.migrateTables(db);
+      try {
+        fs.chmodSync(DB_PATH, 0o600);
+      } catch {
+        // ignore chmod failures on restricted filesystems
+      }
+      this.db = db;
+      this.initError = null;
+    } catch (err) {
+      this.db = null;
+      this.initError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  private migrateTables(db: DatabaseSync): void {
+    const safeAlter = (sql: string) => {
+      try {
+        db.exec(sql);
+      } catch {
+        // column already exists
+      }
+    };
+    safeAlter("ALTER TABLE history_candles ADD COLUMN interval TEXT NOT NULL DEFAULT 'FIVE_MINUTE'");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN underlying TEXT NOT NULL DEFAULT 'BANKNIFTY'");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN expiry TEXT");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN timeframe TEXT NOT NULL DEFAULT '5m'");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN risk_points REAL");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN reward_ratio REAL");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN outcome TEXT NOT NULL DEFAULT 'PENDING'");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN exit_price REAL");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN exit_time TEXT");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN pnl_points REAL");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN telegram_status TEXT");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN rationale TEXT");
+  }
+
+  ping(): {
+    connected: boolean;
+    engine: string;
+    path: string;
+    error?: string;
+    counts?: Record<string, number>;
+  } {
+    if (!this.db) {
+      this.connect();
+    }
+    if (!this.db) {
+      return {
+        connected: false,
+        engine: "sqlite",
+        path: DB_PATH,
+        error: this.initError || "Database unavailable",
+      };
+    }
+    try {
+      this.db.prepare("SELECT 1 AS ok").get();
+      const countOf = (table: string): number => {
+        const row = this.db!.prepare(`SELECT COUNT(*) AS cnt FROM ${table}`).get() as
+          | { cnt: number }
+          | undefined;
+        return Number(row?.cnt || 0);
+      };
+      return {
+        connected: true,
+        engine: "sqlite",
+        path: DB_PATH,
+        counts: {
+          raw_events: countOf("raw_events"),
+          history_candles: countOf("history_candles"),
+          research_events: countOf("research_events"),
+          depth_events: countOf("depth_events"),
+          active_signals: countOf("active_signals"),
+        },
+      };
+    } catch (err) {
+      return {
+        connected: false,
+        engine: "sqlite",
+        path: DB_PATH,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  setKv(key: string, value: unknown): void {
+    if (!this.db) return;
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO kv_state (key, value_json, updated_at)
+           VALUES (?, ?, ?)
+           ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
+        )
+        .run(key, JSON.stringify(value), new Date().toISOString());
+    } catch {
+      // non-fatal
+    }
+  }
+
+  getKv<T>(key: string): T | null {
+    if (!this.db) return null;
+    try {
+      const row = this.db
+        .prepare("SELECT value_json FROM kv_state WHERE key = ?")
+        .get(key) as { value_json: string } | undefined;
+      if (!row?.value_json) return null;
+      return JSON.parse(row.value_json) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  insertRawEvents(rows: RawRow[]): void {
+    if (!this.db || !rows.length) return;
+    try {
+      const stmt = this.db.prepare(`
+        INSERT OR IGNORE INTO raw_events (
+          asset_class, instrument, timestamp, receive_time,
+          open, high, low, close, volume, oi, bid, ask,
+          bid_size, ask_size, trade_price, trade_size, source, evidence
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      this.db.exec("BEGIN");
+      try {
+        for (const r of rows) {
+          stmt.run(
+            r.asset_class,
+            r.instrument,
+            r.timestamp,
+            r.receive_time ?? null,
+            r.open ?? null,
+            r.high ?? null,
+            r.low ?? null,
+            r.close,
+            r.volume ?? null,
+            r.oi ?? null,
+            r.bid ?? null,
+            r.ask ?? null,
+            r.bid_size ?? null,
+            r.ask_size ?? null,
+            r.trade_price ?? null,
+            r.trade_size ?? null,
+            r.source ?? null,
+            r.evidence ?? null
+          );
+        }
+        this.db.exec(
+          "DELETE FROM raw_events WHERE id NOT IN (SELECT id FROM raw_events ORDER BY id DESC LIMIT 25000)"
+        );
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
+    } catch {
+      // ignore non-fatal DB errors
+    }
+  }
+
+  loadRecentRawEvents(limit = 5000): RawRow[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare(
+          `SELECT asset_class, instrument, timestamp, receive_time, open, high, low, close,
+                  volume, oi, bid, ask, bid_size, ask_size, trade_price, trade_size, source, evidence
+           FROM raw_events ORDER BY id DESC LIMIT ?`
+        )
+        .all(limit) as Array<Record<string, unknown>>;
+      return rows.reverse().map((r, i) => ({
+        row_number: i + 1,
+        asset_class: String(r.asset_class),
+        instrument: String(r.instrument),
+        timestamp: String(r.timestamp),
+        receive_time: r.receive_time ? String(r.receive_time) : undefined,
+        open: r.open != null ? Number(r.open) : null,
+        high: r.high != null ? Number(r.high) : null,
+        low: r.low != null ? Number(r.low) : null,
+        close: Number(r.close),
+        volume: r.volume != null ? Number(r.volume) : null,
+        oi: r.oi != null ? Number(r.oi) : null,
+        bid: r.bid != null ? Number(r.bid) : null,
+        ask: r.ask != null ? Number(r.ask) : null,
+        bid_size: r.bid_size != null ? Number(r.bid_size) : null,
+        ask_size: r.ask_size != null ? Number(r.ask_size) : null,
+        trade_price: r.trade_price != null ? Number(r.trade_price) : null,
+        trade_size: r.trade_size != null ? Number(r.trade_size) : null,
+        source: r.source ? String(r.source) : undefined,
+        evidence: r.evidence ? String(r.evidence) : undefined,
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  saveHistoryCandles(
+    instrument: string,
+    interval: string,
+    source: string,
+    fetchedAt: string,
+    candles: RawRow[]
+  ): void {
+    if (!this.db || !candles.length) return;
+    try {
+      const stmt = this.db.prepare(`
+        INSERT OR REPLACE INTO history_candles (
+          instrument, interval, timestamp, open, high, low, close, volume, source, fetched_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      this.db.exec("BEGIN");
+      try {
+        for (const c of candles) {
+          stmt.run(
+            instrument,
+            interval,
+            c.timestamp,
+            c.open ?? c.close,
+            c.high ?? c.close,
+            c.low ?? c.close,
+            c.close,
+            c.volume ?? null,
+            source,
+            fetchedAt
+          );
+        }
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
+      this.setKv(`history_meta:${instrument}:${interval}`, {
+        instrument,
+        interval,
+        source,
+        fetched_at: fetchedAt,
+      });
+      if (instrument === "BANKNIFTY-SPOT" && interval === "FIVE_MINUTE") {
+        this.setKv("history_meta", { instrument, interval, source, fetched_at: fetchedAt });
+      }
+    } catch {
+      // ignore non-fatal DB errors
+    }
+  }
+
+  loadHistoryCandles(instrument = "BANKNIFTY-SPOT", interval = "FIVE_MINUTE"): {
+    instrument: string;
+    interval: string;
+    source: string;
+    fetched_at?: string;
+    candles: RawRow[];
+  } | null {
+    if (!this.db) return null;
+    try {
+      const meta =
+        this.getKv<{
+          instrument?: string;
+          interval?: string;
+          source?: string;
+          fetched_at?: string;
+        }>(`history_meta:${instrument}:${interval}`) ||
+        this.getKv<{
+          instrument?: string;
+          interval?: string;
+          source?: string;
+          fetched_at?: string;
+        }>("history_meta");
+      const rows = this.db
+        .prepare(
+          `SELECT instrument, timestamp, open, high, low, close, volume, source
+           FROM history_candles WHERE instrument = ? AND interval = ? ORDER BY timestamp ASC`
+        )
+        .all(instrument, interval) as Array<Record<string, unknown>>;
+      if (!rows.length) return null;
+      const underlying = instrument.startsWith("NIFTY") ? "NIFTY" : "BANKNIFTY";
+      const assetClass = instrument.includes("FUT") ? "FUTURES" : "SPOT";
+      const candles: RawRow[] = rows.map((r) => ({
+        timestamp: String(r.timestamp),
+        instrument: String(r.instrument),
+        asset_class: assetClass,
+        underlying,
+        open: Number(r.open),
+        high: Number(r.high),
+        low: Number(r.low),
+        close: Number(r.close),
+        volume: r.volume != null ? Number(r.volume) : null,
+        source: r.source ? String(r.source) : "ANGEL_ONE_HISTORICAL",
+        evidence: "BROKER_HISTORICAL_CANDLE",
+      }));
+      return {
+        instrument: meta?.instrument || candles[0].instrument,
+        interval: meta?.interval || interval,
+        source: meta?.source || "ANGEL_ONE_HISTORICAL",
+        fetched_at: meta?.fetched_at,
+        candles,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  insertResearchEvents(events: ResearchEvent[]): void {
+    if (!this.db || !events.length) return;
+    try {
+      const stmt = this.db.prepare(`
+        INSERT OR IGNORE INTO research_events (event_id, event_type, section, payload_json, created_at)
+        VALUES (?, ?, ?, ?, ?)
+      `);
+      const now = new Date().toISOString();
+      this.db.exec("BEGIN");
+      try {
+        for (const ev of events) {
+          stmt.run(
+            ev.event_id,
+            ev.event_type,
+            ev.payload.section,
+            JSON.stringify(ev.payload),
+            now
+          );
+        }
+        this.db.exec(
+          "DELETE FROM research_events WHERE rowid NOT IN (SELECT rowid FROM research_events ORDER BY rowid DESC LIMIT 5000)"
+        );
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
+    } catch {
+      // ignore non-fatal DB errors
+    }
+  }
+
+  loadRecentResearchEvents(limit = 1000): ResearchEvent[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare(
+          "SELECT event_id, event_type, payload_json FROM research_events ORDER BY rowid DESC LIMIT ?"
+        )
+        .all(limit) as Array<{ event_id: string; event_type: string; payload_json: string }>;
+      return rows.reverse().map((r) => ({
+        event_id: r.event_id,
+        event_type: r.event_type,
+        payload: JSON.parse(r.payload_json),
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  insertDepthEvents(snapshots: DepthSnapshot[]): void {
+    if (!this.db || !snapshots.length) return;
+    try {
+      const stmt = this.db.prepare(`
+        INSERT OR IGNORE INTO depth_events (
+          instrument, asset_class, timestamp, receive_time, bids_json, asks_json
+        ) VALUES (?, ?, ?, ?, ?, ?)
+      `);
+      this.db.exec("BEGIN");
+      try {
+        for (const s of snapshots) {
+          stmt.run(
+            s.instrument,
+            s.asset_class ?? null,
+            s.timestamp,
+            s.receive_time ?? null,
+            JSON.stringify(s.bids || []),
+            JSON.stringify(s.asks || [])
+          );
+        }
+        this.db.exec(
+          "DELETE FROM depth_events WHERE id NOT IN (SELECT id FROM depth_events ORDER BY id DESC LIMIT 3000)"
+        );
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
+    } catch {
+      // ignore non-fatal DB errors
+    }
+  }
+
+  loadRecentDepthEvents(limit = 500): DepthSnapshot[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare(
+          "SELECT instrument, asset_class, timestamp, receive_time, bids_json, asks_json FROM depth_events ORDER BY id DESC LIMIT ?"
+        )
+        .all(limit) as Array<Record<string, unknown>>;
+      return rows.reverse().map((r) => ({
+        instrument: String(r.instrument),
+        asset_class: r.asset_class ? String(r.asset_class) : undefined,
+        timestamp: String(r.timestamp),
+        receive_time: r.receive_time ? String(r.receive_time) : undefined,
+        bids: JSON.parse(String(r.bids_json || "[]")),
+        asks: JSON.parse(String(r.asks_json || "[]")),
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  saveActiveSignal(sig: Record<string, unknown>): void {
+    if (!this.db) return;
+    try {
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO active_signals (
+            signal_id, underlying, instrument, expiry, direction, timeframe, signal_time,
+            entry, stop_loss, targets_json, risk_points, reward_ratio, zone, depth_status,
+            state, outcome, exit_price, exit_time, pnl_points, telegram_status, rationale
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          String(sig.signal_id),
+          String(sig.underlying || (String(sig.instrument || "").startsWith("NIFTY") ? "NIFTY" : "BANKNIFTY")),
+          String(sig.instrument || ""),
+          sig.expiry ? String(sig.expiry) : null,
+          String(sig.direction || ""),
+          String(sig.timeframe || "5m"),
+          String(sig.signal_time || new Date().toISOString()),
+          Number(sig.entry || 0),
+          Number(sig.stop_loss || 0),
+          JSON.stringify(sig.targets || []),
+          sig.risk_points != null ? Number(sig.risk_points) : null,
+          sig.reward_ratio != null ? Number(sig.reward_ratio) : null,
+          sig.zone ? String(sig.zone) : null,
+          sig.depth_status ? String(sig.depth_status) : null,
+          String(sig.state || "ACTIVE"),
+          String(sig.outcome || "PENDING"),
+          sig.exit_price != null ? Number(sig.exit_price) : null,
+          sig.exit_time ? String(sig.exit_time) : null,
+          sig.pnl_points != null ? Number(sig.pnl_points) : null,
+          sig.telegram_status ? String(sig.telegram_status) : null,
+          sig.rationale ? String(sig.rationale) : null
+        );
+    } catch {
+      // ignore
+    }
+  }
+
+  loadActiveSignals(): Array<Record<string, unknown>> {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM active_signals ORDER BY signal_time ASC")
+        .all() as Array<Record<string, unknown>>;
+      return rows.map((r) => ({
+        signal_id: r.signal_id,
+        underlying: r.underlying || (String(r.instrument || "").startsWith("NIFTY") ? "NIFTY" : "BANKNIFTY"),
+        instrument: r.instrument,
+        expiry: r.expiry ?? null,
+        direction: r.direction,
+        timeframe: r.timeframe || "5m",
+        signal_time: r.signal_time,
+        entry: Number(r.entry),
+        stop_loss: Number(r.stop_loss),
+        targets: JSON.parse(String(r.targets_json || "[]")),
+        risk_points: r.risk_points != null ? Number(r.risk_points) : null,
+        reward_ratio: r.reward_ratio != null ? Number(r.reward_ratio) : null,
+        zone: r.zone,
+        depth_status: r.depth_status,
+        state: r.state,
+        outcome: r.outcome || "PENDING",
+        exit_price: r.exit_price != null ? Number(r.exit_price) : null,
+        exit_time: r.exit_time ?? null,
+        pnl_points: r.pnl_points != null ? Number(r.pnl_points) : null,
+        telegram_status: r.telegram_status ?? null,
+        rationale: r.rationale ?? null,
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  saveConfigVersion(version: string, configHash: string): void {
+    if (!this.db) return;
+    try {
+      this.db
+        .prepare("INSERT INTO config_versions (version, config_hash, recorded_at) VALUES (?, ?, ?)")
+        .run(version, configHash, new Date().toISOString());
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export const db = new ResearchDatabase();

@@ -1,5 +1,4 @@
 credentials.env
-.env
 config/smartapi_tokens.json
 config/smartapi_instruments.json
 data/live_ticks.jsonl
@@ -24,3 +23,5 @@ data/risk_settings.json
 exports/history/
 exports/latest/
 logs/*.log
+node_modules/
+dist/

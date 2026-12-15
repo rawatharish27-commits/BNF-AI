@@ -57,11 +57,6 @@ python -m venv .venv
 pip install -e ".[api,test]"
 pytest -q
 ```
-To save Angel One credentials once on this device, copy
-`credentials.env.example` to `credentials.env` and fill the key/client code plus
-either PIN/TOTP or JWT/feed-token pair. The Python API and SmartAPI commands read
-this file automatically; credentials do not need to be re-entered on each start.
-The file is local-only, ignored by Git, and must never be shared.
 
 ## CSV input
 Required: `timestamp,instrument,asset_class,open,high,low,close`
@@ -86,7 +81,7 @@ uvicorn bnf_agent.api:app --host 127.0.0.1 --port 8765
 ```
 Endpoints: `/health`, `/summary`, `/events`, `/signals`, `/instruments`, `/quality`,
 `/research`, `/stream`, `/live`, `/market`, `/connection`, `/history`, `/market-data`,
-`/market-data/ticks`, `/market-data/greeks`, and `POST /market-data/greeks/refresh`,
+`/market-data/greeks`, and `POST /market-data/greeks/refresh`,
 `/history/research`, `/history/engines`, and the same-origin
 `POST /services/start` action.
 The responsive dashboard is served at `/`. It reads engine outputs produced by the
@@ -94,25 +89,24 @@ existing research pipeline; the UI/API do not recalculate strategy logic.
 
 ## BANKNIFTY data coverage and strategy dashboard
 
-The **Data lab** is source-labelled and shows tick updates received from Angel One,
-sampled price/OHLC, derivative volume, OI, displayed bid/ask depth, price momentum
-and Angel One option Delta. Values are never copied between asset classes:
+The **Data lab** is source-labelled and shows sampled price/OHLC, derivative volume,
+OI, displayed bid/ask depth, price momentum and Angel One option Delta. Values are
+never copied between asset classes:
 
 | Stream | Configured coverage | Fields available | Important limitation |
 |---|---|---|---|
-| Spot | BANKNIFTY index | Received LTP updates, sampled OHLC; 30-day 5-minute history on request | Index feed is LTP-only: no Spot volume, OI, bid/ask or order-book depth |
-| Futures | Nearest listed expiry | Received Snap Quote updates, sampled OHLC, cumulative-volume increments, OI, best bid/ask and five displayed depth levels; 30-day 5-minute history on request | Historical requests are made for configured contracts; availability depends on Angel One entitlements |
-| Options | Nearest expiry, CE/PE over the configured ATM strike range (default 10 strikes each side) | Received Snap Quote updates, per-contract premium OHLC, volume increments, OI, best bid/ask and five displayed depth levels; 30-day 5-minute history on request | Only configured contracts are requested/streamed; unsupported or unavailable history is reported per contract |
+| Spot | BANKNIFTY index | LTP and sampled OHLC; 30-day 5-minute history on request | Index feed is LTP-only: no Spot volume, OI, bid/ask or order-book depth |
+| Futures | Nearest listed expiry | Sampled OHLC, cumulative-volume increments, OI, best bid/ask and five displayed depth levels | Live sample history is stored locally; no historical depth is provided by candle history |
+| Options | Nearest expiry, CE/PE over the configured ATM strike range (default 10 strikes each side) | Per-contract premium OHLC, volume increments, OI, best bid/ask and five displayed depth levels | Only configured contracts are streamed; derivative historical candles are not currently synced |
 | Option Greeks | Nearest configured expiry, on explicit dashboard request | Angel One supplied Delta, Gamma, Theta, Vega and IV when returned | A current broker snapshot only; no local model is used, and this does not enable option alerts |
 
 The default 10-strike range subscribes to 1 Spot + 1 Future + up to 42 Options
-(44 instruments total). The collector retains received raw tick packets in
-`data/live/ticks.jsonl` and the `live_ticks` SQLite table, and writes 10-second
-sampled OHLC rows and derivative depth snapshots to `data/live/rows-<date>.csv` and
+(44 instruments total). The collector writes 10-second sampled OHLC rows and
+derivative depth snapshots to `data/live/rows-<date>.csv` and
 `data/live/depth-<date>.jsonl`. The dashboard keeps the latest bounded sample window
 per contract and labels sample age; old rows remain viewable but are marked stale.
-Historical candles are a separate source/timeframe and are never blended with live
-tick samples. `/market-data/ticks` and the Data lab show the most recent raw updates.
+Historical Spot candles are a separate source/timeframe and are never blended with
+live tick samples.
 
 Volume is the sampled difference in the broker's cumulative daily volume; the first
 sample's day baseline may be absent. OI is the broker-reported snapshot; OI change is
@@ -143,15 +137,11 @@ both Telegram settings are present.
 
 ### Windows
 
-Copy and edit the local credentials file once, then double-click `START-BNF-AI.bat`.
-The launcher creates the Python environment if needed, installs dependencies, starts the
-local dashboard, and automatically calls **Start all services** when credentials are
-configured. The dashboard and feed workers keep running after the launcher finishes.
+Run these commands from the project folder:
 
 ```powershell
-if (-not (Test-Path .\credentials.env) -and -not (Test-Path .\.env)) { Copy-Item .\credentials.env.example .\credentials.env }
-# Edit credentials.env (or .env) in a local editor; never commit or share it.
-.\START-BNF-AI.bat
+powershell -ExecutionPolicy Bypass -File .\deployment\windows\install.ps1
+powershell -ExecutionPolicy Bypass -File .\deployment\windows\run.ps1
 ```
 
 ### macOS or Linux
@@ -160,8 +150,6 @@ if (-not (Test-Path .\credentials.env) -and -not (Test-Path .\.env)) { Copy-Item
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -e ".[api,test]"
-if [ ! -f credentials.env ]; then cp credentials.env.example credentials.env; fi
-# Edit credentials.env locally, then restrict access: chmod 600 credentials.env
 python -m uvicorn bnf_agent.api:app --host 127.0.0.1 --port 8765
 ```
 
@@ -171,9 +159,6 @@ Install Termux and its optional Termux:API add-on, keep the project in one stabl
 folder, then run:
 
 ```bash
-if [ ! -f credentials.env ]; then cp credentials.env.example credentials.env; fi
-nano credentials.env
-chmod 600 credentials.env
 bash ONE-CLICK.sh
 ```
 
@@ -189,9 +174,9 @@ otherwise browse to `http://127.0.0.1:8765` on that same device.
    code, then choose either **PIN + TOTP** or a current **JWT + feed-token** pair.
 3. Optionally enter both the Telegram bot token and chat ID. The dashboard stores
    settings locally in `credentials.env` with owner-only permissions; secrets are
-   never returned by its status API. Alternatively, prefill the local
-   `credentials.env` file before launch. The API/CLI load saved settings automatically.
-   Never commit or share the populated file.
+   never returned by its status API. Alternatively, copy
+   `credentials.env.example` to `credentials.env` and fill it locally before using
+   a launcher. Never commit or share the populated file.
 4. Accept the local-storage/connection consent. The app validates Angel One access,
    downloads its official instrument master, creates the BANKNIFTY subscription
    map, checks REST/WebSocket access, and starts the live research worker.
@@ -202,10 +187,9 @@ otherwise browse to `http://127.0.0.1:8765` on that same device.
    SMC sequence. Telegram messages are sent only for a valid setup and only when
    Telegram is configured. No setup means no signal. Options alerts remain blocked
    until trusted IV/model-stop inputs are available; no broker orders are placed.
-7. **Sync history** fetches official BANKNIFTY Spot, configured Futures, and
-   configured Options candles. Spot candles feed the existing research pipeline;
-   derivative candles are kept source-labelled in the Data lab. Failed or
-   unavailable derivative contracts are reported rather than silently substituted.
+7. When the market is closed, **Sync history** fetches official BANKNIFTY Spot
+   candles for research. Historical Spot candles do not replace live Futures,
+   Options, depth, OI, or quote data.
 
 The futures alert sequence is strict: 15-minute CHoCH after a liquidity sweep,
 5-minute directional displacement, then a 3-minute order-block/FVG retest,
@@ -218,8 +202,7 @@ cost, slippage, and official lot-size inputs are available. Telegram delivery
 requires both Telegram settings and a valid qualifying signal.
 
 The API binds to loopback (`127.0.0.1`) by default, so data and credentials stay on
-the device. Open the dashboard on the same phone/computer running the service;
-install and configure separately on each device; settings are local and
+the device. Install and configure separately on each device; settings are local and
 are not synchronized. Live operation depends on working network access, valid Angel
 One credentials/subscriptions, an open exchange session, and Telegram credentials.
 The dashboard reports outages and missing inputs instead of inventing prices or
