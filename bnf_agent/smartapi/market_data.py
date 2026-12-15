@@ -3,6 +3,8 @@ from __future__ import annotations
 import json, math, os, urllib.request, urllib.error
 from datetime import datetime, timezone
 
+from bnf_agent.local_env import load_local_env
+
 QUOTE_URL = "https://apiconnect.angelone.in/rest/secure/angelbroking/market/v1/quote/"
 HISTORICAL_URL = "https://apiconnect.angelone.in/rest/secure/angelbroking/historical/v1/getCandleData"
 HISTORICAL_INTERVALS = {
@@ -31,6 +33,7 @@ def fetch_full_quotes(exchange_tokens, *, timeout=20, opener=None):
     Required: ANGEL_API_KEY, ANGEL_JWT_TOKEN, ANGEL_CLIENT_CODE,
     ANGEL_CLIENT_LOCAL_IP, ANGEL_CLIENT_PUBLIC_IP, ANGEL_MAC_ADDRESS.
     """
+    load_local_env()
     if not isinstance(exchange_tokens,dict) or not exchange_tokens:
         raise ValueError("exchange_tokens must be a non-empty exchange-to-token mapping")
     flat=[]
@@ -87,6 +90,7 @@ def fetch_historical_candles(
     exchange, symbol_token, interval, fromdate, todate, *, timeout=30, opener=None
 ):
     """Fetch official OHLCV candles from Angel One's read-only historical endpoint."""
+    load_local_env()
     exchange = str(exchange).upper()
     symbol_token = str(symbol_token)
     if exchange not in {"NSE", "NFO", "BSE", "BFO", "CDS", "MCX"}:

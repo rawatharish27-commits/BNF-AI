@@ -17,6 +17,7 @@ import base64, hashlib, hmac, json, os, socket, struct, time, urllib.error, urll
 from datetime import datetime, timezone
 from pathlib import Path
 
+from bnf_agent.local_env import load_local_env
 from bnf_agent.smartapi.market_data import SmartAPIError
 
 BASE = "https://apiconnect.angelone.in"
@@ -211,6 +212,7 @@ def ensure_session(*, force=False, opener=None) -> dict:
     Order: valid env tokens -> cached session file -> refresh token -> fresh login.
     With only manual tokens (no PIN/TOTP) the env values are used as-is, as before.
     """
+    load_local_env()
     _need("ANGEL_API_KEY"); _need("ANGEL_CLIENT_CODE")
     _fill_network_env()
     can_login = _can_login()
@@ -324,7 +326,7 @@ def _ws_probe(groups, wait, ws_factory=None) -> dict:
                     out["first_packet"] = {"error": str(exc)[:100]}
                 break
             if isinstance(msg, str) and msg.lower() != "pong":
-                out["server_message"] = msg[:200]
+                out["server_message"] = stream._safe_message(msg)[:200]
                 if "error" in msg.lower():
                     out["connected"] = False
                     break

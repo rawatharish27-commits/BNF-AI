@@ -5,7 +5,7 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from bnf_agent.storage.sqlite_store import Store
 from bnf_agent.app.config import load
 from bnf_agent.system_status import auction_readiness, build_engine_report
@@ -266,6 +266,14 @@ def connection_status():
 def market_data():
     try:
         return dashboard_market_data.get_live_market_data()
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.get("/market-data/ticks")
+def recent_market_ticks(limit: int = Query(default=50, ge=1, le=500)):
+    try:
+        return dashboard_market_data.get_recent_ticks(limit)
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 

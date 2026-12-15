@@ -136,6 +136,8 @@ main{max-width:1520px;margin:0 auto;padding:27px 30px 38px}.hero{display:flex;ju
  </div>
  <div class="section-head market-table-head"><div><h3 class="section-title">Latest contract snapshots</h3><span class="section-subtitle">Broker sample per instrument · source/time shown separately</span></div><span class="tag" id="market-quotes-count">0 instruments</span></div>
  <div class="scroll"><table><thead><tr><th>Asset</th><th>Instrument / contract</th><th>Source / sample</th><th>LTP</th><th>Volume</th><th>Open interest</th><th>Bid</th><th>Ask</th></tr></thead><tbody id="market-quote-rows"><tr><td colspan="8">No persisted broker snapshots.</td></tr></tbody></table></div>
+ <div class="section-head market-table-head"><div><h3 class="section-title">Recent tick-by-tick feed</h3><span class="section-subtitle">Raw broker WebSocket updates · refreshed every 30 seconds</span></div><span class="tag" id="market-ticks-count">0 ticks</span></div>
+ <div class="scroll"><table><thead><tr><th>Received</th><th>Asset</th><th>Instrument / contract</th><th>LTP</th><th>Sequence</th><th>Mode</th><th>Day volume</th><th>Open interest</th></tr></thead><tbody id="market-tick-rows"><tr><td colspan="8">No persisted raw ticks. Start the live service during exchange hours.</td></tr></tbody></table></div>
 </section>
 <section class="grid metrics" aria-label="Workspace overview">
  <article class="card metric"><div class="metric-label">Angel One feed</div><div class="metric-value" id="metric-feed">—</div><div class="metric-note" id="metric-feed-note">Read-only market data</div></article>
@@ -417,6 +419,22 @@ function renderDepthBook(series){
  }).join("")+'</div>';
  target.innerHTML=side("Bid",snapshot.bids||[],"bid")+side("Ask",snapshot.asks||[],"ask");
 }
+function renderRecentTicks(data){
+ const ticks=data?.ticks||[];
+ document.getElementById("market-ticks-count").textContent=numberFormat.format(data?.count||0)+" ticks";
+ if(data?.error){
+  document.getElementById("market-tick-rows").innerHTML='<tr><td colspan="8">Tick history unavailable: '+esc(data.error)+'</td></tr>';
+  return;
+ }
+ document.getElementById("market-tick-rows").innerHTML=ticks.length?ticks.slice().reverse().map(tick=>{
+  const timestamp=tick.received_at||tick.timestamp;
+  const format=value=>value===null||value===undefined?"—":numberFormat.format(Number(value));
+  return "<tr><td>"+esc(shortTime(timestamp))+"</td><td>"+esc(tick.asset_class||"UNKNOWN")+"</td>"+
+   "<td>"+esc(tick.instrument||tick.symbol_token||"Unknown")+"</td><td>"+esc(safeNumber(tick.last_price))+"</td>"+
+   "<td>"+esc(format(tick.sequence_number))+"</td><td>"+esc(format(tick.subscription_mode))+"</td>"+
+   "<td>"+esc(format(tick.volume_trade_for_day))+"</td><td>"+esc(format(tick.open_interest))+"</td></tr>";
+ }).join(""):'<tr><td colspan="8">No persisted raw ticks. Start the live service during exchange hours.</td></tr>';
+}
 function renderMarketData(data,greeks){
  marketDataSnapshot=data||{series:[],depth:[]};marketGreeksSnapshot=greeks||{state:"NOT_REQUESTED",contracts:[]};
  const series=marketDataSnapshot.series||[],assets=["SPOT","FUTURES","OPTIONS"];
@@ -538,9 +556,13 @@ function renderHistory(history){
  document.getElementById("history-coverage").innerHTML=
   '<span class="tag good">'+numberFormat.format(historicalCandles.length)+' Spot OHLC bars</span>'+
   '<span class="tag '+(positiveVolumes.length?"good":"warn")+'">Positive volume '+numberFormat.format(positiveVolumes.length)+'/'+numberFormat.format(reportedVolumes.length)+'</span>'+
-  '<span class="tag warn">Futures / options / depth not loaded</span>';
+  (history.contract_count!==undefined
+   ?'<span class="tag '+(history.futures_available?'good':'warn')+'">Futures '+numberFormat.format(history.futures_available||0)+'/'+numberFormat.format(history.contract_count||0)+'</span>'+
+    '<span class="tag '+(history.options_available?'good':'warn')+'">Options '+numberFormat.format(history.options_available||0)+' contracts</span>'+
+    (history.contract_failures?.length?'<span class="tag warn" title="'+esc(history.contract_failures[0].error||"")+'">Unavailable '+numberFormat.format(history.contract_failures.length)+'</span>':"")
+   :'<span class="tag warn">Futures / options history not synced</span>');
  document.getElementById("history-note").textContent=
-  "Angel One BANKNIFTY Spot · "+(history.interval||"5-minute")+" · "+numberFormat.format(historicalCandles.length)+" candles. Volume reported for "+numberFormat.format(reportedVolumes.length)+", positive in "+numberFormat.format(positiveVolumes.length)+". No futures, options, open interest, quotes, or depth are present; volume-based auction context is unusable and dependent engines are marked PARTIAL.";
+  "Angel One BANKNIFTY Spot · "+(history.interval||"5-minute")+" · "+numberFormat.format(historicalCandles.length)+" candles. Configured Futures/Options history: "+numberFormat.format(history.contract_candle_count||0)+" candles across "+numberFormat.format(history.contracts_available||0)+" contracts. Historical candles contain no quote depth or open interest.";
  const session=historicalCandles.filter(c=>indiaDay(c.timestamp)===day);
  const previous=[...historicalCandles].reverse().find(c=>indiaDay(c.timestamp)!==day);
  const fmt=value=>numberFormat.format(Number(value));
@@ -748,7 +770,7 @@ function renderConnection(stream,live,setup,market){
  const streamState=stream.state||"UNKNOWN",liveState=live.state||"NOT_STARTED";
  const setupState=setup.state||"NOT_STARTED";
  const configuring=["PREPARING","AUTHENTICATING","SYNCING_INSTRUMENTS","VERIFYING","STARTING_LIVE"].includes(setupState);
- const failed=["ERROR","STATUS_READ_ERROR","PACKET_ERROR"].includes(streamState)||liveState==="FAILED"||setupState==="CONNECTION_FAILED";
+ const failed=["ERROR","STATUS_READ_ERROR","PACKET_ERROR","CONTROL_ERROR"].includes(streamState)||liveState==="FAILED"||setupState==="CONNECTION_FAILED";
  const credentialsConfigured=setup.credentials_configured===true;
  const telegramConfigured=setup.telegram_configured===true;
  const workerRunning=setup.worker_running===true;
@@ -774,6 +796,7 @@ function renderConnection(stream,live,setup,market){
  const title=receiving&&closed?"Recent Angel One data is available; the exchange is closed.":receiving?"Angel One ticks are arriving":stale&&closed?"Market closed; the last Angel One tick is stale.":stale?"Angel One is connected but no recent ticks have arrived.":awaiting&&closed?"WebSocket is connected; no market ticks are expected while the exchange is closed.":awaiting?"WebSocket is connected; waiting for the first market tick.":configuring?(setup.message||"Angel One setup is in progress"):failed?(setup.message||"Angel One stream reports an error"):streamState==="NOT_CONFIGURED"?"Angel One is not configured":"Waiting for Angel One stream";
  const detail=[
   "WebSocket: "+streamState,
+  stream.message?"feed response: "+stream.message:null,
   "Collector: "+liveState,
   count===undefined?null:"ticks received: "+numberFormat.format(count),
   lastTick?"last tick: "+shortTime(lastTick)+(ageLabel?" ("+ageLabel+")":""):null,
@@ -781,6 +804,8 @@ function renderConnection(stream,live,setup,market){
   live.trade_alert_status?"trade alerts: "+live.trade_alert_status:null,
   live.trade_alert_candidates===undefined?null:"candidate setups: "+numberFormat.format(live.trade_alert_candidates),
   live.options_alert_status?"options alerts: "+live.options_alert_status:null,
+  setup.error?"connection detail: "+setup.error:null,
+  ...Object.entries(setup.diagnostics||{}).map(([name,error])=>name+": "+error),
   live.hint||null,
   !connected&&!configuring&&!failed&&setupState!=="NOT_STARTED"?setup.message:null
  ].filter(Boolean).join(" · ");
@@ -842,8 +867,9 @@ async function syncHistory(){
 async function refresh(){
  const button=document.getElementById("refresh");button.disabled=true;
  try{
-  const [health,summary,quality,instruments,events,stream,live,connection,history,market,riskSettings,signals,marketData,greeks]=await Promise.all([
-   get("/health"),get("/summary"),get("/quality"),get("/instruments"),get("/events"),get("/stream"),get("/live"),get("/connection"),get("/history"),get("/market"),get("/risk-settings"),get("/signals"),get("/market-data"),get("/market-data/greeks")
+  const [health,summary,quality,instruments,events,stream,live,connection,history,market,riskSettings,signals,marketData,greeks,ticks]=await Promise.all([
+   get("/health"),get("/summary"),get("/quality"),get("/instruments"),get("/events"),get("/stream"),get("/live"),get("/connection"),get("/history"),get("/market"),get("/risk-settings"),get("/signals"),get("/market-data"),get("/market-data/greeks"),
+   get("/market-data/ticks?limit=50").catch(error=>({ticks:[],count:0,error:error.message}))
   ]);
   const tickAt=Date.parse(live.ticks?.last_tick_at||stream.last_tick||"");
   const hasFreshLiveData=stream.state==="CONNECTED"&&Number.isFinite(tickAt)&&Date.now()-tickAt>=0&&Date.now()-tickAt<120000;
@@ -852,7 +878,7 @@ async function refresh(){
    get(historicalMode?"/history/research":"/research"),
    get(historicalMode?"/history/engines":"/engines")
   ]);
-  renderConnection(stream,live,connection,market);renderHistory(history);renderMarketData(marketData,greeks);renderStrategy(research);renderEngines(engines);renderEvents(events);renderSignals(signals);renderQuality(quality);renderRiskSettings(riskSettings);
+  renderConnection(stream,live,connection,market);renderHistory(history);renderMarketData(marketData,greeks);renderRecentTicks(ticks);renderStrategy(research);renderEngines(engines);renderEvents(events);renderSignals(signals);renderQuality(quality);renderRiskSettings(riskSettings);
   if(historicalMode)document.getElementById("research-state").textContent="Angel One historical candles · BANKNIFTY Spot · 5-minute";
   const marketState=document.getElementById("tape-market-state");
   marketState.textContent=market.state==="OPEN"?"MARKET OPEN":market.state.replaceAll("_"," ");

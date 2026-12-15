@@ -10,6 +10,15 @@ from pathlib import Path
 WS_URL = "wss://smartapisocket.angelone.in/smart-stream"
 EXCHANGE_TYPES = {"NSE": 1, "NFO": 2, "BSE": 3, "BFO": 4, "MCX": 5, "NCX": 7, "CDS": 13}
 
+def _safe_message(value):
+    message = str(value)
+    for key in ("ANGEL_API_KEY", "ANGEL_CLIENT_CODE", "ANGEL_PIN", "ANGEL_TOTP_SECRET",
+                "ANGEL_JWT_TOKEN", "ANGEL_FEED_TOKEN"):
+        secret = os.getenv(key)
+        if secret:
+            message = message.replace(secret, "[redacted]")
+    return message[:300]
+
 def _i64(buf, start):
     return struct.unpack_from("<q", buf, start)[0]
 
@@ -119,18 +128,9 @@ def load_tokens(path):
     return obj
 
 def _auto_session():
-    """Refresh the Angel One session via bnf_agent.smartapi.auth when credentials allow it.
-
-    Never raises: with manual tokens only, behaviour is unchanged; failures surface later
-    through the normal missing-credential / connection-status handling.
-    """
-    if not (os.getenv("ANGEL_API_KEY") and os.getenv("ANGEL_CLIENT_CODE")):
-        return None
-    try:
-        from bnf_agent.smartapi.auth import ensure_session
-        return ensure_session()
-    except Exception:
-        return None
+    """Load local credentials and establish/validate a SmartAPI session."""
+    from bnf_agent.smartapi.auth import ensure_session
+    return ensure_session()
 
 def split_by_mode(groups, default_mode):
     """Group token groups by subscription mode. A group may carry its own optional "mode"
@@ -150,7 +150,7 @@ def run_stream(tokens_path, out_path="data/live_ticks.jsonl", status_path="data/
         import websocket
     except ImportError as exc:
         raise RuntimeError("websocket-client dependency missing; install project dependencies") from exc
-    _auto_session()  # optional automatic login (ANGEL_PIN/ANGEL_TOTP_SECRET); no-op otherwise
+    _auto_session()
     required=("ANGEL_API_KEY","ANGEL_JWT_TOKEN","ANGEL_CLIENT_CODE","ANGEL_FEED_TOKEN")
     missing=[x for x in required if not os.getenv(x)]
     if missing:
@@ -188,7 +188,17 @@ def run_stream(tokens_path, out_path="data/live_ticks.jsonl", status_path="data/
         def on_message(ws,msg):
             if isinstance(msg,str):
                 if msg.lower()=="pong": return
-                set_status("CONTROL_MESSAGE",message=msg[:200],received=received["count"])
+                safe_msg = _safe_message(msg)
+                is_error = any(term in safe_msg.lower() for term in ("error", "invalid", "reject", "failed"))
+                if is_error:
+                    received["error"] = safe_msg
+                set_status(
+                    "CONTROL_ERROR" if is_error else "CONTROL_MESSAGE",
+                    message=safe_msg[:200],
+                    received=received["count"],
+                )
+                if is_error:
+                    ws.close()
                 return
             try:
                 tick=decode_packet(msg)
@@ -199,18 +209,23 @@ def run_stream(tokens_path, out_path="data/live_ticks.jsonl", status_path="data/
                     with out.open("a",encoding="utf-8") as f: f.write(line)
                     append_tick_sqlite(os.getenv("BNF_DB", "data/research.sqlite"), tick)
                 if on_tick is not None:
-                    try: on_tick(tick)
-                    except Exception: pass
+                    on_tick(tick)
                 received["count"]+=1; received["last_tick"]=tick["received_at"]
                 if received["count"]==1 or received["count"]%20==0:
                     set_status("CONNECTED",received=received["count"],last_tick=received["last_tick"])
             except Exception as exc:
                 set_status("PACKET_ERROR",error=type(exc).__name__,received=received["count"])
         def on_error(ws,err):
-            set_status("ERROR",error=str(err)[:300],received=received["count"])
+            received["error"] = _safe_message(err)
+            set_status("ERROR",error=received["error"],received=received["count"])
         def on_close(ws,code,msg):
             heartbeat_stop.set()
-            set_status("DISCONNECTED",close_code=code,received=received["count"])
+            set_status(
+                "ERROR" if received.get("error") else "DISCONNECTED",
+                error=received.get("error"),
+                close_code=code,
+                received=received["count"],
+            )
         headers=[
             "Authorization: "+os.environ["ANGEL_JWT_TOKEN"],
             "x-api-key: "+os.environ["ANGEL_API_KEY"],

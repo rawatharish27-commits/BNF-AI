@@ -12,6 +12,8 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+from bnf_agent.local_env import ENV_KEYS, read_local_env
+
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
 CREDENTIALS_FILE = ROOT / "credentials.env"
@@ -23,43 +25,13 @@ STREAM_PID_FILE = DATA / "stream.pid"
 LIVE_LOG_FILE = ROOT / "logs/smartapi-live.log"
 INSTRUMENT_MASTER_URL = "https://margincalculator.angelone.in/OpenAPI_File/files/OpenAPIScripMaster.json"
 
-ENV_KEYS = (
-    "ANGEL_API_KEY",
-    "ANGEL_CLIENT_CODE",
-    "ANGEL_PIN",
-    "ANGEL_TOTP_SECRET",
-    "ANGEL_JWT_TOKEN",
-    "ANGEL_FEED_TOKEN",
-    "ANGEL_CLIENT_LOCAL_IP",
-    "ANGEL_CLIENT_PUBLIC_IP",
-    "ANGEL_MAC_ADDRESS",
-    "BNF_TELEGRAM_BOT_TOKEN",
-    "BNF_TELEGRAM_CHAT_ID",
-)
 _LOCK = threading.Lock()
 BROKER_OPERATION_LOCK = threading.Lock()
 _WORKER: threading.Thread | None = None
 
 
 def _read_local_env() -> dict[str, str]:
-    if not CREDENTIALS_FILE.exists():
-        return {}
-    values = {}
-    for line in CREDENTIALS_FILE.read_text(encoding="utf-8").splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        key, separator, raw_value = line.partition("=")
-        if not separator or key not in ENV_KEYS:
-            raise ValueError("credentials.env must contain only supported KEY=value lines")
-        try:
-            parts = shlex.split(raw_value, comments=False)
-        except ValueError as exc:
-            raise ValueError("credentials.env contains an invalid quoted value") from exc
-        if len(parts) > 1:
-            raise ValueError("credentials.env values containing spaces must be quoted")
-        values[key] = parts[0] if parts else ""
-    return values
+    return read_local_env(CREDENTIALS_FILE)
 
 
 def _atomic_private_write(path: Path, content: str) -> None:
@@ -112,6 +84,23 @@ def _write_status(state: str, message: str, **details) -> None:
     )
 
 
+def _safe_error(exc: Exception, credentials: dict[str, str]) -> str:
+    message = str(exc)
+    secrets = [*credentials.values(), *(os.environ.get(key, "") for key in ENV_KEYS)]
+    for secret in secrets:
+        if secret:
+            message = message.replace(secret, "[redacted]")
+    return " ".join(message.split())[:300] or type(exc).__name__
+
+
+def _configured_credentials() -> dict[str, str]:
+    saved = _read_local_env()
+    return {
+        key: os.environ.get(key) or saved.get(key, "")
+        for key in ENV_KEYS
+    }
+
+
 def get_status() -> dict:
     if not CONNECTION_STATUS_FILE.is_file():
         status = {"state": "NOT_STARTED", "message": "No dashboard connection attempt yet."}
@@ -122,7 +111,7 @@ def get_status() -> dict:
             status = {"state": "STATUS_READ_ERROR", "message": "Connection status could not be read."}
         if not isinstance(status, dict):
             status = {"state": "STATUS_READ_ERROR", "message": "Connection status has an invalid format."}
-    credentials = _read_local_env()
+    credentials = _configured_credentials()
     has_broker_identity = bool(
         credentials.get("ANGEL_API_KEY") and credentials.get("ANGEL_CLIENT_CODE")
     )
@@ -134,7 +123,17 @@ def get_status() -> dict:
     )
     return {
         key: status[key]
-        for key in ("state", "message", "updated_at", "stage", "checks", "subscriptions", "pid")
+        for key in (
+            "state",
+            "message",
+            "updated_at",
+            "stage",
+            "checks",
+            "subscriptions",
+            "pid",
+            "error",
+            "diagnostics",
+        )
         if key in status
     } | {
         "credentials_configured": has_broker_identity and (has_automatic_login or has_manual_session),
@@ -292,12 +291,19 @@ def _run_connection(
         checks = _checks_summary(report)
         if not report.get("ready"):
             failed = [name for name, ok in checks.items() if name != "first_packet" and not ok]
+            diagnostics = {}
+            for name in failed:
+                details = report.get(name) or {}
+                error = details.get("error") or details.get("note")
+                if error:
+                    diagnostics[name] = _safe_error(RuntimeError(str(error)), credentials)
             _write_status(
                 "CONNECTION_FAILED",
                 "Angel One verification failed for: " + ", ".join(failed or ["connection"]),
                 stage=stage,
                 checks=checks,
                 subscriptions=subscriptions,
+                diagnostics=diagnostics,
             )
             return
 
@@ -319,10 +325,12 @@ def _run_connection(
             pid=pid,
         )
     except Exception as exc:
+        message = _safe_error(exc, credentials)
         _write_status(
             "CONNECTION_FAILED",
-            f"{stage.replace('_', ' ').capitalize()} failed ({type(exc).__name__}). Check local setup and logs/smartapi-live.log.",
+            f"{stage.replace('_', ' ').capitalize()} failed ({type(exc).__name__}): {message}",
             stage=stage,
+            error=message,
         )
     finally:
         BROKER_OPERATION_LOCK.release()
@@ -374,7 +382,7 @@ def start_connection(
 
 
 def start_saved_connection() -> dict:
-    credentials = _read_local_env()
+    credentials = _configured_credentials()
     has_broker_identity = bool(
         credentials.get("ANGEL_API_KEY") and credentials.get("ANGEL_CLIENT_CODE")
     )

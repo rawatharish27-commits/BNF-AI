@@ -386,8 +386,8 @@ class LiveEngine:
         self._set_status("STARTING")
         threading.Thread(target=self._loop, args=(stop,), daemon=True).start()
         try:
-            run_stream(self.tokens_path, str(self.out / "unused_ticks.jsonl"), self.stream_status, self.mode,
-                       on_tick=self.sampler.ingest, raw_log=False)
+            run_stream(self.tokens_path, str(self.out / "ticks.jsonl"), self.stream_status, self.mode,
+                       on_tick=self.sampler.ingest, raw_log=True)
         finally:
             stop.set()
             try: self.cycle()

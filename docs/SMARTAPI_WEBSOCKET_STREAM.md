@@ -5,15 +5,17 @@ Official contract reference: https://smartapi.angelone.in/docs/MarketData
 The collector implements the documented `wss://smartapisocket.angelone.in/smart-stream`
 endpoint, request headers, subscribe request, heartbeat and binary packet layouts:
 LTP=51 bytes, Quote=123 bytes, Snap Quote=379 bytes. It parses best-five buy/sell
-levels and provider-supplied OI. Futures and Options best-five snapshots are saved
-separately from their 10-second sampled OHLC rows. The provider explicitly labels OI
+levels and provider-supplied OI. Each received raw packet is retained in
+`data/live/ticks.jsonl` and SQLite; Futures and Options best-five snapshots are saved
+separately from their 10-second sampled OHLC rows. These are broker-delivered updates,
+not a guarantee of every exchange trade or a complete order-by-order feed. The provider explicitly labels OI
 change percent as dummy/garbage; the application intentionally discards it. Spot is
 subscribed in LTP mode and has no index volume, OI, bid/ask or depth.
 
 ## Credentials
 Copy `credentials.env.example` to `credentials.env` and fill values locally.
-The file must contain shell-compatible `KEY=value` lines only. The startup launcher
-loads it and sets file permissions to owner-only where supported. Never upload it,
+The file must contain supported `KEY=value` lines only. The Python API/CLI load it
+automatically, and the startup launcher sets file permissions to owner-only where supported. Never upload it,
 commit it, or paste it into chat. The real `credentials.env` is not packaged.
 
 Required WebSocket values:
@@ -66,9 +68,9 @@ When the market is closed or no live ticks are arriving, use **Sync history** to
 30 calendar days of official BANKNIFTY Spot five-minute candles through SmartAPI's
 read-only historical endpoint. The candles are saved locally, run through the same BNF
 research pipeline, and displayed with a historical-data label; this does not create live
-ticks or order activity. The Data lab keeps historical Spot candles separate from live
-samples. Derivative OHLC/volume/OI/depth are shown only when collected in a live
-session; derivative historical candle sync is not currently included.
+ticks or order activity. The Data lab keeps historical Spot, Futures and Options candles separate from live
+samples. Historical requests use only configured derivative contracts and report
+contracts that Angel One does not return.
 
 The Data lab's **Refresh Angel One Greeks** action uses the read-only Option Greeks
 endpoint for the configured nearest BANKNIFTY expiry. It is an explicit broker request;

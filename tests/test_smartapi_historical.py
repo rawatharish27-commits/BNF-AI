@@ -149,6 +149,57 @@ def test_historical_candles_run_through_existing_pipeline(tmp_path, monkeypatch)
     assert engine_status.is_file()
 
 
+def test_derivative_history_sync_saves_broker_candles_and_reports_failures(tmp_path, monkeypatch):
+    from bnf_agent.dashboard import history
+    from bnf_agent.smartapi import market_data
+
+    instrument_map = tmp_path / "instruments.json"
+    instrument_map.write_text(json.dumps({
+        "NFO:1": {
+            "instrument": "BANKNIFTY-FUT-20261230",
+            "asset_class": "FUTURES",
+            "underlying": "BANKNIFTY",
+            "expiry": "2026-12-30",
+        },
+        "NFO:2": {
+            "instrument": "BANKNIFTY-52000-CE",
+            "asset_class": "OPTIONS",
+            "underlying": "BANKNIFTY",
+            "expiry": "2026-12-30",
+            "strike": 52000,
+            "option_type": "CE",
+        },
+    }), encoding="utf-8")
+    monkeypatch.setattr(history, "INSTRUMENT_MAP_FILE", instrument_map)
+    monkeypatch.setattr(history, "CONTRACTS_HISTORY_FILE", tmp_path / "history" / "contracts.json")
+    monkeypatch.setattr(history, "STATUS_FILE", tmp_path / "history_status.json")
+    monkeypatch.setattr(history.time, "sleep", lambda _: None)
+    calls = []
+
+    def fetch(exchange, token, interval, fromdate, todate):
+        calls.append((exchange, token, interval))
+        if token == "2":
+            raise market_data.SmartAPIError("historical entitlement denied")
+        return {
+            "candles": [{
+                "timestamp": "2026-12-14T09:15:00+05:30",
+                "open": 52000, "high": 52010, "low": 51990, "close": 52005, "volume": 4,
+            }]
+        }
+
+    monkeypatch.setattr(market_data, "fetch_historical_candles", fetch)
+
+    summary = history._sync_derivative_history("start", "end")
+    saved = json.loads(history.CONTRACTS_HISTORY_FILE.read_text(encoding="utf-8"))
+
+    assert calls == [("NFO", "2", "FIVE_MINUTE"), ("NFO", "1", "FIVE_MINUTE")]
+    assert summary["futures_available"] == 1
+    assert summary["options_available"] == 0
+    assert summary["contract_failures"][0]["instrument"] == "BANKNIFTY-52000-CE"
+    assert saved["contracts"][0]["candles"][0]["asset_class"] == "FUTURES"
+    assert saved["contracts"][0]["candles"][0]["expiry"] == "2026-12-30"
+
+
 def test_history_sync_api_rejects_cross_origin_and_accepts_same_origin(monkeypatch):
     pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient

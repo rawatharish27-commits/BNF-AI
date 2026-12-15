@@ -57,3 +57,10 @@ def test_tick_sqlite_persistence(tmp_path):
     import sqlite3
     with sqlite3.connect(db) as c:
         assert c.execute("select count(*) from live_ticks").fetchone()[0]==1
+
+def test_stream_errors_redact_credentials(monkeypatch):
+    from bnf_agent.smartapi.stream import _safe_message
+
+    monkeypatch.setenv("ANGEL_API_KEY", "private-key")
+
+    assert _safe_message("request failed for private-key") == "request failed for [redacted]"

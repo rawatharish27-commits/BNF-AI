@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -16,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
 HISTORY_DIR = DATA / "history"
 HISTORY_FILE = HISTORY_DIR / "banknifty_5minute.json"
+CONTRACTS_HISTORY_FILE = HISTORY_DIR / "banknifty_contracts.json"
 STATUS_FILE = HISTORY_DIR / "history_status.json"
 INSTRUMENT_MAP_FILE = ROOT / "config/smartapi_instruments.json"
 CONFIG_FILE = Path(os.environ.get("BNF_CONFIG", str(ROOT / "config/research.json")))
@@ -101,6 +103,15 @@ def get_history() -> dict:
             "instrument",
             "interval",
             "stage",
+            "contract_index",
+            "contracts_available",
+            "contract_count",
+            "contract_candle_count",
+            "futures_available",
+            "futures_candle_count",
+            "options_available",
+            "options_candle_count",
+            "contract_failures",
         )
         if key in status
     }
@@ -184,6 +195,29 @@ def _select_banknifty_spot() -> tuple[str, str]:
     return token, matches[0][1].get("instrument", "BANKNIFTY-SPOT")
 
 
+def _select_banknifty_derivatives() -> list[tuple[str, str, dict]]:
+    if not INSTRUMENT_MAP_FILE.is_file():
+        raise ValueError("Connect Angel One first to build the official BANKNIFTY instrument map.")
+    instrument_map = json.loads(INSTRUMENT_MAP_FILE.read_text(encoding="utf-8"))
+    if not isinstance(instrument_map, dict):
+        raise ValueError("The configured BANKNIFTY instrument map is invalid.")
+    contracts = []
+    for key, metadata in instrument_map.items():
+        if not isinstance(metadata, dict) or metadata.get("underlying") != "BANKNIFTY":
+            continue
+        if metadata.get("asset_class") not in {"FUTURES", "OPTIONS"}:
+            continue
+        exchange, separator, token = key.partition(":")
+        if not separator or exchange != "NFO" or not token.isdigit():
+            raise ValueError("A configured BANKNIFTY derivative has an invalid exchange token.")
+        if not metadata.get("instrument"):
+            raise ValueError("A configured BANKNIFTY derivative is missing its instrument name.")
+        contracts.append((exchange, token, metadata))
+    if not contracts:
+        raise ValueError("The BANKNIFTY instrument map contains no Futures or Options contracts.")
+    return sorted(contracts, key=lambda item: item[2]["instrument"])
+
+
 def _normalise_candles(rows: list[dict], instrument: str) -> list[dict]:
     output = []
     for row in rows:
@@ -202,6 +236,84 @@ def _normalise_candles(rows: list[dict], instrument: str) -> list[dict]:
             }
         )
     return sorted(output, key=lambda candle: candle["timestamp"])
+
+
+def _normalise_derivative_candles(rows: list[dict], metadata: dict) -> list[dict]:
+    candles = _normalise_candles(rows, metadata["instrument"])
+    for candle in candles:
+        candle["asset_class"] = metadata["asset_class"]
+        candle["expiry"] = metadata.get("expiry")
+        if metadata["asset_class"] == "OPTIONS":
+            candle["strike"] = metadata.get("strike")
+            candle["option_type"] = metadata.get("option_type")
+    return candles
+
+
+def _sync_derivative_history(fromdate: str, todate: str) -> dict:
+    from bnf_agent.smartapi.market_data import SmartAPIError, fetch_historical_candles
+
+    contracts = _select_banknifty_derivatives()
+    received = []
+    failures = []
+    for index, (exchange, token, metadata) in enumerate(contracts):
+        _write_status(
+            "FETCHING",
+            f"Downloading derivative candles for {metadata['instrument']} ({index + 1}/{len(contracts)}).",
+            stage="derivative_history",
+            contract_index=index + 1,
+            contract_count=len(contracts),
+        )
+        try:
+            fetched = fetch_historical_candles(
+                exchange, token, "FIVE_MINUTE", fromdate, todate
+            )
+            candles = _normalise_derivative_candles(fetched["candles"], metadata)
+            if not candles:
+                raise SmartAPIError("Angel One returned no candles for this contract.")
+            received.append({
+                "instrument": metadata["instrument"],
+                "asset_class": metadata["asset_class"],
+                "underlying": "BANKNIFTY",
+                "exchange": exchange,
+                "symbol_token": token,
+                "expiry": metadata.get("expiry"),
+                "strike": metadata.get("strike"),
+                "option_type": metadata.get("option_type"),
+                "candles": candles,
+            })
+        except (OSError, ValueError, SmartAPIError) as exc:
+            failures.append({
+                "instrument": metadata["instrument"],
+                "error": _safe_error(exc),
+            })
+        if index + 1 < len(contracts):
+            time.sleep(0.35)
+
+    connection._atomic_private_write(
+        CONTRACTS_HISTORY_FILE,
+        json.dumps({
+            "source": "ANGEL_ONE_HISTORICAL",
+            "interval": "FIVE_MINUTE",
+            "fromdate": fromdate,
+            "todate": todate,
+            "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "contracts": received,
+        }, separators=(",", ":")),
+    )
+    return {
+        "contracts_available": len(received),
+        "contract_count": len(contracts),
+        "contract_candle_count": sum(len(item["candles"]) for item in received),
+        "futures_available": sum(item["asset_class"] == "FUTURES" for item in received),
+        "futures_candle_count": sum(
+            len(item["candles"]) for item in received if item["asset_class"] == "FUTURES"
+        ),
+        "options_available": sum(item["asset_class"] == "OPTIONS" for item in received),
+        "options_candle_count": sum(
+            len(item["candles"]) for item in received if item["asset_class"] == "OPTIONS"
+        ),
+        "contract_failures": failures,
+    }
 
 
 def _run_pipeline(rows: list[dict]) -> None:
@@ -314,15 +426,25 @@ def _sync_history() -> None:
                 "candles": rows,
             }
         )
+        stage = "derivative_history"
+        derivative_summary = _sync_derivative_history(fromdate, todate)
+        contract_state = (
+            "PARTIAL"
+            if derivative_summary["contract_failures"]
+            else "READY"
+        )
         _write_status(
-            "READY",
-            "Historical BANKNIFTY candles are available in the dashboard.",
+            contract_state,
+            "Historical Spot, Futures and Options candles are available."
+            if contract_state == "READY"
+            else "Spot history is ready; some configured Futures/Options candles were unavailable.",
             stage="complete",
             candle_count=len(rows),
             latest_candle=latest,
             instrument=instrument,
             interval="FIVE_MINUTE",
             fetched_at=fetched["received_at"],
+            **derivative_summary,
         )
     except Exception as exc:
         _write_status(

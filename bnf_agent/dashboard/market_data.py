@@ -6,12 +6,14 @@ import json
 import math
 import os
 import re
+import sqlite3
 import urllib.error
 import urllib.request
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 from pathlib import Path
 
+from bnf_agent.local_env import load_local_env
 from bnf_agent.smartapi.market_data import SmartAPIError
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -116,37 +118,66 @@ def _read_live_series() -> tuple[list[dict], list[dict], list[str]]:
 
 
 def _read_history_series() -> list[dict]:
-    if not HISTORY_FILE.is_file():
-        return []
+    result = []
+    if HISTORY_FILE.is_file():
+        try:
+            payload = json.loads(HISTORY_FILE.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError("Saved BANKNIFTY historical candles are unreadable.") from exc
+        candles = payload.get("candles") if isinstance(payload, dict) else None
+        if not isinstance(candles, list):
+            raise ValueError("Saved BANKNIFTY historical candles have an invalid format.")
+        instrument = str(payload.get("instrument", "BANKNIFTY-SPOT-HISTORICAL"))
+        points = []
+        for candle in candles[-MAX_POINTS:]:
+            if isinstance(candle, dict):
+                sample = _sample({**candle, "asset_class": "SPOT", "instrument": instrument})
+                if sample:
+                    points.append(sample)
+        if points:
+            result.append({
+                "id": "history:SPOT:" + instrument,
+                "asset_class": "SPOT",
+                "instrument": instrument,
+                "source": payload.get("source", "ANGEL_ONE_HISTORICAL"),
+                "evidence": "BROKER_HISTORICAL_CANDLE",
+                "interval": "5-minute historical OHLC",
+                "points": points,
+            })
+
+    contracts_file = HISTORY_FILE.parent / "banknifty_contracts.json"
+    if not contracts_file.is_file():
+        return result
     try:
-        payload = json.loads(HISTORY_FILE.read_text(encoding="utf-8"))
+        payload = json.loads(contracts_file.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise ValueError("Saved BANKNIFTY historical candles are unreadable.") from exc
-    candles = payload.get("candles") if isinstance(payload, dict) else None
-    if not isinstance(candles, list):
-        raise ValueError("Saved BANKNIFTY historical candles have an invalid format.")
-    points = []
-    for candle in candles[-MAX_POINTS:]:
-        if not isinstance(candle, dict):
+        raise ValueError("Saved BANKNIFTY derivative history is unreadable.") from exc
+    contracts = payload.get("contracts") if isinstance(payload, dict) else None
+    if not isinstance(contracts, list):
+        raise ValueError("Saved BANKNIFTY derivative history has an invalid format.")
+    for contract in contracts:
+        if not isinstance(contract, dict) or contract.get("asset_class") not in {"FUTURES", "OPTIONS"}:
             continue
-        sample = _sample({
-            **candle,
-            "asset_class": "SPOT",
-            "instrument": payload.get("instrument", "BANKNIFTY-SPOT-HISTORICAL"),
-        })
-        if sample:
-            points.append(sample)
-    if not points:
-        return []
-    return [{
-        "id": "history:SPOT:" + str(payload.get("instrument", "BANKNIFTY-SPOT")),
-        "asset_class": "SPOT",
-        "instrument": str(payload.get("instrument", "BANKNIFTY-SPOT")),
-        "source": payload.get("source", "ANGEL_ONE_HISTORICAL"),
-        "evidence": "BROKER_HISTORICAL_CANDLE",
-        "interval": "5-minute historical OHLC",
-        "points": points,
-    }]
+        candles, instrument = contract.get("candles"), contract.get("instrument")
+        if not isinstance(candles, list) or not isinstance(instrument, str):
+            continue
+        points = []
+        for candle in candles[-MAX_POINTS:]:
+            if isinstance(candle, dict):
+                sample = _sample({**candle, "asset_class": contract["asset_class"], "instrument": instrument})
+                if sample:
+                    points.append(sample)
+        if points:
+            result.append({
+                "id": f'history:{contract["asset_class"]}:{instrument}',
+                "asset_class": contract["asset_class"],
+                "instrument": instrument,
+                "source": "ANGEL_ONE_HISTORICAL",
+                "evidence": "BROKER_HISTORICAL_CANDLE",
+                "interval": payload.get("interval", "5-minute historical OHLC"),
+                "points": points,
+            })
+    return result
 
 
 def _read_depth() -> tuple[list[dict], list[str]]:
@@ -204,7 +235,7 @@ def get_live_market_data() -> dict:
     for item in historical_series:
         point = item["points"][-1]
         latest.append({
-            "asset_class": "SPOT",
+            "asset_class": item["asset_class"],
             "instrument": item["instrument"],
             "source": item["source"],
             "interval": item["interval"],
@@ -275,6 +306,66 @@ def get_live_market_data() -> dict:
     }
 
 
+def get_recent_ticks(limit: int = 50) -> dict:
+    """Return the newest persisted raw Angel One ticks, oldest first."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+        raise ValueError("Tick limit must be between 1 and 500.")
+    db_path = Path(os.environ.get("BNF_DB", str(ROOT / "data/research.sqlite")))
+    if not db_path.is_file():
+        return {"ticks": [], "count": 0}
+    try:
+        with sqlite3.connect(db_path, timeout=5) as database:
+            exists = database.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='live_ticks'"
+            ).fetchone()
+            if not exists:
+                return {"ticks": [], "count": 0}
+            rows = database.execute(
+                "SELECT payload_json FROM live_ticks ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+    except sqlite3.Error as exc:
+        raise OSError("Unable to read persisted live ticks.") from exc
+
+    try:
+        instrument_map = json.loads(INSTRUMENT_MAP_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        instrument_map = {}
+    if not isinstance(instrument_map, dict):
+        instrument_map = {}
+    from bnf_agent.smartapi.stream import EXCHANGE_TYPES
+
+    exchange_names = {value: key for key, value in EXCHANGE_TYPES.items()}
+    ticks = []
+    for (payload_json,) in reversed(rows):
+        try:
+            tick = json.loads(payload_json)
+        except json.JSONDecodeError as exc:
+            raise ValueError("Persisted live tick has invalid JSON.") from exc
+        if not isinstance(tick, dict):
+            raise ValueError("Persisted live tick has an invalid format.")
+        exchange = exchange_names.get(tick.get("exchange_type"))
+        token = tick.get("symbol_token")
+        metadata = instrument_map.get(f"{exchange}:{token}", {})
+        if not isinstance(metadata, dict):
+            metadata = {}
+        ticks.append({
+            "timestamp": tick.get("exchange_timestamp_ms"),
+            "received_at": tick.get("received_at"),
+            "exchange": exchange,
+            "symbol_token": token,
+            "instrument": metadata.get("instrument", token),
+            "asset_class": metadata.get("asset_class", "UNKNOWN"),
+            "sequence_number": tick.get("sequence_number"),
+            "subscription_mode": tick.get("subscription_mode"),
+            "last_price": tick.get("last_price"),
+            "last_traded_quantity": tick.get("last_traded_quantity"),
+            "volume_trade_for_day": tick.get("volume_trade_for_day"),
+            "open_interest": tick.get("open_interest"),
+        })
+    return {"ticks": ticks, "count": len(ticks)}
+
+
 def _required_env(name: str) -> str:
     value = os.environ.get(name)
     if not value:
@@ -284,6 +375,7 @@ def _required_env(name: str) -> str:
 
 def fetch_option_greeks(underlying: str, expirydate: str, *, timeout=20, opener=None) -> dict:
     """Fetch current Angel One option Greeks for a single underlying/expiry."""
+    load_local_env()
     try:
         expiry = datetime.strptime(expirydate.upper(), "%d%b%Y").strftime("%d%b%Y").upper()
     except (TypeError, ValueError) as exc:

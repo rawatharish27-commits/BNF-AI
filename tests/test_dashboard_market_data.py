@@ -59,7 +59,7 @@ def test_market_data_reads_distinct_asset_series_and_derivative_depth(tmp_path, 
     assert result["is_stale"] is False
 
 
-def test_market_data_includes_saved_spot_history_without_claiming_derivative_history(tmp_path, monkeypatch):
+def test_market_data_includes_saved_spot_and_derivative_history(tmp_path, monkeypatch):
     history = tmp_path / "history.json"
     history.write_text(json.dumps({
         "instrument": "BANKNIFTY-SPOT",
@@ -69,15 +69,66 @@ def test_market_data_includes_saved_spot_history_without_claiming_derivative_his
             "open": 52000, "high": 52010, "low": 51990, "close": 52005, "volume": 0,
         }],
     }), encoding="utf-8")
+    (tmp_path / "banknifty_contracts.json").write_text(json.dumps({
+        "interval": "FIVE_MINUTE",
+        "contracts": [{
+            "instrument": "BANKNIFTY-FUT-20261230",
+            "asset_class": "FUTURES",
+            "candles": [{
+                "timestamp": "2026-12-14T09:15:00+05:30",
+                "open": 52000, "high": 52010, "low": 51990, "close": 52005, "volume": 5,
+            }],
+        }, {
+            "instrument": "BANKNIFTY-52000-CE",
+            "asset_class": "OPTIONS",
+            "candles": [{
+                "timestamp": "2026-12-14T09:15:00+05:30",
+                "open": 150, "high": 155, "low": 145, "close": 152, "volume": 10,
+            }],
+        }],
+    }), encoding="utf-8")
     monkeypatch.setattr(market_data, "LIVE_DIR", tmp_path / "missing-live")
     monkeypatch.setattr(market_data, "HISTORY_FILE", history)
 
     result = market_data.get_live_market_data()
 
-    assert len(result["series"]) == 1
-    assert result["series"][0]["source"] == "ANGEL_ONE_HISTORICAL"
-    assert result["series"][0]["points"][0]["volume"] == 0
-    assert result["coverage"]["OPTIONS"]["contracts"] == 0
+    assert len(result["series"]) == 3
+    assert result["coverage"]["SPOT"]["contracts"] == 1
+    assert result["coverage"]["FUTURES"]["contracts"] == 1
+    assert result["coverage"]["OPTIONS"]["contracts"] == 1
+    spot = next(item for item in result["series"] if item["asset_class"] == "SPOT")
+    assert spot["source"] == "ANGEL_ONE_HISTORICAL"
+    assert spot["points"][0]["volume"] == 0
+    assert any(item["instrument"] == "BANKNIFTY-52000-CE" for item in result["latest"])
+
+
+def test_recent_ticks_are_bounded_and_mapped_to_contracts(tmp_path, monkeypatch):
+    from bnf_agent.smartapi.stream import append_tick_sqlite
+
+    database = tmp_path / "research.sqlite"
+    append_tick_sqlite(str(database), {
+        "received_at": "2026-12-14T09:15:01+05:30",
+        "exchange_timestamp_ms": 1797239701000,
+        "exchange_type": 2,
+        "symbol_token": "12345",
+        "sequence_number": 12,
+        "subscription_mode": 3,
+        "last_price": 52000,
+        "open_interest": 300,
+    })
+    instrument_map = tmp_path / "instruments.json"
+    instrument_map.write_text(json.dumps({
+        "NFO:12345": {"instrument": "BANKNIFTY-52000-CE", "asset_class": "OPTIONS"},
+    }), encoding="utf-8")
+    monkeypatch.setenv("BNF_DB", str(database))
+    monkeypatch.setattr(market_data, "INSTRUMENT_MAP_FILE", instrument_map)
+
+    result = market_data.get_recent_ticks(10)
+
+    assert result["count"] == 1
+    assert result["ticks"][0]["asset_class"] == "OPTIONS"
+    assert result["ticks"][0]["instrument"] == "BANKNIFTY-52000-CE"
+    assert result["ticks"][0]["sequence_number"] == 12
 
 
 def test_fetch_option_greeks_uses_broker_response_and_expiry(tmp_path, monkeypatch):

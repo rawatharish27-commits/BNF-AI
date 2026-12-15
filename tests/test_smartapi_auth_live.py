@@ -20,6 +20,9 @@ def fake_opener(routes, calls):
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch, tmp_path):
+    from bnf_agent import local_env
+
+    monkeypatch.setattr(local_env, "CREDENTIALS_FILE", tmp_path / "credentials.env")
     for k in ("ANGEL_JWT_TOKEN", "ANGEL_FEED_TOKEN", "ANGEL_CLIENT_LOCAL_IP",
               "ANGEL_CLIENT_PUBLIC_IP", "ANGEL_MAC_ADDRESS"):
         monkeypatch.delenv(k, raising=False)
@@ -83,6 +86,31 @@ def test_no_credentials_gives_clear_error(monkeypatch):
     monkeypatch.delenv("ANGEL_PIN")
     with pytest.raises(SmartAPIError, match="No usable session"):
         auth.ensure_session(opener=fake_opener({}, []))
+
+
+def test_ensure_session_loads_saved_credentials_env(tmp_path, monkeypatch):
+    from bnf_agent import local_env
+
+    credentials = tmp_path / "credentials.env"
+    credentials.write_text(
+        "ANGEL_API_KEY=local-key\n"
+        "ANGEL_CLIENT_CODE=local-client\n"
+        "ANGEL_JWT_TOKEN=local-jwt\n"
+        "ANGEL_FEED_TOKEN=local-feed\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(local_env, "CREDENTIALS_FILE", credentials)
+    monkeypatch.setenv("BNF_SMARTAPI_SESSION", str(tmp_path / "missing-session.json"))
+    for key in local_env.ENV_KEYS:
+        monkeypatch.delenv(key, raising=False)
+
+    result = auth.ensure_session(opener=fake_opener({}, []))
+
+    import os
+    assert result["source"] == "env_tokens"
+    assert os.environ["ANGEL_API_KEY"] == "local-key"
+    assert os.environ["ANGEL_JWT_TOKEN"] == "local-jwt"
+
 
 class FakeWS:
     def __init__(self, packet): self.sent = []; self.q = [packet]; self.closed = False

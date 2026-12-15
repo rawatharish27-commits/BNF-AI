@@ -102,3 +102,40 @@ def test_market_state_after_hours():
     assert lb.market_state(datetime(2026, 12, 14, 10, 38, tzinfo=timezone.utc)) == "CLOSED_AFTER_HOURS"   # 16:08 IST
     assert lb.market_state(datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc)) == "CLOSED_AFTER_HOURS"    # 15:30 IST
     assert lb.market_state(datetime(2026, 12, 14, 5, 0, tzinfo=timezone.utc)) == "OPEN"
+
+
+def test_live_engine_archives_raw_ticks(tmp_path, monkeypatch):
+    from bnf_agent.smartapi import stream
+
+    tokens = tmp_path / "tokens.json"
+    tokens.write_text('[{"exchangeType":2,"tokens":["1001"]}]', encoding="utf-8")
+    instruments = tmp_path / "instruments.json"
+    instruments.write_text(json.dumps(IMAP), encoding="utf-8")
+    config = tmp_path / "research.json"
+    config.write_text("{}", encoding="utf-8")
+    calls = {}
+
+    class NoStartThread:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(lb.threading, "Thread", NoStartThread)
+    monkeypatch.setattr(stream, "run_stream", lambda *args, **kwargs: calls.update(args=args, kwargs=kwargs))
+    engine = lb.LiveEngine(
+        str(tokens),
+        str(instruments),
+        db=str(tmp_path / "research.sqlite"),
+        config=str(config),
+        out_dir=str(tmp_path / "live"),
+        stream_status=str(tmp_path / "stream-status.json"),
+    )
+    monkeypatch.setattr(engine, "_set_status", lambda *args, **kwargs: None)
+    monkeypatch.setattr(engine, "cycle", lambda: None)
+
+    engine.run()
+
+    assert calls["kwargs"]["raw_log"] is True
+    assert calls["args"][1].endswith("ticks.jsonl")
