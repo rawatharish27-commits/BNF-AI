@@ -4585,6 +4585,10 @@ class MemoryStore {
     const mState = marketState(now, holidays);
     const liveData = this.getLiveMarketData();
     const hasFreshLive = this.streamStatus.state === "CONNECTED" && !liveData.is_stale;
+    const fut5mEarly = this.getBarsForTimeframe(underlying, "FUTURES", "5m");
+    const spot5mEarly = this.getBarsForTimeframe(underlying, "SPOT", "5m");
+    const futLastTs = fut5mEarly.length ? fut5mEarly[fut5mEarly.length - 1].timestamp : "";
+    const spotLastTs = spot5mEarly.length ? spot5mEarly[spot5mEarly.length - 1].timestamp : "";
     const decCacheKey = [
       underlying,
       mState,
@@ -4592,6 +4596,10 @@ class MemoryStore {
       cfg.config_hash,
       this.streamStatus.state,
       liveData.live_as_of ?? "",
+      fut5mEarly.length,
+      futLastTs,
+      spot5mEarly.length,
+      spotLastTs,
       this.activeSignals.length,
       this.alertsPaused ? "1" : "0",
       this.riskSettings.slippage_per_unit ?? "",
@@ -5479,9 +5487,15 @@ class MemoryStore {
   getScenarioIntelligence(underlying: UnderlyingSymbol = "BANKNIFTY", tf: TimeframeKey = "5m") {
     const cfg = loadConfig();
     const liveDataSnap = this.getLiveMarketData();
+    const barsEarly = this.getBarsForTimeframe(underlying, "FUTURES", tf);
+    const spotBarsEarly = this.getBarsForTimeframe(underlying, "SPOT", tf);
+    const barsCheck = barsEarly.length >= 6 ? barsEarly : spotBarsEarly;
+    const lastBarTs = barsCheck.length ? barsCheck[barsCheck.length - 1].timestamp : "";
     const intelKey = [
       underlying,
       tf,
+      barsCheck.length,
+      lastBarTs,
       this.dataMutationVersion,
       cfg.config_hash,
       this.streamStatus.state,
