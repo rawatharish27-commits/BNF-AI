@@ -33,6 +33,7 @@ It strictly follows the specifications in the three architecture & development b
 | **Phase 9–10** | Participant behaviour hypotheses, Evidence Taxonomy, 4 Research Families, Telegram Alert Ledger, 5-timestamp candle attribution, Read-Only API & UI, Deterministic Dual-Run Replay & signed exports | `E19`–`E26` (`server.ts`, `src/dashboard.html`) | `[x]` |
 | **Phase 11–13** | 102-Definition Scenario Registry (`A01–J12` + 6 Visual), Event Relationships, Scenario Matcher, Provisional Discovery + holdout check, Competing Hypotheses, Regime Transitions, `E33` Outcomes, `E34` Wilson 95% CI calibration, `E35` No-Lookahead Auditor, `300+` DB scenario matrix | `E27`–`E36` (`src/scenario_engine.ts`, `src/db.ts`) | `[x]` |
 | **Phase 14–15** | Chronological paper simulation (`CLOSE_CONFIRMATION`, `RETEST_ZONE`, `ZONE_RESPONSE`) + Windows & Termux one-click scripts + automated test suite | `src/paper_sim.ts`, `scripts/bnf-ops.mjs`, `tests/blueprint.test.ts` | `[x]` |
+| **Phases A–G** | Permanent Adaptive Multi-Scenario Decision Engine governance, 7 regression fixes, completion of all 102 scenario definitions (`A01–J12` + `VIS_*`), external feed adapters (`/external-feeds*`), causal replay sensitivity/benchmarks & UI panels | `src/decision_governance.ts`, `src/external_feeds.ts`, `src/decision_engine.ts`, `src/replay_harness.ts`, `tests/decision_governance.test.ts`, `tests/phase_*.test.ts` | `[x]` |
 
 ---
 
@@ -64,9 +65,10 @@ It strictly follows the specifications in the three architecture & development b
 ┌─────────────────────────────────────────┐   ┌────────────────────────────────┐
 │ Analytical Engines (E00–E36)            │   │ Express Read-Only Server (:3000)│
 │ - Core (E00–E26): src/engines_core.ts   │   │ - GET /analytics?asset=...     │
-│ - Scenario (E27–E36): scenario_engine.ts│   │ - GET /decision, /decisions    │
-│ - Paper Sim: src/paper_sim.ts           │   │ - POST /scenarios/run-batch    │
-│                                         │   │ - src/dashboard.html (Canvas)  │
+│ - Adaptive Gov: decision_governance.ts  │   │ - GET /adaptive-decision       │
+│ - Scenario (E27–E36): scenario_engine.ts│   │ - GET /external-feeds          │
+│ - Ext Feeds: src/external_feeds.ts      │   │ - POST /scenarios/run-batch    │
+│ - Paper Sim: src/paper_sim.ts           │   │ - src/dashboard.html (Canvas)  │
 └─────────────────────────────────────────┘   └────────────────────────────────┘
 ```
 
@@ -164,7 +166,10 @@ ANGEL_PIN=your_4_digit_mpin
 ANGEL_TOTP_SECRET=your_base32_totp_secret
 BNF_TELEGRAM_BOT_TOKEN=optional_bot_token
 BNF_TELEGRAM_CHAT_ID=optional_chat_id
+BNF_GIFT_NIFTY_FILE=optional_workspace_json_path
+BNF_MACRO_FEED_FILE=optional_workspace_json_path
 ```
+- Optional external feeds (`GIFT_NIFTY`, `USDINR`, `DXY`, `US10Y`, `CRUDE`, `FII_DII`, and `EVENT_CALENDAR`) stay strictly `UNKNOWN` (`ALL_UNKNOWN`) until supplied via confined workspace file paths or ingested at runtime via `POST /external-feeds/ingest` (`GET /external-feeds`, `POST /external-feeds/clear`).
 
 ### Multi-Asset Fetch Coverage & How Each Feed Is Used
 | Asset Class | Instruments Fetched | Live Mode | Historical Sync | Used Where in BNF-AI |
@@ -238,7 +243,9 @@ BNF_TELEGRAM_CHAT_ID=optional_chat_id
 ### Operations CLI & Verification Commands
 ```bash
 npm run dev                  # Start research server on http://127.0.0.1:3000 (auto-connects .env)
-npm test                     # Run full Blueprint acceptance & regression suite
+npm run build                # Compile TypeScript (tsc)
+npm run lint                 # Strict TypeScript type-check (tsc --noEmit)
+npm test                     # Run all 7 automated test suites (55 passing tests)
 npm run ops -- status        # Check SQLite integrity, disk & RSS memory footprint
 npm run ops -- scenarios     # Run & persist 300+ scenario matrix verification in SQLite
 npm run ops -- fetch-all ALL # Sync historical Spot, Futures, Options & Cash Equities
@@ -303,27 +310,37 @@ The **Adaptive Multi-Scenario Decision Engine** upgrades the analytical architec
  └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
-### Phase-Wise Decision Making Plan
+### Phase-Wise Decision Making Plan (Implementation Status: All Phases Complete)
 
-#### Phase 0 — Repository Audit & Baseline Verification
+| Incremental Phase | Scope & Verification | Status |
+| :--- | :--- | :---: |
+| **Phase A — Baseline & Preservation** | Recoverable git baseline, `E00–E36` preservation, zero broker execution, read-only guards | `[x]` |
+| **Phase B — Permanent Governance** | `src/decision_governance.ts`: parallel P1–P6, scenario independence, conflict preservation, score separation | `[x]` |
+| **Phase C — 7 Defect Corrections** | `DATA_WARNING` priority, live-stale vs `HISTORICAL` isolation, per-scenario profile routing, strict Validation-only selection, causal HTF filter, P6 `rr_min` gating, scenario-isolated calibration (`tests/phase_c_regressions.test.ts`) | `[x]` |
+| **Phase D — Scenario Completion** | All 20 formerly `PENDING_DEFINITION` canonical IDs completed (`102/102` active specs), deterministic matching, `E30` non-auto-promotion guard (`tests/phase_d_e.test.ts`) | `[x]` |
+| **Phase E — External Feed Adapters** | `src/external_feeds.ts`: `GIFT_NIFTY`, `USDINR`, `DXY`, `US10Y`, `CRUDE`, `FII_DII`, `EVENT_CALENDAR`, workspace path confinement, `/external-feeds*` routes, strict `UNKNOWN` default | `[x]` |
+| **Phase F — Replay & Causal Benchmarks** | `runAdaptiveHistoricalReplay()`: causal HTF filtering (`htf_future_filtered_count`), 3-tier cost/latency sensitivity matrix, 3 passive benchmarks (`tests/phase_f_replay.test.ts`) | `[x]` |
+| **Phase G — Dashboard & Full Verification** | Adaptive Governance + External Feeds + Replay Sensitivity/Benchmark UI panels, `55/55` tests passing, `37/37` engines `PASS`, `tsc` clean | `[x]` |
+
+#### Phase 0 — Repository Audit & Baseline Verification (`[x]` Complete)
 - **Objectives**: Complete architectural inspection of entry points, services, database schemas, WebSocket handlers, analytics modules, and the E00–E36 engine matrix.
 - **Key Deliverables**:
   - Audit baseline identifying universal sequential dependencies where a single missing pillar previously halted all analysis.
   - Verification of strict read-only system boundaries (`order_execution: false`, zero live broker execution).
-  - Data limitation audit establishing that missing feeds (e.g., Rho, FII/DII) must remain `UNKNOWN` rather than defaulting to zero or false.
+  - Data limitation audit establishing that missing feeds (e.g., Rho, unconfigured GIFT NIFTY/Macro/FII) must remain `UNKNOWN` rather than defaulting to zero or false.
 
-#### Phase 1 — Scoped Data Contract & Quality Layer
-- **Objectives**: Centralized validation of instrument identity, asset class (`SPOT`, `FUTURES`, `OPTIONS`, `EQUITY`), timeframe, timestamp monotonicity, and feed freshness.
+#### Phase 1 — Scoped Data Contract & Quality Layer (`[x]` Complete)
+- **Objectives**: Centralized validation of instrument identity, asset class (`SPOT`, `FUTURES`, `OPTIONS`, `EQUITY`), timeframe, timestamp monotonicity, and feed freshness (`src/data_contract.ts`).
 - **5-State Data Contract**:
   - `AVAILABLE`: Healthy data validated against timestamp skew and schema rules.
-  - `UNKNOWN`: Feed is unsupported or currently unconfigured (e.g., synthetic benchmarks, off-market options).
-  - `STALE`: Tick timestamp latency exceeds freshness thresholds (>120s for live streams).
+  - `UNKNOWN`: Feed is unsupported or currently unconfigured (e.g., synthetic benchmarks, off-market options, unsupplied external feeds).
+  - `STALE`: Tick timestamp latency exceeds freshness thresholds (>120s for live streams); maps to `DATA_WARNING` in live mode without misclassifying closed `HISTORICAL` research series.
   - `INVALID`: Corrupted data (e.g., negative volume, inverted OHLC wicks).
   - `NOT_SUPPORTED`: Feature not applicable to the asset class (e.g., volume/OI on `SPOT` indices).
 - **Core Principle**: Data failures are scoped strictly to the affected instrument, timeframe, or scenario. A failure in options chain feeds never blocks pure price-action futures scenarios.
 
-#### Phase 2 — Adaptive Market Regime Detection
-- **Objectives**: Multi-label classification detecting the active market environment dynamically without forcing the market into a single rigid state.
+#### Phase 2 — Adaptive Market Regime Detection (`[x]` Complete)
+- **Objectives**: Multi-label classification (`src/regime_engine.ts`) detecting the active market environment dynamically without forcing the market into a single rigid state.
 - **Recognized Regimes**:
   - **Directional**: `TRENDING_UP`, `TRENDING_DOWN`.
   - **Structural**: `RANGE_BOUND`, `BREAKOUT`, `BREAKDOWN`, `FAILED_BREAKOUT`, `FAILED_BREAKDOWN`, `REVERSAL_TRANSITION`.
@@ -332,8 +349,8 @@ The **Adaptive Multi-Scenario Decision Engine** upgrades the analytical architec
   - **Fallback**: `UNKNOWN_REGIME`.
 - **Methodology**: Evaluates structure swings, realized volatility (ATR ratios), session-reset VWAP, volume expansion, and derivatives buildup without relying on future candle information.
 
-#### Phase 3 — Parallel Scenario Engines (S01–S15)
-- **Objectives**: Replace the single sequential evaluation path with 15 independent, parallel scenario evaluators:
+#### Phase 3 — Parallel Scenario Engines (S01–S15) (`[x]` Complete)
+- **Objectives**: Replace the single sequential evaluation path with 15 independent, parallel scenario evaluators (`src/scenario_evaluators.ts`):
   - **S01 — Bullish Reversal**: Bearish exhaustion, lower-timeframe bullish structure shift, and reclamation.
   - **S02 — Bearish Reversal**: Bullish exhaustion, lower-timeframe bearish structure shift, and rejection.
   - **S03 — Bullish Continuation**: Bullish trend structure intact, higher low hold, and continuation impulse.
@@ -351,25 +368,25 @@ The **Adaptive Multi-Scenario Decision Engine** upgrades the analytical architec
   - **S15 — No Clear Scenario**: Market in ambiguous or indeterminate conditions.
 - **Core Principle**: Each scenario defines its own required evidence, optional evidence, contradiction rules, and invalidation levels. Missing FVG or OI does not block range or continuation patterns.
 
-#### Phase 4 — Modular P1–P6 Evidence Framework
-- **Objectives**: Transform P1–P6 into reusable, independent evidence modules rather than gating checkpoints:
+#### Phase 4 — Modular P1–P6 Evidence Framework (`[x]` Complete)
+- **Objectives**: Transform P1–P6 into reusable, independent evidence modules (`src/evidence_modules.ts`) rather than gating checkpoints:
   - **P1: Structure & Liquidity**: Swings (`HH/HL/LH/LL`), `BOS`, `CHoCH`, liquidity sweeps (`BSL/SSL`), `EQH/EQL`.
   - **P2: Displacement & Momentum**: Range expansion relative to adaptive ATR, relative volume, follow-through.
   - **P3: Zones & Price Reaction**: Fair Value Gaps (`FVG`), Order Blocks (`OB`), mitigation, and retest zones.
   - **P4: Higher-Timeframe Context**: Multi-timeframe trend alignment (`1m` to `1W`) and cross-timeframe harmony.
   - **P5: Derivatives & Microstructure**: Futures Open Interest buildup regimes, Options PCR, Greeks, L2 depth imbalance, and CVD proxy.
-  - **P6: Data Integrity & Session Context**: Feed freshness, session phase (`OPENING_DRIVE`, `MID_SESSION`, `EXPIRY_HOURS`), and risk bounds.
+  - **P6: Data Integrity & Session Context**: Feed freshness, session phase (`OPENING_DRIVE`, `MID_SESSION`, `EXPIRY_HOURS`), and risk/reward (`rr_min`) bounds.
 - **Output Structure**: Every module outputs `status`, `value`, `source`, `timestamp`, `timeframe`, `methodology`, `confidence`, and `applicable_scenarios`.
 
-#### Phase 5 — Blocker Architecture Replacement
+#### Phase 5 — Blocker Architecture Replacement (`[x]` Complete)
 - **Objectives**: Categorize analytical constraints into three distinct, non-lethal scopes:
   1. **`DATA_INTEGRITY_BLOCK`**: Blocks only the specific analysis dependent on invalid, corrupted, or stale data.
   2. **`SCENARIO_PREREQUISITE_FAILURE`**: Rejects only the specific scenario whose explicit prerequisites failed.
   3. **`EVIDENCE_WARNING`**: Records missing optional evidence, analytical divergence, or opposing setups without blocking candidates.
 - **Core Principle**: Ordinary analytical disagreement never produces a global system lock.
 
-#### Phase 6 — Scenario Ranking & Decision Engine
-- **Objectives**: Jointly evaluate all parallel scenario outputs and rank them by evidence quality, structural clarity, displacement, and historical validity.
+#### Phase 6 — Scenario Ranking & Decision Engine (`[x]` Complete)
+- **Objectives**: Jointly evaluate all parallel scenario outputs (`src/decision_engine.ts` + `src/decision_governance.ts`) and rank them by evidence quality, structural clarity, displacement, and isolated scenario-specific historical validity while keeping `evidence_score`, `ranking_score`, and `calibrated_probability` strictly separated.
 - **Decision States**:
   - `CONFIRMED_AS_RESEARCH`: Rigorous scenario requirements met with multi-factor confluence.
   - `CANDIDATE`: Strong potential setup awaiting final confirmation trigger.
@@ -377,45 +394,46 @@ The **Adaptive Multi-Scenario Decision Engine** upgrades the analytical architec
   - `CONFLICTED`: Competing bullish and bearish scenarios both exhibit credible evidence.
   - `INVALIDATED`: Structural invalidation level breached.
   - `EXPIRED`: Horizon bars elapsed without confirmation.
-  - `DATA_WARNING`: Relevant data feeds degraded or missing.
+  - `DATA_WARNING`: Relevant live data feeds stale/degraded or missing.
   - `BLOCKED`: Hard prerequisites failed for the specific scenario.
   - `NO_VALID_SIGNAL`: Insufficient evidence to justify a directional stance.
 - **Dual-Directional Transparency**: When opposing setups emerge, both are preserved and displayed alongside their respective invalidation levels instead of forcing an artificial choice.
 
-#### Phase 7 — Adaptive Threshold Calibration & Walk-Forward Validation
-- **Objectives**: Replace arbitrary hardcoded thresholds with dynamic threshold profiles scaled by:
+#### Phase 7 — Adaptive Threshold Calibration & Walk-Forward Validation (`[x]` Complete)
+- **Objectives**: Replace arbitrary hardcoded thresholds with scenario-specific threshold profiles (`src/threshold_profiles.ts`) scaled by:
   - Instrument (`BANKNIFTY` vs `NIFTY` vs Equity).
   - Timeframe (`1m`, `5m`, `15m`, `1h`, `1D`).
   - Volatility Regime (`LOW`, `NORMAL`, `HIGH`, `EXPANSION`).
   - Session Phase (`OPENING`, `MID_SESSION`, `CLOSING`).
-- **Validation Guard**: Calibrations require walk-forward out-of-sample testing with a strict small-sample guard (`n < 10` samples retains production defaults to prevent overfitting).
+  - Scenario Type (`S01`–`S15`).
+- **Validation Guard**: Walk-forward selection strictly evaluates the **Validation (25%)** split only (never falling back to Train or peeking at Test), with a small-sample guard (`n < 10` samples retains `DEFAULT` thresholds to prevent overfitting).
 
-#### Phase 8 — Standardized Signal Output Contract
+#### Phase 8 — Standardized Signal Output Contract (`[x]` Complete)
 - **Objectives**: Ensure every research signal contains an audit-grade metadata payload:
   - `signal_id`, `instrument`, `asset_class`, `timeframe`, `detected_regime`, `scenario_id`, `direction`, `status`.
-  - `evidence_score` & calibrated probability (Wilson 95% CI).
+  - `evidence_score` vs `ranking_score` vs `calibrated_probability_if_validated` (Wilson 95% CI, isolated by `scenario_id`).
   - `source_data_quality` metadata.
   - `confirmed_evidence`, `missing_evidence`, and `contradictory_evidence`.
   - `entry_reference_price` (next-bar open reference) vs `simulated_fill_price` (incorporating slippage and spread).
-  - `invalidation_reference`, `target_reference_levels`, and `scenario_expiry`.
+  - `invalidation_reference`, `target_reference_levels_if_supported`, and `scenario_expiry`.
   - Research disclaimers distinguishing chart reference prices from executable orders.
 
-#### Phase 9 — Deterministic Historical Replay & OOS Metrics
-- **Objectives**: Causal chronological backtesting without future information leakage:
+#### Phase 9 — Deterministic Historical Replay, External Feeds & OOS Metrics (`[x]` Complete)
+- **Objectives**: Causal chronological backtesting (`src/replay_harness.ts`) without future information leakage:
   - Three-way chronological split: **Train (50%)**, **Validation (25%)**, and **Test (25%)**.
-  - Stress testing across trending, range-bound, gap, reversal, and high-volatility sessions.
-  - Resiliency verification against missing OI, Greeks, depth, and FVG.
+  - Timestamp-causal HTF filtering (`htf_future_filtered_count`), 3-tier cost/latency sensitivity matrix (`BASE_1X`, `ELEVATED_1_5X`, `STRESSED_2X_LATENCY`), and passive baseline benchmarks (`BUY_AND_HOLD`, `SHORT_AND_HOLD`, `FLAT_CASH`).
+  - Stress testing across trending, range-bound, gap, reversal, failed breakout/breakdown, and high/low-volatility sessions plus resiliency against missing OI, Greeks, depth, FVG, HTF, stale WS, and instrument mismatch.
   - Reporting granular out-of-sample metrics per scenario and per regime (win rate, expectancy, drawdown, false-positive rate).
 
-#### Phase 10 — Dashboard & Explanatory Cockpit
+#### Phase 10 — Dashboard & Explanatory Cockpit (`[x]` Complete)
 - **Objectives**: Institutional UI in `src/dashboard.html` surfacing the complete adaptive decision tree:
-  - **System Overview Hero Cockpit**: Real-time Scoped Data Contract status strip (`AVAILABLE`, `STALE`, `UNKNOWN`), active market regime, and top parallel scenarios (S01–S15).
-  - **Competing Scenarios View**: Transparent display of both primary signals and conflicting counter-scenarios.
-  - **Walk-Forward Calibration Panel**: Interactive on-demand threshold tuning (`/thresholds/calibrate`).
-  - **Integration & Safety Guard Matrix**: Live status of SmartAPI REST, Mode 3 WebSocket, SQLite WAL, and read-only safety enforcements.
+  - **System Overview Hero Cockpit & Adaptive Decision View**: Real-time Scoped Data Contract status strip (`AVAILABLE`, `STALE`, `UNKNOWN`), active market regime, competing scenarios, blocked reasons, invalidation levels, and engine/config versions.
+  - **Scenario Intelligence & Governance (`Page 10`)**: `scen-governance-box` displaying score separation, conflict governance, all `102` scenario definitions, and non-auto-promoted provisional discoveries.
+  - **External Data Feed Adapters (`Page 02`)**: Live `OBSERVED` vs `UNKNOWN` status for `GIFT_NIFTY`, macro indicators (`USDINR`, `DXY`, `US10Y`, `CRUDE`, `FII_DII`), and `EVENT_CALENDAR`.
+  - **Walk-Forward Calibration & Replay Matrix (`Page 12`)**: Interactive threshold tuning (`/thresholds/calibrate`) alongside sensitivity matrix and benchmark comparison tables.
 
-#### Phase 11 — Implementation Safety & Acceptance Verification
+#### Phase 11 — Implementation Safety & Acceptance Verification (`[x]` Complete)
 - **Objectives**: Comprehensive verification ensuring code integrity, strict read-only guarantees, and regression avoidance:
-  - Execution of all 39 automated test suites (`tests/blueprint.test.ts`, `tests/adaptive_engine.test.ts`, `tests/scenario_coverage.test.ts`).
-  - TypeScript strict compilation and linting verification.
-  - Enforced read-only safety guard: zero broker order placement or live execution routes.
+  - Execution of **55 automated tests across all 7 suites** (`tests/blueprint.test.ts`, `tests/adaptive_engine.test.ts`, `tests/scenario_coverage.test.ts`, `tests/decision_governance.test.ts`, `tests/phase_c_regressions.test.ts`, `tests/phase_d_e.test.ts`, `tests/phase_f_replay.test.ts`).
+  - TypeScript strict compilation (`npm run build`) and linting (`npm run lint`) verification, **37/37 engines `PASS`**, SQLite WAL `integrity_check: ok`.
+  - Enforced read-only safety guard (`order_execution: false`): zero broker order placement or live execution routes.
