@@ -28,6 +28,7 @@ import {
   computeDevelopingPocSeries,
   computeGapClassification,
   computeConstituentBreadth,
+  evaluateOrderFlowExtras,
 } from "../src/engines_core.js";
 import {
   SCENARIO_CATALOGUE,
@@ -1366,5 +1367,191 @@ test("Layer 12: EQUITY isolation, E05 multi-level depth diffs, E10 dev-POC & gap
   assert.equal(updatedCfg.swing_lookback, 4);
   updateResearchConfig({ swing_lookback: prevCfg.swing_lookback, version: prevCfg.version });
 });
+
+test("Layer 13: Intraday SL/target bounds, active lot sizing, trailing SL tracking, Options/Equity setups, Lee-Ready DERIVED flow, and Spot ticks", () => {
+  const prevActiveSignals = [...store.activeSignals];
+  const prevLiveLatest = [...store.liveLatest];
+  const prevLiveSeries = [...store.liveSeries];
+  const prevBnfHist = store.mtfHistory["BANKNIFTY-SPOT"] ? { ...store.mtfHistory["BANKNIFTY-SPOT"] } : undefined;
+  const prevHdfcHist = store.mtfHistory["HDFCBANK-EQ"] ? { ...store.mtfHistory["HDFCBANK-EQ"] } : undefined;
+
+  try {
+    // 1. Default lot sizing must be enabled (never DISABLED_SETTINGS_INCOMPLETE)
+    assert.equal(store.riskSettings.quantity_sizing, "ENABLED");
+    assert.ok((store.riskSettings.capital || 0) >= 100000);
+    assert.ok((store.riskSettings.risk_percent || 0) > 0);
+
+    // 2. Lee-Ready Quote+Tick DERIVED classification vs bar-only PROXY fallback
+    const futBars = makeBars(40, 52000);
+    const vwapSeries = futBars.map((b, i) => ({
+      time: b.timestamp,
+      price: b.close,
+      vwap: b.close - 5,
+      cvd: 100 * (i + 1),
+      volume: Number(b.volume || 1000),
+    }));
+    const barOnlyFlow = evaluateOrderFlowExtras({
+      futBars,
+      latestDepth: null,
+      vwapSeries,
+    });
+    assert.equal(barOnlyFlow.trade_side_method, "PROXY");
+
+    const quoteTicks: RawRow[] = [
+      { instrument: "BANKNIFTY-FUT", asset_class: "FUTURES", timestamp: "2026-12-15T04:00:01Z", close: 52010, trade_price: 52010, bid: 52005, ask: 52010, volume: 300 },
+      { instrument: "BANKNIFTY-FUT", asset_class: "FUTURES", timestamp: "2026-12-15T04:00:02Z", close: 52012, trade_price: 52012, bid: 52006, ask: 52012, volume: 450 },
+      { instrument: "BANKNIFTY-FUT", asset_class: "FUTURES", timestamp: "2026-12-15T04:00:03Z", close: 52004, trade_price: 52004, bid: 52004, ask: 52010, volume: 120 },
+      { instrument: "BANKNIFTY-FUT", asset_class: "FUTURES", timestamp: "2026-12-15T04:00:04Z", close: 52015, trade_price: 52015, bid: 52010, ask: 52015, volume: 600 },
+    ];
+    const derivedFlow = evaluateOrderFlowExtras({
+      futBars,
+      latestDepth: null,
+      vwapSeries,
+      liveQuoteTicks: quoteTicks,
+    });
+    assert.equal(derivedFlow.trade_side_method, "DERIVED");
+    assert.equal(derivedFlow.derived_buy_vol, 1350);
+    assert.equal(derivedFlow.derived_sell_vol, 120);
+    assert.equal(derivedFlow.derived_cvd, 1230);
+
+    // 3. Anti-spam lock + T1/T2 trailing SL + SL_TRAILED_PROFIT + SL_HIT state machine
+    store.activeSignals = [
+      {
+        signal_id: "SIG-TRAIL-WIN",
+        underlying: "BANKNIFTY",
+        asset_class: "FUTURES",
+        instrument: "BANKNIFTY-FUT-TEST",
+        direction: "BULLISH",
+        timeframe: "5m",
+        signal_time: new Date().toISOString(),
+        entry: 52000,
+        stop_loss: 51920,
+        initial_stop_loss: 51920,
+        targets: [52120, 52160, 52200],
+        risk_points: 80,
+        reward_ratio: 1.5,
+        zone: "BULL FVG",
+        depth_status: "OBSERVED",
+        state: "ACTIVE",
+        outcome: "PENDING",
+        telegram_status: "SENT",
+        rationale: "Test bullish trailing SL",
+      },
+    ];
+    assert.equal(store.hasOpenSignal("BANKNIFTY-FUT-TEST", "BANKNIFTY", "FUTURES"), true);
+
+    // Tick hits T1 (52125): must emit TARGET_1_HIT, stay open, trail SL to entry (52000)
+    store.liveLatest = [
+      {
+        asset_class: "FUTURES",
+        instrument: "BANKNIFTY-FUT-TEST",
+        source: "TEST",
+        interval: "Tick",
+        timestamp: new Date().toISOString(),
+        last_price: 52125,
+      },
+    ];
+    const t1Evs = store.evaluateSignalsOnTick();
+    assert.equal(t1Evs.length, 1);
+    assert.equal(t1Evs[0].event, "TARGET_1_HIT");
+    assert.equal(store.activeSignals[0].state, "TARGET_1_HIT");
+    assert.equal(store.activeSignals[0].outcome, "PENDING");
+    assert.equal(store.activeSignals[0].stop_loss, 52000);
+
+    // Tick hits T2 (52165): must emit TARGET_2_HIT, stay open, trail SL to T1 (52120)
+    store.liveLatest[0].last_price = 52165;
+    const t2Evs = store.evaluateSignalsOnTick();
+    assert.equal(t2Evs.length, 1);
+    assert.equal(t2Evs[0].event, "TARGET_2_HIT");
+    assert.equal(store.activeSignals[0].state, "TARGET_2_HIT");
+    assert.equal(store.activeSignals[0].stop_loss, 52120);
+
+    // Tick pulls back to trailed SL (52115): must emit SL_TRAILED_PROFIT and close as TARGET_HIT (+115)
+    store.liveLatest[0].last_price = 52115;
+    const trailClose = store.evaluateSignalsOnTick();
+    assert.equal(trailClose.length, 1);
+    assert.equal(trailClose[0].event, "SL_TRAILED_PROFIT");
+    assert.equal(store.activeSignals[0].outcome, "TARGET_HIT");
+    assert.equal(store.activeSignals[0].pnl_points, 115);
+    assert.equal(store.hasOpenSignal("BANKNIFTY-FUT-TEST", "BANKNIFTY", "FUTURES"), false);
+    assert.equal(store.inSignalCooldown("BANKNIFTY-FUT-TEST", 15 * 60_000, "BANKNIFTY", "FUTURES"), true);
+
+    // 4. Intraday Spot+Futures chart merging & getTickSeries
+    const nowIso = new Date().toISOString();
+    store.liveSeries.push({
+      id: "live:ws:SPOT:BANKNIFTY-SPOT",
+      asset_class: "SPOT",
+      instrument: "BANKNIFTY-SPOT",
+      source: "TEST_WS",
+      evidence: "BROKER_OBSERVED",
+      interval: "Tick-by-tick stream",
+      points: [
+        { instrument: "BANKNIFTY-SPOT", asset_class: "SPOT", underlying: "BANKNIFTY", timestamp: nowIso, open: 52100, high: 52100, low: 52100, close: 52100, volume: null },
+        { instrument: "BANKNIFTY-SPOT", asset_class: "SPOT", underlying: "BANKNIFTY", timestamp: new Date(Date.now() + 1000).toISOString(), open: 52105, high: 52105, low: 52105, close: 52105, volume: null },
+      ],
+    });
+    const tickRes = store.getTickSeries("BANKNIFTY", "SPOT", undefined, 50);
+    assert.equal(tickRes.instrument, "BANKNIFTY-SPOT");
+    assert.ok(tickRes.ticks.length >= 2);
+
+    // 5. Intraday SL bounds on BANKNIFTY compileTradeDecision even with wide prior bars
+    const wideBars = makeBars(90, 52000, (i) => {
+      if (i === 15) return { open: 53000, high: 53200, low: 51900, close: 52100 }; // extreme 1300-pt old bar
+      return { open: 52100, high: 52140, low: 52060, close: 52110, volume: 1200 };
+    });
+    store.mtfHistory["BANKNIFTY-SPOT"] = { "5m": wideBars };
+    const dec = store.compileTradeDecision("BANKNIFTY");
+    if (dec.trade_plan.risk_points != null) {
+      assert.ok(dec.trade_plan.risk_points <= 180, `Expected intraday risk <= 180 pts, got ${dec.trade_plan.risk_points}`);
+      assert.ok((dec.trade_plan.reward_ratio ?? 0) >= 1.5);
+    }
+
+    // 6. Cash Equities (EQUITY *-EQ only) scenarios & signals
+    const eqBars = makeBars(50, 1750, (i) => {
+      if (i === 48) return { open: 1748, high: 1756, low: 1742, close: 1755, volume: 8000 };
+      if (i === 49) return { open: 1755, high: 1768, low: 1754, close: 1766, volume: 12000 };
+      return { open: 1745 + i * 0.2, high: 1748 + i * 0.2, low: 1742 + i * 0.2, close: 1746 + i * 0.2, volume: 5000 };
+    });
+    store.mtfHistory["HDFCBANK-EQ"] = { "5m": eqBars, "1D": eqBars.slice(-20) };
+    const stocksRep = store.getConstituentStocksReport();
+    const hdfc = stocksRep.stocks.find((s) => s.instrument === "HDFCBANK-EQ");
+    assert.ok(hdfc);
+    assert.ok(hdfc.atr_5m != null && hdfc.atr_5m > 0);
+    assert.ok(hdfc.active_scenario !== null);
+
+    // 7. Scenario completeness on invalidated/contradicted candidates must be > 0%
+    const scenTest = matchScenariosAndCompete({
+      underlying: "BANKNIFTY",
+      timeframe: "5m",
+      nowIso,
+      htfTrend: "BULLISH",
+      quality: evaluateQualityGate({ rows: futBars.slice(-20), lastQuoteIso: nowIso, lastDepthIso: null, hasGreeks: false }),
+      sweeps: [{ time: nowIso, event: "SSL_SWEEP", direction: "BULLISH", level: 51950, state: "FAILED" }],
+      breaks: [{ time: nowIso, event: "BEARISH_CHOCH", reference: 51900, price: 51890 }],
+      zones: [{ time: nowIso, zone_type: "BEARISH_FVG", lower: 52050, upper: 52100, status: "ACTIVE" }],
+      displacements: [{ ratio: 1.8, dir: -1, is_displacement: true }],
+      lastPrice: 51960,
+      hasDepth: false,
+      hasGreeks: false,
+      oiPcr: 0.85,
+      cvdSlope: -200,
+      rangePosPct: 30,
+      attributions: [],
+      tradeSideMethod: "PROXY",
+    });
+    const invCand = scenTest.candidates.find((c) => c.lifecycle_state === "INVALIDATED");
+    assert.ok(invCand, "Expected at least one invalidated scenario candidate in conflicting state");
+    assert.ok(invCand.evidence_completeness > 0, "Invalidated scenario completeness must reflect evaluated evidence (> 0)");
+  } finally {
+    store.activeSignals = prevActiveSignals;
+    store.liveLatest = prevLiveLatest;
+    store.liveSeries = prevLiveSeries;
+    if (prevBnfHist) store.mtfHistory["BANKNIFTY-SPOT"] = prevBnfHist;
+    else delete store.mtfHistory["BANKNIFTY-SPOT"];
+    if (prevHdfcHist) store.mtfHistory["HDFCBANK-EQ"] = prevHdfcHist;
+    else delete store.mtfHistory["HDFCBANK-EQ"];
+  }
+});
+
 
 

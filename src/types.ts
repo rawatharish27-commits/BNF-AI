@@ -181,6 +181,7 @@ export interface MultiTimeframeRow {
 export interface SignalRecord {
   signal_id: string;
   underlying: string;
+  asset_class?: "FUTURES" | "OPTIONS" | "EQUITY";
   instrument: string;
   expiry?: string | null;
   direction: "BULLISH" | "BEARISH";
@@ -188,6 +189,8 @@ export interface SignalRecord {
   signal_time: string;
   entry: number;
   stop_loss: number;
+  initial_stop_loss?: number | null;
+  trailing_stop_active?: boolean;
   targets: number[];
   risk_points: number;
   reward_ratio: number;
@@ -724,7 +727,7 @@ export interface FootprintLevelProxy {
   buy_vol_proxy: number;
   sell_vol_proxy: number;
   delta_proxy: number;
-  evidence_class: "PROXY";
+  evidence_class: "PROXY" | "DERIVED";
 }
 
 export interface StackedImbalanceSummary {
@@ -767,6 +770,22 @@ export interface ConstituentStockSnapshot {
   bars_1d_count: number;
   last_bar_time: string | null;
   trend_bias: "BULLISH" | "BEARISH" | "NEUTRAL" | "UNKNOWN";
+  atr_5m?: number | null;
+  active_scenario?: string | null;
+  scenario_state?: string | null;
+  signal_verdict?: "BUY" | "SELL" | "WAIT" | "WATCH" | "UNAVAILABLE";
+  signal_plan?: {
+    direction: "BULLISH" | "BEARISH";
+    entry: number;
+    stop_loss: number;
+    target_1: number;
+    target_2: number;
+    target_3: number;
+    risk_points: number;
+    reward_ratio: number;
+    shares: number;
+    rationale: string;
+  } | null;
   status: "OBSERVED" | "UNKNOWN";
 }
 

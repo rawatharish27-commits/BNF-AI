@@ -515,6 +515,7 @@
             <button class="seg-btn" data-global-sym="NIFTY" type="button">NIFTY</button>
           </div>
           <select id="global-tf-select" class="select select-inline" aria-label="Global Timeframe Selector">
+            <option value="TICK">Tick (Live)</option>
             <option value="1m">1m</option>
             <option value="3m">3m</option>
             <option value="5m" selected>5m</option>
@@ -561,6 +562,7 @@
               <label><input type="checkbox" id="ov-ib" checked /> Initial Balance & OR</label>
               <label><input type="checkbox" id="ov-zones" checked /> FVG & OB Zones</label>
               <label><input type="checkbox" id="ov-swings" checked /> Swings & Breaks</label>
+              <label><input type="checkbox" id="ov-trade" checked /> Trade Plan (Entry / SL / T1–T3)</label>
               <span class="mono" style="margin-left: auto; color: var(--text-secondary);" id="chart-crosshair-info">Hover chart for OHLCV inspection</span>
             </div>
 
@@ -580,15 +582,62 @@
                 <span class="metric-sub" id="cmd-dealing">Range --</span>
               </div>
               <div class="metric-cell">
-                <span class="metric-label">Structural Levels</span>
+                <span class="metric-label">Intraday Trade Levels</span>
                 <span class="metric-val" id="cmd-ref-plan">--</span>
-                <span class="metric-sub">Reference only · No live order execution</span>
+                <span class="metric-sub" id="cmd-ref-sub">Reference only · Read-only tracker</span>
               </div>
               <div class="metric-cell">
                 <span class="metric-label">ATR & Volatility</span>
                 <span class="metric-val" id="cmd-vol">--</span>
                 <span class="metric-sub" id="cmd-em">Daily EM --</span>
               </div>
+            </div>
+          </div>
+
+          <!-- Analytical Multi-Asset Intraday Signals & Setup Tracker -->
+          <div class="panel section-gap">
+            <div class="panel-head">
+              <h2 class="panel-title">Intraday Signals Tracker & Multi-Asset Setups (Futures · Options · Cash Equities)</h2>
+              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                <div class="seg-group" id="sig-filter-group" role="group" aria-label="Filter Signals by Asset">
+                  <button class="seg-btn active" data-sig-asset="ALL" type="button">All</button>
+                  <button class="seg-btn" data-sig-asset="FUTURES" type="button">Futures</button>
+                  <button class="seg-btn" data-sig-asset="OPTIONS" type="button">Options</button>
+                  <button class="seg-btn" data-sig-asset="EQUITY" type="button">Cash Stocks</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="sig-analytics-strip" class="metric-strip"></div>
+
+            <div class="grid-2" style="margin-bottom: 14px;">
+              <div>
+                <div class="field-label">Active Index Options Setup (ATM / ITM CE or PE)</div>
+                <div id="cmd-options-decision" class="divider-list"></div>
+              </div>
+              <div>
+                <div class="field-label">Confirmed NSE Cash Equity Setups (*-EQ)</div>
+                <div id="cmd-equities-decision" class="divider-list"></div>
+              </div>
+            </div>
+
+            <div class="table-wrap" style="max-height: 290px; overflow-y: auto;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Instrument</th>
+                    <th>Asset</th>
+                    <th>Dir</th>
+                    <th class="num-cell">Entry</th>
+                    <th class="num-cell">SL (Trail)</th>
+                    <th class="num-cell">T1 / T2 / T3</th>
+                    <th>State</th>
+                    <th class="num-cell">Exit / PnL</th>
+                    <th>Time</th>
+                  </tr>
+                </thead>
+                <tbody id="cmd-signals-body"></tbody>
+              </table>
             </div>
           </div>
 
@@ -800,7 +849,7 @@
 
             <div class="panel">
               <div class="panel-head">
-                <h2 class="panel-title">Order Flow Proxy & Market Impact (E11 / E13)</h2>
+                <h2 class="panel-title">Order Flow (Lee-Ready / Proxy) & Market Impact (E11 / E13)</h2>
                 <span class="panel-meta" id="fut-flow-method">Method: PROXY</span>
               </div>
               <div id="fut-flow-summary" class="divider-list" style="margin-bottom: 12px;"></div>
@@ -809,9 +858,9 @@
                   <thead>
                     <tr>
                       <th>Price Band</th>
-                      <th class="num-cell">Buy Vol Proxy</th>
-                      <th class="num-cell">Sell Vol Proxy</th>
-                      <th class="num-cell">Delta Proxy</th>
+                      <th class="num-cell">Buy Vol</th>
+                      <th class="num-cell">Sell Vol</th>
+                      <th class="num-cell">Delta</th>
                     </tr>
                   </thead>
                   <tbody id="fut-footprint-body"></tbody>
@@ -914,13 +963,12 @@
                   <tr>
                     <th>Symbol</th>
                     <th>Instrument</th>
-                    <th class="num-cell">BNF Wt%</th>
-                    <th class="num-cell">NIFTY Wt%</th>
+                    <th class="num-cell">BNF / NIFTY Wt%</th>
                     <th class="num-cell">Last Price</th>
                     <th class="num-cell">Day Chg %</th>
-                    <th class="num-cell">5m Bars</th>
-                    <th class="num-cell">1D Bars</th>
-                    <th>Trend Bias</th>
+                    <th class="num-cell">5m ATR</th>
+                    <th>Market Scenario</th>
+                    <th>Cash EQ Signal</th>
                     <th>Action</th>
                   </tr>
                 </thead>
@@ -1208,42 +1256,24 @@
 
         <!-- WORKSPACE 8: CONFIG & OPERATIONS -->
         <section id="ws-ops" class="workspace">
-          <div class="grid-2">
-            <div class="panel">
-              <div class="panel-head">
-                <h2 class="panel-title">Research Parameters (E26 Versioned Config)</h2>
-                <span class="panel-meta mono" id="ops-cfg-hash">Version checking...</span>
-              </div>
-              <div class="form-grid">
-                <div><label class="field-label" for="cfg-swing">Swing Lookback</label><input id="cfg-swing" class="input" type="number" min="2" max="15" /></div>
-                <div><label class="field-label" for="cfg-eqtol">Equal Level Tolerance</label><input id="cfg-eqtol" class="input" type="number" step="0.0001" /></div>
-                <div><label class="field-label" for="cfg-disp">Displacement Multiple</label><input id="cfg-disp" class="input" type="number" step="0.1" /></div>
-                <div><label class="field-label" for="cfg-fvg">FVG Min Gap (pts)</label><input id="cfg-fvg" class="input" type="number" step="0.5" /></div>
-                <div><label class="field-label" for="cfg-ob">OB Min Body (pts)</label><input id="cfg-ob" class="input" type="number" step="0.5" /></div>
-                <div><label class="field-label" for="cfg-sweep">Sweep Follow-up Bars</label><input id="cfg-sweep" class="input" type="number" min="2" max="30" /></div>
-                <div><label class="field-label" for="cfg-skew">Max Stream Skew (sec)</label><input id="cfg-skew" class="input" type="number" min="5" max="600" /></div>
-                <div><label class="field-label" for="cfg-profile">Threshold Profile</label><input id="cfg-profile" class="input" type="text" /></div>
-              </div>
-              <div style="margin-top: 14px; display: flex; justify-content: flex-end;">
-                <button id="btn-save-config" class="btn btn-primary btn-sm" type="button">Save & Version Config</button>
-              </div>
+          <div class="panel">
+            <div class="panel-head">
+              <h2 class="panel-title">Research Parameters (E26 Persistent Versioned Config)</h2>
+              <span class="panel-meta mono" id="ops-cfg-hash">Version checking...</span>
             </div>
-
-            <div class="panel">
-              <div class="panel-head">
-                <h2 class="panel-title">Paper Risk & Sizing Settings</h2>
-                <span class="panel-meta">Never sends broker orders</span>
-              </div>
-              <div class="form-grid">
-                <div><label class="field-label" for="risk-cap">Capital (INR)</label><input id="risk-cap" class="input" type="number" /></div>
-                <div><label class="field-label" for="risk-pct">Max Risk % / Trade</label><input id="risk-pct" class="input" type="number" step="0.1" /></div>
-                <div><label class="field-label" for="risk-atr">ATR Stop Multiplier</label><input id="risk-atr" class="input" type="number" step="0.1" /></div>
-                <div><label class="field-label" for="risk-slip">Slippage / Unit (pts)</label><input id="risk-slip" class="input" type="number" step="0.5" /></div>
-                <div><label class="field-label" for="risk-cost">Est. Cost / Lot (INR)</label><input id="risk-cost" class="input" type="number" step="1" /></div>
-              </div>
-              <div style="margin-top: 14px; display: flex; justify-content: flex-end;">
-                <button id="btn-save-risk" class="btn btn-primary btn-sm" type="button">Save Risk Settings</button>
-              </div>
+            <div class="form-grid">
+              <div><label class="field-label" for="cfg-swing">Swing Lookback</label><input id="cfg-swing" class="input" type="number" min="2" max="15" /></div>
+              <div><label class="field-label" for="cfg-eqtol">Equal Level Tolerance</label><input id="cfg-eqtol" class="input" type="number" step="0.0001" /></div>
+              <div><label class="field-label" for="cfg-disp">Displacement Multiple</label><input id="cfg-disp" class="input" type="number" step="0.1" /></div>
+              <div><label class="field-label" for="cfg-fvg">FVG Min Gap (pts)</label><input id="cfg-fvg" class="input" type="number" step="0.5" /></div>
+              <div><label class="field-label" for="cfg-ob">OB Min Body (pts)</label><input id="cfg-ob" class="input" type="number" step="0.5" /></div>
+              <div><label class="field-label" for="cfg-sweep">Sweep Follow-up Bars</label><input id="cfg-sweep" class="input" type="number" min="2" max="30" /></div>
+              <div><label class="field-label" for="cfg-skew">Max Stream Skew (sec)</label><input id="cfg-skew" class="input" type="number" min="5" max="600" /></div>
+              <div><label class="field-label" for="cfg-profile">Threshold Profile</label><input id="cfg-profile" class="input" type="text" /></div>
+            </div>
+            <div style="margin-top: 14px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+              <span class="tag-muted" style="font-size: 11px;">Saved permanently to SQLite + config/research.json · Auto-refresh never overwrites unsaved edits</span>
+              <button id="btn-save-config" class="btn btn-primary btn-sm" type="button">Save & Version Config</button>
             </div>
           </div>
 
@@ -1299,28 +1329,17 @@
           <div class="grid-2 section-gap">
             <div class="panel">
               <div class="panel-head">
-                <h2 class="panel-title">Engine Catalogue (CORE_E00_E26 vs PROPOSED_E27_E36)</h2>
+                <h2 class="panel-title">Engine Catalogue Status (E00–E36)</h2>
                 <span class="panel-meta" id="ops-quality-state">Quality Gate: --</span>
               </div>
-              <div class="table-wrap" style="max-height: 320px; overflow-y: auto;">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>ID</th>
-                      <th>Engine</th>
-                      <th>Category</th>
-                      <th>Status</th>
-                    </tr>
-                  </thead>
-                  <tbody id="ops-engines-body"></tbody>
-                </table>
-              </div>
+              <div id="ops-engines-summary" class="metric-strip" style="margin-bottom: 8px;"></div>
+              <div id="ops-engines-breakdown" class="divider-list"></div>
             </div>
 
             <div class="panel">
               <div class="panel-head">
                 <h2 class="panel-title">Open Decisions (OD-01–OD-14) & Redacted Logs</h2>
-                <span class="panel-meta">Unresolved items remain explicit</span>
+                <span class="panel-meta">Explicit unresolved research rules & masked secret audit logs</span>
               </div>
               <div id="ops-decisions-list" class="divider-list" style="max-height: 180px; overflow-y: auto; margin-bottom: 12px;"></div>
               <div id="ops-logs-list" class="mono" style="font-size: 11px; color: var(--text-secondary); max-height: 140px; overflow-y: auto; border-top: 1px solid var(--border); padding-top: 8px;"></div>
@@ -1344,8 +1363,13 @@
         chartAsset: "SPOT",
         customInstrument: "",
         candles: [],
+        ticks: [],
+        tickInstrument: "",
         analytics: null,
         decision: null,
+        decisionsAll: null,
+        signalsData: null,
+        signalAssetFilter: "ALL",
         scenarios: null,
         engines: null,
         stocksReport: null,
@@ -1355,7 +1379,10 @@
         activeCondition: null,
         catalogSeries: [],
         alertsPaused: false,
+        streamConnected: false,
       };
+      const dirtyConfigInputs = new Set();
+      const CFG_INPUT_IDS = ["cfg-swing", "cfg-eqtol", "cfg-disp", "cfg-fvg", "cfg-ob", "cfg-sweep", "cfg-skew", "cfg-profile"];
 
       const TAB_TITLES = {
         command: "Command & Chart",
@@ -1448,21 +1475,36 @@
       }
 
       async function refreshCore() {
-        $("tb-active-target").textContent = `${state.underlying} ${state.timeframe}`;
+        const effectiveTf = state.timeframe === "TICK" ? "5m" : state.timeframe;
+        $("tb-active-target").textContent = `${state.underlying} ${state.timeframe === "TICK" ? "Tick (Live)" : state.timeframe}`;
         try {
-          const qs = `underlying=${encodeURIComponent(state.underlying)}&tf=${encodeURIComponent(state.timeframe)}`;
+          const qs = `underlying=${encodeURIComponent(state.underlying)}&tf=${encodeURIComponent(effectiveTf)}`;
           const instQ = state.customInstrument ? `&instrument=${encodeURIComponent(state.customInstrument)}` : "";
-          const [an, dec, mkt, conn, candlesRes, catalogRes] = await Promise.all([
+          const seriesPromise =
+            state.timeframe === "TICK"
+              ? apiGet(`/ticks?underlying=${encodeURIComponent(state.underlying)}&asset=${encodeURIComponent(state.chartAsset)}&limit=240${instQ}`)
+              : apiGet(`/candles?underlying=${encodeURIComponent(state.underlying)}&asset=${encodeURIComponent(state.chartAsset)}&tf=${encodeURIComponent(effectiveTf)}${instQ}`);
+
+          const [an, decsAll, sigs, mkt, conn, seriesRes, catalogRes] = await Promise.all([
             apiGet(`/analytics?${qs}`),
-            apiGet(`/decision?underlying=${encodeURIComponent(state.underlying)}`),
+            apiGet("/decisions"),
+            apiGet("/signals"),
             apiGet("/market"),
             apiGet("/connection"),
-            apiGet(`/candles?underlying=${encodeURIComponent(state.underlying)}&asset=${encodeURIComponent(state.chartAsset)}&tf=${encodeURIComponent(state.timeframe)}${instQ}`),
+            seriesPromise,
             apiGet("/history/catalog"),
           ]);
           state.analytics = an;
-          state.decision = dec;
-          state.candles = candlesRes.candles || [];
+          state.decisionsAll = decsAll;
+          state.decision = decsAll?.[state.underlying] || an.decision || null;
+          state.signalsData = sigs;
+          state.streamConnected = Boolean(conn.worker_running || conn.state === "LIVE_STARTED" || conn.state === "CONNECTED");
+          if (state.timeframe === "TICK") {
+            state.ticks = seriesRes.ticks || [];
+            state.tickInstrument = seriesRes.instrument || "";
+          } else {
+            state.candles = seriesRes.candles || [];
+          }
           state.catalogSeries = catalogRes.series || [];
 
           $("tb-spot").textContent = fmtNum(an.spot_ltp);
@@ -1483,8 +1525,9 @@
 
       async function loadTabData(tab) {
         try {
+          const effectiveTf = state.timeframe === "TICK" ? "5m" : state.timeframe;
           if (tab === "spot") {
-            if (!state.scenarios) state.scenarios = await apiGet(`/scenarios?underlying=${state.underlying}&tf=${state.timeframe}`);
+            if (!state.scenarios) state.scenarios = await apiGet(`/scenarios?underlying=${state.underlying}&tf=${effectiveTf}`);
             renderSpotWorkspace();
           } else if (tab === "futures") {
             renderFuturesWorkspace();
@@ -1495,7 +1538,7 @@
             renderIntermarketWorkspace();
           } else if (tab === "scenarios") {
             const [scen, lib] = await Promise.all([
-              apiGet(`/scenarios?underlying=${state.underlying}&tf=${state.timeframe}`),
+              apiGet(`/scenarios?underlying=${state.underlying}&tf=${effectiveTf}`),
               apiGet("/library/conditions"),
             ]);
             state.scenarios = scen;
@@ -1504,20 +1547,19 @@
           } else if (tab === "strategy") {
             const [runsRes, replayRes] = await Promise.all([
               apiGet("/strategy/runs?limit=50"),
-              apiGet(`/scenarios/replay?underlying=${state.underlying}&tf=${state.timeframe}`),
+              apiGet(`/scenarios/replay?underlying=${state.underlying}&tf=${effectiveTf}`),
             ]);
             state.savedRuns = runsRes.runs || [];
             if (!state.activeBacktest && state.savedRuns.length) {
               state.activeBacktest = state.savedRuns[0].report;
             }
             if (!state.activeBacktest) {
-              state.activeBacktest = await apiGet(`/scenarios/paper-eval?underlying=${state.underlying}&tf=${state.timeframe}&compare=1`);
+              state.activeBacktest = await apiGet(`/scenarios/paper-eval?underlying=${state.underlying}&tf=${effectiveTf}&compare=1`);
             }
             renderStrategyWorkspace(replayRes);
           } else if (tab === "ops") {
-            const [cfg, risk, conn, hist, eng, res, logs, qual, ledger] = await Promise.all([
+            const [cfg, conn, hist, eng, res, logs, qual, ledger] = await Promise.all([
               apiGet("/config"),
-              apiGet("/risk-settings"),
               apiGet("/connection"),
               apiGet("/history"),
               apiGet("/engines"),
@@ -1527,7 +1569,7 @@
               apiGet("/alerts/ledger"),
             ]);
             state.alertsPaused = Boolean(ledger.paused);
-            renderOpsWorkspace({ cfg, risk, conn, hist, eng, res, logs, qual, ledger });
+            renderOpsWorkspace({ cfg, conn, hist, eng, res, logs, qual, ledger });
           }
         } catch (err) {
           showToast(err.message || "Tab data refresh failed.");
@@ -1552,12 +1594,188 @@
         if (prev && seen.has(prev)) sel.value = prev;
       }
 
+      function resolveChartTradePlan() {
+        const allSigs = state.signalsData?.signals || [];
+        const activeSigs = state.signalsData?.active_signals || [];
+        const targetInst =
+          state.timeframe === "TICK"
+            ? (state.tickInstrument || state.customInstrument)
+            : (state.customInstrument || state.candles?.[0]?.instrument || state.analytics?.instrument || "");
+
+        const exactActive =
+          activeSigs.find((s) => targetInst && s.instrument === targetInst) ||
+          (state.chartAsset === "SPOT" || state.chartAsset === "FUTURES"
+            ? activeSigs.find((s) => s.underlying === state.underlying && (s.asset_class === "FUTURES" || !s.asset_class))
+            : null);
+
+        if (exactActive) {
+          return {
+            source: "ACTIVE_SIGNAL",
+            instrument: exactActive.instrument,
+            direction: exactActive.direction,
+            state: exactActive.state,
+            entry: exactActive.entry,
+            stop_loss: exactActive.stop_loss,
+            initial_stop_loss: exactActive.initial_stop_loss ?? exactActive.stop_loss,
+            target_1: exactActive.targets?.[0] ?? null,
+            target_2: exactActive.targets?.[1] ?? null,
+            target_3: exactActive.targets?.[2] ?? null,
+          };
+        }
+
+        const dec = state.decision;
+        const tp = dec?.trade_plan;
+        if (
+          (state.chartAsset === "SPOT" || state.chartAsset === "FUTURES") &&
+          (dec?.verdict === "BUY" || dec?.verdict === "SELL") &&
+          tp?.entry != null &&
+          tp?.stop_loss != null &&
+          tp?.target_1 != null
+        ) {
+          return {
+            source: "CONFIRMED_DECISION",
+            instrument: dec.instrument || `${state.underlying}-FUT`,
+            direction: tp.direction || (dec.verdict === "BUY" ? "BULLISH" : "BEARISH"),
+            state: "CONFIRMED",
+            entry: tp.entry,
+            stop_loss: tp.stop_loss,
+            initial_stop_loss: tp.stop_loss,
+            target_1: tp.target_1,
+            target_2: tp.target_2,
+            target_3: tp.target_3,
+          };
+        }
+
+        const optDec = state.decisionsAll?.OPTIONS?.[state.underlying];
+        if (
+          state.chartAsset === "OPTIONS" &&
+          optDec?.verdict === "BUY" &&
+          optDec?.entry != null &&
+          optDec?.stop_loss != null &&
+          (!targetInst || optDec.instrument === targetInst)
+        ) {
+          return {
+            source: "OPTIONS_DECISION",
+            instrument: optDec.instrument,
+            direction: "BULLISH",
+            state: "CONFIRMED",
+            entry: optDec.entry,
+            stop_loss: optDec.stop_loss,
+            initial_stop_loss: optDec.stop_loss,
+            target_1: optDec.target_1,
+            target_2: optDec.target_2,
+            target_3: optDec.target_3,
+          };
+        }
+
+        if (state.chartAsset === "EQUITY" && targetInst) {
+          const eqMatch = (state.decisionsAll?.EQUITIES || []).find((e) => e.instrument === targetInst && e.signal_plan);
+          if (eqMatch?.signal_plan) {
+            const p = eqMatch.signal_plan;
+            return {
+              source: "EQUITY_DECISION",
+              instrument: eqMatch.instrument,
+              direction: p.direction,
+              state: eqMatch.signal_verdict,
+              entry: p.entry,
+              stop_loss: p.stop_loss,
+              initial_stop_loss: p.stop_loss,
+              target_1: p.target_1,
+              target_2: p.target_2,
+              target_3: p.target_3,
+            };
+          }
+        }
+
+        // Also show latest matching signal from today if requested instrument matches
+        const recentInstSig = targetInst ? [...allSigs].reverse().find((s) => s.instrument === targetInst && s.state === "ACTIVE") : null;
+        if (recentInstSig) {
+          return {
+            source: "SIGNAL",
+            instrument: recentInstSig.instrument,
+            direction: recentInstSig.direction,
+            state: recentInstSig.state,
+            entry: recentInstSig.entry,
+            stop_loss: recentInstSig.stop_loss,
+            initial_stop_loss: recentInstSig.initial_stop_loss ?? recentInstSig.stop_loss,
+            target_1: recentInstSig.targets?.[0] ?? null,
+            target_2: recentInstSig.targets?.[1] ?? null,
+            target_3: recentInstSig.targets?.[2] ?? null,
+          };
+        }
+        return null;
+      }
+
+      function renderSignalsAndDecisionsPanel() {
+        const sigRes = state.signalsData || { active_signals: [], signals: [], analytics: {} };
+        const sa = sigRes.analytics || {};
+        $("sig-analytics-strip").innerHTML = `
+          <div class="metric-cell"><span class="metric-label">Total Signals</span><span class="metric-val">${fmtInt(sa.total_signals || 0)}</span><span class="metric-sub">Active: ${fmtInt(sa.active || 0)}</span></div>
+          <div class="metric-cell"><span class="metric-label">T1 / T2 / T3 Hits</span><span class="metric-val tag-bull">${fmtInt(sa.t1_hits || 0)} / ${fmtInt(sa.t2_hits || 0)} / ${fmtInt(sa.t3_hits || 0)}</span><span class="metric-sub">SL Hits: ${fmtInt(sa.sl_hits || 0)}</span></div>
+          <div class="metric-cell"><span class="metric-label">Win Rate</span><span class="metric-val">${sa.win_rate_pct != null ? `${sa.win_rate_pct}%` : "--"}</span><span class="metric-sub">Closed outcomes</span></div>
+          <div class="metric-cell"><span class="metric-label">Cumulative Net PnL</span><span class="metric-val ${(sa.total_pnl_points || 0) >= 0 ? "tag-bull" : "tag-bear"}">${sa.total_pnl_points != null ? `${sa.total_pnl_points >= 0 ? "+" : ""}${fmtNum(sa.total_pnl_points)} pts` : "--"}</span></div>
+        `;
+
+        const opt = state.decisionsAll?.OPTIONS?.[state.underlying];
+        $("cmd-options-decision").innerHTML = opt
+          ? `<div style="display:flex; justify-content:space-between; gap:10px;">
+               <div>
+                 <strong class="mono">${esc(opt.instrument || `${state.underlying} OPTIONS`)}</strong>
+                 <div style="font-size:11px; color:var(--text-secondary);">${esc(opt.rationale || "")}</div>
+               </div>
+               <div style="text-align:right; white-space:nowrap;">
+                 <span class="${biasClass(opt.verdict)}">${esc(opt.verdict)}</span>
+                 <div class="mono" style="font-size:11px;">${opt.entry != null ? `E ${fmtNum(opt.entry)} · SL ${fmtNum(opt.stop_loss)} · T1 ${fmtNum(opt.target_1)}` : esc(opt.quantity_status || "--")}</div>
+               </div>
+             </div>`
+          : '<div class="tag-muted">Options setup unavailable.</div>';
+
+        const eqList = state.decisionsAll?.EQUITIES || [];
+        $("cmd-equities-decision").innerHTML = eqList.length
+          ? eqList.slice(0, 4).map((e) => `
+              <div style="display:flex; justify-content:space-between; gap:10px; font-size:12px;">
+                <span><strong class="mono">${esc(e.instrument)}</strong> <span class="${biasClass(e.signal_verdict)}">${esc(e.signal_verdict)}</span></span>
+                <span class="mono">E ${fmtNum(e.signal_plan?.entry)} · SL ${fmtNum(e.signal_plan?.stop_loss)} · T1 ${fmtNum(e.signal_plan?.target_1)}</span>
+              </div>
+            `).join("")
+          : '<div class="tag-muted">No confirmed NSE Cash Equity (*-EQ) setups in current window. Check Stocks & Intermarket for live scenarios.</div>';
+
+        const filter = state.signalAssetFilter || "ALL";
+        const rows = (sigRes.signals || [])
+          .filter((r) => filter === "ALL" || (r.asset_class || "FUTURES") === filter)
+          .slice()
+          .reverse()
+          .slice(0, 40);
+
+        $("cmd-signals-body").innerHTML = rows.map((s) => {
+          const ac = s.asset_class || (String(s.instrument || "").endsWith("-EQ") ? "EQUITY" : (String(s.instrument || "").endsWith("CE") || String(s.instrument || "").endsWith("PE")) ? "OPTIONS" : "FUTURES");
+          const tStr = Array.isArray(s.targets) ? s.targets.map((v) => fmtNum(v, 1)).join(" / ") : "--";
+          const trailed = s.initial_stop_loss != null && s.stop_loss !== s.initial_stop_loss ? ` (Trail)` : "";
+          const pnlStr = s.pnl_points != null ? `${s.pnl_points >= 0 ? "+" : ""}${fmtNum(s.pnl_points)}` : "--";
+          return `<tr class="tr-click sig-focus-row" data-inst="${esc(s.instrument)}" data-asset="${esc(ac)}" data-sym="${esc(s.underlying)}">
+            <td class="mono"><strong>${esc(s.instrument)}</strong></td>
+            <td class="tag-muted">${esc(ac)}</td>
+            <td class="${biasClass(s.direction)}">${esc(s.direction === "BULLISH" ? "BUY" : "SELL")}</td>
+            <td class="num-cell">${fmtNum(s.entry)}</td>
+            <td class="num-cell">${fmtNum(s.stop_loss)}${trailed}</td>
+            <td class="num-cell" style="font-size:11px;">${tStr}</td>
+            <td class="${biasClass(s.state)}">${esc(s.state)}</td>
+            <td class="num-cell ${s.pnl_points > 0 ? "tag-bull" : s.pnl_points < 0 ? "tag-bear" : "tag-muted"}">${s.exit_price != null ? `${fmtNum(s.exit_price)} (${pnlStr})` : pnlStr}</td>
+            <td class="mono" style="font-size:11px;">${esc(fmtTime(s.signal_time))}</td>
+          </tr>`;
+        }).join("") || '<tr><td colspan="9" class="tag-muted">No recorded signals yet for selected filter. Active and historical signals will persist in SQLite.</td></tr>';
+      }
+
       function renderCommandWorkspace() {
         const an = state.analytics;
         const dec = state.decision;
         if (!an || !dec) return;
 
-        $("chart-bar-count").textContent = `${state.candles.length} bars · ${state.customInstrument || an.instrument}`;
+        if (state.timeframe === "TICK") {
+          $("chart-bar-count").textContent = `${state.ticks.length} ticks · ${state.tickInstrument || state.customInstrument || an.instrument}`;
+        } else {
+          $("chart-bar-count").textContent = `${state.candles.length} bars · ${state.customInstrument || an.instrument}`;
+        }
         const vEl = $("cmd-verdict");
         vEl.textContent = dec.verdict_label || dec.verdict;
         vEl.className = `metric-val ${biasClass(dec.verdict)}`;
@@ -1569,7 +1787,8 @@
         $("cmd-dealing").textContent = `${an.structure?.premium_discount || "--"} (${an.structure?.position_pct ?? "--"}%)`;
 
         const tp = dec.trade_plan || {};
-        $("cmd-ref-plan").textContent = tp.entry != null ? `Ref ${fmtNum(tp.entry)} · SL ${fmtNum(tp.stop_loss)} · T1 ${fmtNum(tp.target_1)}` : "No structural setup";
+        $("cmd-ref-plan").textContent = tp.entry != null ? `Entry ${fmtNum(tp.entry)} · SL ${fmtNum(tp.stop_loss)} · T1 ${fmtNum(tp.target_1)}` : "No structural setup";
+        $("cmd-ref-sub").textContent = tp.entry != null ? `Risk ${tp.risk_points} pts · R:R 1:${tp.reward_ratio} · ${tp.lots != null ? `${tp.lots} lot(s)` : tp.quantity_status}` : "Reference only · Read-only tracker";
 
         $("cmd-vol").textContent = `${an.volatility?.volatility_regime_state || "UNKNOWN"} · ATR ${fmtNum(an.volatility?.atr)}`;
         $("cmd-em").textContent = an.volatility?.expected_move_daily != null ? `Daily EM ±${fmtNum(an.volatility.expected_move_daily)} pts (${fmtNum(an.volatility.expected_move_pct)}%)` : "Daily EM UNKNOWN";
@@ -1588,7 +1807,8 @@
           </div>
         `).join("");
 
-        apiGet(`/scenarios?underlying=${state.underlying}&tf=${state.timeframe}`).then((sc) => {
+        const effectiveTf = state.timeframe === "TICK" ? "5m" : state.timeframe;
+        apiGet(`/scenarios?underlying=${state.underlying}&tf=${effectiveTf}`).then((sc) => {
           state.scenarios = sc;
           $("cmd-build-priorities").innerHTML = (sc.implementation_priorities || []).map((pr) => `
             <div style="display:flex; justify-content:space-between; gap:12px;">
@@ -1621,13 +1841,50 @@
           </div>
         `).join("");
 
+        renderSignalsAndDecisionsPanel();
         drawMainCandleChart();
+      }
+
+      function drawTradeOverlayLines(ctx, padL, plotW, padT, plotH, minP, maxP, yOf, tradePlan) {
+        if (!tradePlan || !$("ov-trade")?.checked) return;
+        const levels = [
+          { val: tradePlan.entry, label: `ENTRY ${fmtNum(tradePlan.entry, 1)}`, color: "#38BDF8", dash: [5, 3] },
+          {
+            val: tradePlan.stop_loss,
+            label: `${tradePlan.initial_stop_loss != null && tradePlan.stop_loss !== tradePlan.initial_stop_loss ? "TRAIL SL" : "SL"} ${fmtNum(tradePlan.stop_loss, 1)}`,
+            color: "#F43F5E",
+            dash: [4, 3],
+          },
+          { val: tradePlan.target_1, label: `T1 ${fmtNum(tradePlan.target_1, 1)}`, color: "#10B981", dash: [6, 3] },
+          { val: tradePlan.target_2, label: `T2 ${fmtNum(tradePlan.target_2, 1)}`, color: "#34D399", dash: [6, 3] },
+          { val: tradePlan.target_3, label: `T3 ${fmtNum(tradePlan.target_3, 1)}`, color: "#6EE7B7", dash: [6, 3] },
+        ];
+        for (const lv of levels) {
+          if (lv.val == null || lv.val < minP || lv.val > maxP) continue;
+          const y = yOf(lv.val);
+          ctx.save();
+          ctx.setLineDash(lv.dash);
+          ctx.strokeStyle = lv.color;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(padL, y);
+          ctx.lineTo(padL + plotW, y);
+          ctx.stroke();
+          ctx.fillStyle = lv.color;
+          ctx.fillRect(padL + plotW + 2, y - 8, 68, 15);
+          ctx.fillStyle = "#071019";
+          ctx.font = "bold 9px JetBrains Mono, monospace";
+          ctx.fillText(lv.label, padL + plotW + 4, y + 3);
+          ctx.restore();
+        }
+        ctx.fillStyle = tradePlan.direction === "BULLISH" ? "#34D399" : "#FB7185";
+        ctx.font = "bold 11px JetBrains Mono, monospace";
+        ctx.fillText(`${tradePlan.direction === "BULLISH" ? "▲ BUY" : "▼ SELL"} ${tradePlan.instrument} (${tradePlan.state})`, padL + 8, padT + 14);
       }
 
       function drawMainCandleChart() {
         const canvas = $("main-candle-canvas");
         if (!canvas) return;
-        const bars = state.candles.slice(-140);
         const ctx = setupCanvas(canvas, 410);
         const w = canvas.clientWidth;
         const h = 410;
@@ -1635,16 +1892,126 @@
         ctx.fillStyle = "#0B0E14";
         ctx.fillRect(0, 0, w, h);
 
+        const padL = 16, padR = 76, padT = 22, padB = 26;
+        const plotW = Math.max(100, w - padL - padR);
+        const plotH = Math.max(100, h - padT - padB);
+        const tradePlan = resolveChartTradePlan();
+
+        // TICK (LIVE) CHART MODE
+        if (state.timeframe === "TICK") {
+          const ticks = state.ticks.slice(-240);
+          if (!ticks.length) {
+            ctx.fillStyle = "#64748B";
+            ctx.font = "13px DM Sans, sans-serif";
+            ctx.fillText("No tick-by-tick stream recorded yet for this instrument. Connect SmartAPI or wait for live ticks.", 24, 60);
+            canvas._barsRef = null;
+            return;
+          }
+          let minP = Infinity, maxP = -Infinity;
+          for (const t of ticks) {
+            const p = Number(t.price ?? t.close);
+            if (p < minP) minP = p;
+            if (p > maxP) maxP = p;
+            if (t.bid != null && Number(t.bid) < minP) minP = Number(t.bid);
+            if (t.ask != null && Number(t.ask) > maxP) maxP = Number(t.ask);
+          }
+          if (tradePlan && $("ov-trade")?.checked) {
+            for (const lv of [tradePlan.entry, tradePlan.stop_loss, tradePlan.target_1, tradePlan.target_2, tradePlan.target_3]) {
+              if (lv != null && Number.isFinite(lv) && Math.abs(lv - (minP + maxP) / 2) < Math.max(50, (maxP - minP) * 6)) {
+                if (lv < minP) minP = lv;
+                if (lv > maxP) maxP = lv;
+              }
+            }
+          }
+          const padRange = Math.max(0.5, (maxP - minP) * 0.12);
+          minP -= padRange;
+          maxP += padRange;
+          const yOf = (p) => padT + ((maxP - p) / (maxP - minP)) * plotH;
+
+          ctx.strokeStyle = "#18202C";
+          ctx.lineWidth = 1;
+          for (let g = 0; g <= 4; g++) {
+            const y = padT + (g / 4) * plotH;
+            ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + plotW, y); ctx.stroke();
+            const p = maxP - (g / 4) * (maxP - minP);
+            ctx.fillStyle = "#64748B";
+            ctx.font = "11px JetBrains Mono, monospace";
+            ctx.fillText(fmtNum(p, 2), padL + plotW + 6, y + 4);
+          }
+
+          drawTradeOverlayLines(ctx, padL, plotW, padT, plotH, minP, maxP, yOf, tradePlan);
+
+          // Bid/Ask lines if present (Futures/Options)
+          const hasBids = ticks.some((t) => t.bid != null);
+          if (hasBids) {
+            ctx.strokeStyle = "rgba(16, 185, 129, 0.45)";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            let startedB = false;
+            ticks.forEach((t, i) => {
+              if (t.bid == null) return;
+              const x = padL + (i / Math.max(1, ticks.length - 1)) * plotW;
+              const y = yOf(Number(t.bid));
+              if (!startedB) { ctx.moveTo(x, y); startedB = true; } else ctx.lineTo(x, y);
+            });
+            ctx.stroke();
+
+            ctx.strokeStyle = "rgba(244, 63, 94, 0.45)";
+            ctx.beginPath();
+            let startedA = false;
+            ticks.forEach((t, i) => {
+              if (t.ask == null) return;
+              const x = padL + (i / Math.max(1, ticks.length - 1)) * plotW;
+              const y = yOf(Number(t.ask));
+              if (!startedA) { ctx.moveTo(x, y); startedA = true; } else ctx.lineTo(x, y);
+            });
+            ctx.stroke();
+          }
+
+          // Primary LTP Tick curve
+          ctx.strokeStyle = "#38BDF8";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ticks.forEach((t, i) => {
+            const x = padL + (i / Math.max(1, ticks.length - 1)) * plotW;
+            const y = yOf(Number(t.price));
+            if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+
+          const lastTick = ticks[ticks.length - 1];
+          const lx = padL + plotW;
+          const ly = yOf(Number(lastTick.price));
+          ctx.fillStyle = "#38BDF8";
+          ctx.beginPath();
+          ctx.arc(lx, ly, 4, 0, Math.PI * 2);
+          ctx.fill();
+
+          canvas._barsRef = {
+            isTick: true,
+            bars: ticks.map((t) => ({
+              timestamp: t.timestamp,
+              open: t.price,
+              high: t.ask ?? t.price,
+              low: t.bid ?? t.price,
+              close: t.price,
+              volume: t.volume,
+            })),
+            padL,
+            step: plotW / Math.max(1, ticks.length - 1),
+            plotW,
+          };
+          return;
+        }
+
+        const bars = state.candles.slice(-140);
         if (!bars.length) {
           ctx.fillStyle = "#64748B";
           ctx.font = "13px DM Sans, sans-serif";
           ctx.fillText("No candles loaded for this asset & timeframe. Sync history or select another stream.", 24, 60);
+          canvas._barsRef = null;
           return;
         }
-
-        const padL = 16, padR = 72, padT = 18, padB = 26;
-        const plotW = Math.max(100, w - padL - padR);
-        const plotH = Math.max(100, h - padT - padB);
 
         let minP = Infinity, maxP = -Infinity;
         for (const b of bars) {
@@ -1652,6 +2019,16 @@
           const hi = b.high ?? b.close;
           if (lo < minP) minP = lo;
           if (hi > maxP) maxP = hi;
+        }
+        if (tradePlan && $("ov-trade")?.checked) {
+          const mid = (minP + maxP) / 2;
+          const span = Math.max(20, maxP - minP);
+          for (const lv of [tradePlan.entry, tradePlan.stop_loss, tradePlan.target_1, tradePlan.target_2, tradePlan.target_3]) {
+            if (lv != null && Number.isFinite(lv) && Math.abs(lv - mid) <= span * 3.2) {
+              if (lv < minP) minP = lv;
+              if (lv > maxP) maxP = lv;
+            }
+          }
         }
         const padRange = Math.max(1, (maxP - minP) * 0.08);
         minP -= padRange;
@@ -1792,6 +2169,9 @@
             ctx.fillText(sw.type, x - 8, isHigh ? y - 6 : y + 12);
           }
         }
+
+        // Overlay: Confirmed Trade Plan (Entry, SL / Trail SL, T1, T2, T3)
+        drawTradeOverlayLines(ctx, padL, plotW, padT, plotH, minP, maxP, yOf, tradePlan);
 
         canvas._barsRef = { bars, padL, step, plotW };
       }
@@ -2009,10 +2389,12 @@
         }
         $("fut-dom-body").innerHTML = domHtml;
 
-        $("fut-flow-method").textContent = `Method: ${ff.trade_side_method || "PROXY"} · Stacked: ${ff.stacked_imbalance?.state || "DISABLED_MISSING_DEPTH"}`;
+        const effectiveMethod = ff.trade_side_method || "PROXY";
+        const effectiveCvd = ff.derived_cvd != null ? ff.derived_cvd : ff.cvd;
+        $("fut-flow-method").textContent = `Method: ${effectiveMethod} · Stacked: ${ff.stacked_imbalance?.state || "DISABLED_MISSING_DEPTH"}`;
         $("fut-flow-summary").innerHTML = `
-          <div style="display:flex; justify-content:space-between;"><span>Cumulative Volume Delta (CVD Proxy)</span><strong class="mono">${fmtInt(ff.cvd)}</strong></div>
-          <div style="display:flex; justify-content:space-between;"><span>Order Flow Divergence (${esc(ff.order_flow_divergence?.evidence_class || "PROXY")})</span><strong class="${biasClass(ff.order_flow_divergence?.state)}">${esc(ff.order_flow_divergence?.state || "NONE")}</strong></div>
+          <div style="display:flex; justify-content:space-between;"><span>Cumulative Volume Delta (${effectiveMethod === "DERIVED" ? "Lee-Ready Tick DERIVED" : "Bar-Range PROXY"})</span><strong class="mono">${fmtInt(effectiveCvd)}</strong></div>
+          <div style="display:flex; justify-content:space-between;"><span>Order Flow Divergence (${esc(ff.order_flow_divergence?.evidence_class || effectiveMethod)})</span><strong class="${biasClass(ff.order_flow_divergence?.state)}">${esc(ff.order_flow_divergence?.state || "NONE")}</strong></div>
           <div style="font-size:11px; color:var(--text-secondary);">${esc(ff.order_flow_divergence?.detail || "")}</div>
         `;
 
@@ -2023,10 +2405,11 @@
             <td class="num-cell tag-bear">${fmtInt(f.sell_vol_proxy)}</td>
             <td class="num-cell ${f.delta_proxy >= 0 ? "tag-bull" : "tag-bear"}">${fmtInt(f.delta_proxy)}</td>
           </tr>
-        `).join("") || '<tr><td colspan="4" class="tag-muted">No Futures bars available for footprint proxy.</td></tr>';
+        `).join("") || '<tr><td colspan="4" class="tag-muted">No Futures bars available for footprint calculation.</td></tr>';
 
         // E13 Market impact from /analytics or compute descriptive rows
-        apiGet(`/scenarios?underlying=${state.underlying}&tf=${state.timeframe}`).then((sc) => {
+        const effectiveTf = state.timeframe === "TICK" ? "5m" : state.timeframe;
+        apiGet(`/scenarios?underlying=${state.underlying}&tf=${effectiveTf}`).then((sc) => {
           $("fut-impact-body").innerHTML = (sc.market_impact || []).map((m) => `
             <tr>
               <td class="mono">${esc(fmtTime(m.window_start))}</td>
@@ -2099,20 +2482,27 @@
             <div class="metric-cell"><span class="metric-label">NIFTY Weighted Breadth</span><span class="metric-val ${rep.weighted_nifty_score_pct > 0 ? "tag-bull" : rep.weighted_nifty_score_pct < 0 ? "tag-bear" : "tag-muted"}">${rep.weighted_nifty_score_pct != null ? `${rep.weighted_nifty_score_pct}%` : "UNKNOWN"}</span></div>
             <div class="metric-cell"><span class="metric-label">Evidence Label</span><span class="metric-val tag-info">${esc(rep.evidence_class)}</span></div>
           `;
-          $("stk-table-body").innerHTML = (rep.stocks || []).map((s) => `
-            <tr>
+          $("stk-table-body").innerHTML = (rep.stocks || []).map((s) => {
+            const sp = s.signal_plan;
+            const sigHtml = sp
+              ? `<div class="${biasClass(s.signal_verdict)}">${esc(s.signal_verdict)} @ ₹${fmtNum(sp.entry)}</div>
+                 <div class="mono" style="font-size:10px; color:var(--text-secondary);">SL ₹${fmtNum(sp.stop_loss)} · T1 ₹${fmtNum(sp.target_1)} · T2 ₹${fmtNum(sp.target_2)}</div>`
+              : `<span class="${biasClass(s.signal_verdict)}">${esc(s.signal_verdict || s.trend_bias)}</span>`;
+            const scenHtml = s.active_scenario
+              ? `<div style="font-size:11px;">${esc(s.active_scenario)}</div><div class="${biasClass(s.scenario_state)}" style="font-size:10px;">${esc(s.scenario_state || "")}</div>`
+              : `<span class="tag-muted">Sync 5m bars</span>`;
+            return `<tr>
               <td><strong>${esc(s.symbol)}</strong></td>
               <td class="mono">${esc(s.instrument)}</td>
-              <td class="num-cell">${s.starter_weight_bnf_pct}%</td>
-              <td class="num-cell">${s.starter_weight_nifty_pct}%</td>
+              <td class="num-cell">${s.starter_weight_bnf_pct}% / ${s.starter_weight_nifty_pct}%</td>
               <td class="num-cell">${fmtNum(s.last_price)}</td>
               <td class="num-cell ${s.day_change_pct > 0 ? "tag-bull" : s.day_change_pct < 0 ? "tag-bear" : "tag-muted"}">${s.day_change_pct != null ? `${s.day_change_pct > 0 ? "+" : ""}${s.day_change_pct}%` : "--"}</td>
-              <td class="num-cell">${fmtInt(s.bars_5m_count)}</td>
-              <td class="num-cell">${fmtInt(s.bars_1d_count)}</td>
-              <td class="${biasClass(s.trend_bias)}">${esc(s.trend_bias)}</td>
+              <td class="num-cell">${s.atr_5m != null ? fmtNum(s.atr_5m) : "--"}</td>
+              <td>${scenHtml}</td>
+              <td>${sigHtml}</td>
               <td><button class="btn btn-sm inspect-stock-btn" data-inst="${esc(s.instrument)}" type="button">Inspect Chart</button></td>
-            </tr>
-          `).join("");
+            </tr>`;
+          }).join("");
         }
 
         if (an) {
@@ -2308,22 +2698,26 @@
       }
 
       function renderOpsWorkspace(d) {
-        const { cfg, risk, conn, hist, eng, res, logs, qual, ledger } = d;
+        const { cfg, conn, hist, eng, res, logs, qual, ledger } = d;
         $("ops-cfg-hash").textContent = `v${cfg.version} · ${String(cfg.config_hash || "").slice(0, 10)}`;
-        $("cfg-swing").value = cfg.swing_lookback;
-        $("cfg-eqtol").value = cfg.equal_level_tolerance;
-        $("cfg-disp").value = cfg.displacement_range_multiple;
-        $("cfg-fvg").value = cfg.fvg_min_gap;
-        $("cfg-ob").value = cfg.ob_minimum_body;
-        $("cfg-sweep").value = cfg.sweep_followup_bars;
-        $("cfg-skew").value = cfg.max_timestamp_skew_seconds;
-        $("cfg-profile").value = cfg.threshold_profile;
 
-        $("risk-cap").value = risk.capital;
-        $("risk-pct").value = risk.max_risk_per_trade_pct;
-        $("risk-atr").value = risk.stop_atr_multiplier;
-        $("risk-slip").value = risk.slippage_per_unit;
-        $("risk-cost").value = risk.estimated_cost_per_lot;
+        const cfgBindings = [
+          ["cfg-swing", cfg.swing_lookback],
+          ["cfg-eqtol", cfg.equal_level_tolerance],
+          ["cfg-disp", cfg.displacement_range_multiple],
+          ["cfg-fvg", cfg.fvg_min_gap],
+          ["cfg-ob", cfg.ob_minimum_body],
+          ["cfg-sweep", cfg.sweep_followup_bars],
+          ["cfg-skew", cfg.max_timestamp_skew_seconds],
+          ["cfg-profile", cfg.threshold_profile],
+        ];
+        for (const [id, val] of cfgBindings) {
+          const el = $(id);
+          if (!el) continue;
+          if (!dirtyConfigInputs.has(id) && document.activeElement !== el) {
+            el.value = val;
+          }
+        }
 
         $("ops-conn-status").textContent = `${conn.state || "NOT_CONFIGURED"}${conn.client_code_hint ? ` (${conn.client_code_hint})` : ""} · Creds: ${conn.credentials_configured ? "Saved" : "Missing"}`;
         $("ops-hist-status").textContent = `${hist.state || "IDLE"}: ${hist.message || ""}`;
@@ -2337,14 +2731,33 @@
         `;
 
         $("ops-quality-state").textContent = `Quality Gate: ${qual.quality_gate?.overall_state || "--"}`;
-        $("ops-engines-body").innerHTML = (eng.engines || []).map((e) => `
-          <tr>
-            <td class="mono"><strong>${esc(e.id)}</strong></td>
-            <td>${esc(e.name)}</td>
-            <td class="tag-muted">${e.id >= "E27" ? "PROPOSED_E27_E36" : "CORE_E00_E26"}</td>
-            <td class="${biasClass(e.status)}">${esc(e.status)}</td>
-          </tr>
-        `).join("");
+        const allEngines = eng.engines || [];
+        const isRunning = (e) => e.status === "PASS";
+        const isPartial = (e) => e.status === "PARTIAL";
+        const coreEng = allEngines.filter((e) => e.id < "E27");
+        const propEng = allEngines.filter((e) => e.id >= "E27");
+        const runningCount = allEngines.filter(isRunning).length;
+        const partialCount = allEngines.filter(isPartial).length;
+        const stoppedCount = allEngines.length - runningCount - partialCount;
+
+        $("ops-engines-summary").innerHTML = `
+          <div class="metric-cell"><span class="metric-label">Total Engines</span><span class="metric-val">${allEngines.length}</span><span class="metric-sub">E00–E36</span></div>
+          <div class="metric-cell"><span class="metric-label">Running (PASS)</span><span class="metric-val tag-bull">${runningCount}</span><span class="metric-sub">Fully active</span></div>
+          <div class="metric-cell"><span class="metric-label">Partial Data</span><span class="metric-val tag-warn">${partialCount}</span><span class="metric-sub">Optional feed missing</span></div>
+          <div class="metric-cell"><span class="metric-label">Not Running</span><span class="metric-val ${stoppedCount > 0 ? "tag-bear" : "tag-muted"}">${stoppedCount}</span><span class="metric-sub">Awaiting stream / sync</span></div>
+        `;
+        const fmtGrp = (label, arr) => {
+          const r = arr.filter(isRunning).length;
+          const p = arr.filter(isPartial).length;
+          const n = arr.length - r - p;
+          return `<div style="display:flex; justify-content:space-between; font-size:12px;">
+            <strong>${esc(label)} (${arr.length})</strong>
+            <span class="mono"><span class="tag-bull">${r} running</span> · <span class="tag-warn">${p} partial</span> · <span class="tag-muted">${n} not running</span></span>
+          </div>`;
+        };
+        $("ops-engines-breakdown").innerHTML =
+          fmtGrp("Core Blueprint Engines (E00–E26)", coreEng) +
+          fmtGrp("Scenario Extensions (E27–E36)", propEng);
 
         const decs = state.scenarios?.open_decisions || [];
         $("ops-decisions-list").innerHTML = decs.map((o) => `
@@ -2388,13 +2801,30 @@
         });
       });
 
+      document.querySelectorAll("[data-sig-asset]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.signalAssetFilter = btn.dataset.sigAsset;
+          document.querySelectorAll("[data-sig-asset]").forEach((b) => b.classList.toggle("active", b === btn));
+          renderSignalsAndDecisionsPanel();
+        });
+      });
+
       $("chart-instrument-select").addEventListener("change", (e) => {
         state.customInstrument = e.target.value;
         refreshCore();
       });
 
-      ["ov-vwap", "ov-vp", "ov-ib", "ov-zones", "ov-swings"].forEach((id) => {
-        $(id).addEventListener("change", drawMainCandleChart);
+      ["ov-vwap", "ov-vp", "ov-ib", "ov-zones", "ov-swings", "ov-trade"].forEach((id) => {
+        const el = $(id);
+        if (el) el.addEventListener("change", drawMainCandleChart);
+      });
+
+      CFG_INPUT_IDS.forEach((id) => {
+        const el = $(id);
+        if (el) {
+          el.addEventListener("input", () => dirtyConfigInputs.add(id));
+          el.addEventListener("change", () => dirtyConfigInputs.add(id));
+        }
       });
 
       $("main-candle-canvas").addEventListener("mousemove", (e) => {
@@ -2402,10 +2832,12 @@
         if (!ref) return;
         const rect = e.target.getBoundingClientRect();
         const x = e.clientX - rect.left - ref.padL;
-        const idx = Math.floor(x / ref.step);
+        const idx = ref.isTick ? Math.round(x / Math.max(1, ref.step)) : Math.floor(x / ref.step);
         if (idx >= 0 && idx < ref.bars.length) {
           const b = ref.bars[idx];
-          $("chart-crosshair-info").textContent = `${fmtTime(b.timestamp)} · O ${fmtNum(b.open)} H ${fmtNum(b.high)} L ${fmtNum(b.low)} C ${fmtNum(b.close)} · Vol ${fmtInt(b.volume)}`;
+          $("chart-crosshair-info").textContent = ref.isTick
+            ? `${fmtTime(b.timestamp)} · LTP ₹${fmtNum(b.close)}${b.low !== b.close ? ` · Bid ₹${fmtNum(b.low)} Ask ₹${fmtNum(b.high)}` : ""}`
+            : `${fmtTime(b.timestamp)} · O ${fmtNum(b.open)} H ${fmtNum(b.high)} L ${fmtNum(b.low)} C ${fmtNum(b.close)} · Vol ${fmtInt(b.volume)}`;
         }
       });
 
@@ -2424,7 +2856,7 @@
             underlying: state.underlying,
             asset_class: state.chartAsset,
             instrument: state.customInstrument || undefined,
-            timeframe: state.timeframe,
+            timeframe: state.timeframe === "TICK" ? "5m" : state.timeframe,
             include_variant_comparison: true,
           });
           state.activeBacktest = run.report;
@@ -2464,6 +2896,16 @@
       });
 
       document.body.addEventListener("click", (e) => {
+        const sigRow = e.target.closest(".sig-focus-row");
+        if (sigRow) {
+          state.underlying = sigRow.dataset.sym || state.underlying;
+          state.chartAsset = sigRow.dataset.asset || "FUTURES";
+          state.customInstrument = sigRow.dataset.inst || "";
+          document.querySelectorAll("[data-global-sym]").forEach((b) => b.classList.toggle("active", b.dataset.globalSym === state.underlying));
+          document.querySelectorAll("[data-chart-asset]").forEach((b) => b.classList.toggle("active", b.dataset.chartAsset === state.chartAsset));
+          refreshCore();
+          return;
+        }
         const stockBtn = e.target.closest(".inspect-stock-btn");
         if (stockBtn) {
           state.chartAsset = "EQUITY";
@@ -2556,7 +2998,8 @@
 
       $("btn-run-replay-audit").addEventListener("click", async () => {
         try {
-          const replayRes = await apiGet(`/scenarios/replay?underlying=${state.underlying}&tf=${state.timeframe}`);
+          const effectiveTf = state.timeframe === "TICK" ? "5m" : state.timeframe;
+          const replayRes = await apiGet(`/scenarios/replay?underlying=${state.underlying}&tf=${effectiveTf}`);
           renderStrategyWorkspace(replayRes);
           showToast("Completed deterministic replay & no-lookahead audit.");
         } catch (err) { showToast(err.message); }
@@ -2574,21 +3017,9 @@
             max_timestamp_skew_seconds: Number($("cfg-skew").value),
             threshold_profile: $("cfg-profile").value,
           });
-          showToast(`Saved config version ${updated.version}`);
+          dirtyConfigInputs.clear();
+          showToast(`Saved config version ${updated.version} to SQLite & config/research.json`);
           loadTabData("ops");
-        } catch (err) { showToast(err.message); }
-      });
-
-      $("btn-save-risk").addEventListener("click", async () => {
-        try {
-          await apiPost("/risk-settings", {
-            capital: Number($("risk-cap").value),
-            max_risk_per_trade_pct: Number($("risk-pct").value),
-            stop_atr_multiplier: Number($("risk-atr").value),
-            slippage_per_unit: Number($("risk-slip").value),
-            estimated_cost_per_lot: Number($("risk-cost").value),
-          });
-          showToast("Saved risk sizing parameters.");
         } catch (err) { showToast(err.message); }
       });
 
@@ -2612,7 +3043,7 @@
       $("btn-svc-stop").addEventListener("click", () => apiPost("/services/stop").then((r) => showToast(r.message)).catch((e) => showToast(e.message)));
       $("btn-sys-backup").addEventListener("click", () => apiPost("/system/backup").then((r) => { $("ops-restore-path").value = r.backup_path || ""; showToast(`Backup created: ${r.backup_path}`); }).catch((e) => showToast(e.message)));
       $("btn-sys-compact").addEventListener("click", () => apiPost("/system/compact").then((r) => showToast(`Compacted SQLite (${r.reclaimed_bytes} bytes reclaimed).`)).catch((e) => showToast(e.message)));
-      $("btn-sys-export").addEventListener("click", () => apiPost("/exports/bundle", { underlying: state.underlying, tf: state.timeframe }).then((r) => showToast(`Exported signed bundle: ${r.bundle_file}`)).catch((e) => showToast(e.message)));
+      $("btn-sys-export").addEventListener("click", () => apiPost("/exports/bundle", { underlying: state.underlying, tf: state.timeframe === "TICK" ? "5m" : state.timeframe }).then((r) => showToast(`Exported signed bundle: ${r.bundle_file}`)).catch((e) => showToast(e.message)));
       $("btn-sys-restore").addEventListener("click", () => apiPost("/system/restore", { backup_path: $("ops-restore-path").value }).then((r) => showToast(`Restored from ${r.restored_from}`)).catch((e) => showToast(e.message)));
       $("btn-tg-pause-toggle").addEventListener("click", () => apiPost("/alerts/pause", { paused: !state.alertsPaused }).then((r) => { state.alertsPaused = r.paused; showToast(`Telegram alerts ${r.paused ? "paused" : "resumed"}.`); loadTabData("ops"); }).catch((e) => showToast(e.message)));
 
@@ -2621,9 +3052,16 @@
       });
 
       refreshCore();
-      setInterval(() => {
-        if (document.visibilityState === "visible") refreshCore();
-      }, 15000);
+      async function scheduleNextPoll() {
+        const delayMs = state.timeframe === "TICK" || state.streamConnected ? 3000 : 10000;
+        setTimeout(async () => {
+          if (document.visibilityState === "visible") {
+            await refreshCore();
+          }
+          scheduleNextPoll();
+        }, delayMs);
+      }
+      scheduleNextPoll();
     })();
   </script>
 </body>

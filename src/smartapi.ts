@@ -49,6 +49,8 @@ const prevCumVolByInstrument = new Map<string, number>();
 const lastDepthSaveMs = new Map<string, number>();
 const lastTickRawSaveMs = new Map<string, number>();
 let feedSequenceCounter = 0;
+let lastLiveCandleFlushMs = 0;
+let lastScenarioSyncMs = 0;
 let currentFeedState: "STARTING" | "CONNECTED" | "DEGRADED" | "DISCONNECTED" | "RECOVERING" = "STARTING";
 
 function transitionFeedState(
@@ -1173,23 +1175,69 @@ async function runLiveAnalysisCycle() {
   if (!allLivePoints.length) return;
   store.ingestCandlesToPipeline(allLivePoints, false);
 
+  const nowMs = Date.now();
+  if (nowMs - lastLiveCandleFlushMs >= 60_000) {
+    lastLiveCandleFlushMs = nowMs;
+    try {
+      store.flushLiveCandlesToDb();
+    } catch {
+      // non-fatal
+    }
+  }
+  if (nowMs - lastScenarioSyncMs >= 120_000) {
+    lastScenarioSyncMs = nowMs;
+    try {
+      store.syncScenariosFromHistoryAndLive("BANKNIFTY", "5m");
+      store.syncScenariosFromHistoryAndLive("NIFTY", "5m");
+    } catch {
+      // non-fatal
+    }
+  }
+
+  const hasFreshLive = allLivePoints.some((p) => {
+    const ts = Date.parse(p.receive_time || p.timestamp || "");
+    return Number.isFinite(ts) && nowMs - ts <= 180_000;
+  });
+
   const { holidays } = loadHolidays();
   const mState = marketState(new Date(), holidays);
   let alertStatus = mState === "OPEN" ? "NO_VALID_SETUP" : "MARKET_CLOSED";
+  let optionsStatus = "MONITORING_CE_PE_GREEKS";
+  const bucket15 = Math.floor(nowMs / 900_000);
 
-  // Evaluate all active signals for Target Hit / SL Hit
+  // Evaluate all active signals for T1/T2 trailing SL, T3 hit, SL_TRAILED_PROFIT, and SL_HIT
   const outcomeEvents = store.evaluateSignalsOnTick();
   for (const ev of outcomeEvents) {
     if (store.telegramConfigured()) {
       const s = ev.signal;
-      const emoji = ev.event === "SL_HIT" ? "🛑 SL HIT" : `✅ ${ev.event.replaceAll("_", " ")}`;
+      const actionLabel = s.asset_class === "OPTIONS" ? "BUY OPT" : s.direction === "BULLISH" ? "BUY" : "SELL";
+      const header =
+        ev.event === "SL_HIT"
+          ? "🛑 SL HIT (CLOSED)"
+          : ev.event === "SL_TRAILED_PROFIT"
+          ? "🔒 TRAILED SL HIT (PROFIT LOCKED)"
+          : ev.event === "TARGET_3_HIT"
+          ? "🏆 TARGET 3 HIT (FULL TARGET)"
+          : ev.event === "TARGET_2_HIT"
+          ? "🥈 TARGET 2 HIT (SL TRAILED TO T1)"
+          : "🥇 TARGET 1 HIT (SL TRAILED TO COST)";
+      const latestPx =
+        s.exit_price ??
+        store.liveLatest.find((q) => q.instrument === s.instrument)?.last_price ??
+        s.entry;
+      const pnlDiff = s.direction === "BULLISH" ? Number(latestPx) - s.entry : s.entry - Number(latestPx);
+      const pts = s.pnl_points ?? Math.round(pnlDiff * 100) / 100;
+      const trailNote =
+        ev.event === "TARGET_1_HIT" || ev.event === "TARGET_2_HIT"
+          ? `\n🛡 New Trailed SL: ₹${s.stop_loss.toFixed(2)}`
+          : `\nExit: ₹${Number(latestPx).toFixed(2)}`;
       const msg =
-        `📊 BNF/NIFTY TRADE UPDATE\n\n` +
-        `${emoji} · ${s.direction === "BULLISH" ? "BUY" : "SELL"} ${s.instrument}\n` +
-        `Entry: ₹${s.entry.toFixed(2)}\n` +
-        `Exit: ₹${Number(s.exit_price || 0).toFixed(2)}\n` +
-        `PnL: ${Number(s.pnl_points || 0) >= 0 ? "+" : ""}${Number(s.pnl_points || 0).toFixed(2)} pts\n` +
-        `⚠️ Research tracker · no broker execution.`;
+        `📊 BNF-AI TRADE TRACKER\n\n` +
+        `${header}\n` +
+        `📌 ${actionLabel} ${s.instrument} (${s.asset_class || "FUTURES"})\n` +
+        `🎯 Entry: ₹${s.entry.toFixed(2)}${trailNote}\n` +
+        `📈 PnL: ${pts >= 0 ? "+" : ""}${Number(pts).toFixed(2)} pts\n` +
+        `⚠️ Research tracker · no broker order.`;
       await sendTelegramAlert(msg, `${s.signal_id}:${ev.event}`);
     }
   }
@@ -1206,20 +1254,25 @@ async function runLiveAnalysisCycle() {
       decision.trade_plan.target_2 &&
       decision.trade_plan.target_3
     ) {
-      const sigId = `${decision.instrument}-${decision.verdict}-${Math.round(decision.trade_plan.entry)}`;
-      if (!store.sentSignalIds.has(sigId)) {
+      const futInst = decision.instrument || sym;
+      const sigId = `${futInst}-${decision.verdict}-${bucket15}`;
+      if (
+        !store.sentSignalIds.has(sigId) &&
+        !store.hasOpenSignal(futInst, sym, "FUTURES") &&
+        !store.inSignalCooldown(futInst, 15 * 60_000, sym, "FUTURES")
+      ) {
         const dirText =
           decision.verdict === "BUY" ? `BULLISH SETUP – BUY ${sym}` : `BEARISH SETUP – SELL ${sym}`;
         const msg =
           `🏛️ ${sym} SMC FUTURES SIGNAL\n\n` +
           `${decision.verdict === "BUY" ? "🟢" : "🔴"} ${dirText}\n\n` +
-          `📌 Instrument: ${decision.instrument}\n` +
+          `📌 Instrument: ${futInst}\n` +
           `🧭 HTF Trend: ${decision.htf_trend} | Entry TF: ${decision.entry_timeframe}\n` +
           `🎯 Entry Price: ₹${decision.trade_plan.entry.toFixed(2)}\n` +
           `🛑 Stop Loss: ₹${decision.trade_plan.stop_loss.toFixed(2)} (Risk: ${decision.trade_plan.risk_points} pts)\n` +
-          `🥇 Target 1 (1:2.0): ₹${decision.trade_plan.target_1.toFixed(2)}\n` +
-          `🥈 Target 2 (1:2.5): ₹${decision.trade_plan.target_2.toFixed(2)}\n` +
-          `🥉 Target 3 (1:3.0): ₹${decision.trade_plan.target_3.toFixed(2)}\n` +
+          `🥇 Target 1 (1:1.5): ₹${decision.trade_plan.target_1.toFixed(2)}\n` +
+          `🥈 Target 2 (1:2.0): ₹${decision.trade_plan.target_2.toFixed(2)}\n` +
+          `🥉 Target 3 (1:2.5): ₹${decision.trade_plan.target_3.toFixed(2)}\n` +
           `⚖️ R:R Ratio: 1:${decision.trade_plan.reward_ratio}\n` +
           `📦 Lot Sizing (0.5% cap): ${decision.trade_plan.lots != null ? `${decision.trade_plan.lots} lot(s)` : decision.trade_plan.quantity_status}\n` +
           `📝 Reason: ${decision.rationale}\n` +
@@ -1237,12 +1290,14 @@ async function runLiveAnalysisCycle() {
         const sigRecord = {
           signal_id: sigId,
           underlying: sym,
-          instrument: decision.instrument || sym,
+          asset_class: "FUTURES" as const,
+          instrument: futInst,
           direction: decision.trade_plan.direction || (decision.verdict === "BUY" ? "BULLISH" : "BEARISH"),
           timeframe: decision.entry_timeframe || "5m",
           signal_time: decision.generated_at,
           entry: decision.trade_plan.entry,
           stop_loss: decision.trade_plan.stop_loss,
+          initial_stop_loss: decision.trade_plan.stop_loss,
           targets: [
             decision.trade_plan.target_1,
             decision.trade_plan.target_2,
@@ -1261,6 +1316,136 @@ async function runLiveAnalysisCycle() {
         db.saveActiveSignal(sigRecord);
       }
     }
+
+    // Evaluate Options CE / PE setup for the index
+    const opt = store.compileOptionsTradeDecision(sym);
+    if (opt.verdict === "BUY" && opt.instrument) {
+      optionsStatus = "OPTIONS_SETUP_CONFIRMED";
+    } else if (opt.quantity_status === "AWAITING_OPTIONS_CHAIN") {
+      optionsStatus = optionsStatus === "OPTIONS_SETUP_CONFIRMED" ? optionsStatus : "MONITORING_CE_PE_GREEKS";
+    } else if (optionsStatus !== "OPTIONS_SETUP_CONFIRMED") {
+      optionsStatus = "WAITING_OPTIONS_SETUP";
+    }
+
+    if (
+      mState === "OPEN" &&
+      opt.execution_mode === "LIVE_FUTURES_CONFIRMED" &&
+      opt.verdict === "BUY" &&
+      opt.instrument &&
+      opt.entry != null &&
+      opt.stop_loss != null &&
+      opt.target_1 != null &&
+      opt.target_2 != null &&
+      opt.target_3 != null
+    ) {
+      const optSigId = `${opt.instrument}-BUY-${bucket15}`;
+      if (
+        !store.sentSignalIds.has(optSigId) &&
+        !store.hasOpenSignal(opt.instrument, sym, "OPTIONS") &&
+        !store.inSignalCooldown(opt.instrument, 15 * 60_000, sym, "OPTIONS")
+      ) {
+        const optMsg =
+          `🎯 ${sym} OPTIONS (${opt.option_type}) SIGNAL\n\n` +
+          `🟢 BUY ${opt.instrument} (ATM/ITM)\n\n` +
+          `📌 Strike: ${opt.strike ?? "--"} ${opt.option_type || ""} | Spot: ₹${opt.spot_ltp?.toFixed(2) ?? "--"}\n` +
+          `🎯 Entry Premium: ₹${opt.entry.toFixed(2)}\n` +
+          `🛑 Stop Loss: ₹${opt.stop_loss.toFixed(2)} (Risk: ${opt.risk_points} pts)\n` +
+          `🥇 Target 1 (1:1.5): ₹${opt.target_1.toFixed(2)}\n` +
+          `🥈 Target 2 (1:2.0): ₹${opt.target_2.toFixed(2)}\n` +
+          `🥉 Target 3 (1:2.5): ₹${opt.target_3.toFixed(2)}\n` +
+          `📦 Lot Sizing (0.5% cap): ${opt.lots != null ? `${opt.lots} lot(s)` : opt.quantity_status}\n` +
+          `📝 Reason: ${opt.rationale}\n` +
+          `⚠️ Signal only; no broker order is placed.`;
+
+        let tgState = "NOT_CONFIGURED";
+        if (store.telegramConfigured()) {
+          const sent = await sendTelegramAlert(optMsg, optSigId);
+          tgState = sent.status;
+          optionsStatus = sent.status;
+        }
+        store.sentSignalIds.add(optSigId);
+        const optRecord = {
+          signal_id: optSigId,
+          underlying: sym,
+          asset_class: "OPTIONS" as const,
+          instrument: opt.instrument,
+          direction: "BULLISH",
+          timeframe: "5m",
+          signal_time: opt.generated_at,
+          entry: opt.entry,
+          stop_loss: opt.stop_loss,
+          initial_stop_loss: opt.stop_loss,
+          targets: [opt.target_1, opt.target_2, opt.target_3],
+          risk_points: opt.risk_points,
+          reward_ratio: opt.reward_ratio,
+          zone: `${opt.option_type || "OPT"} ${opt.strike ?? ""}`.trim(),
+          depth_status: opt.iv != null ? `IV ${opt.iv}%` : "OPTIONS_STREAM",
+          state: "ACTIVE",
+          outcome: "PENDING",
+          telegram_status: tgState,
+          rationale: opt.rationale,
+        };
+        store.activeSignals.push(optRecord);
+        db.saveActiveSignal(optRecord);
+      }
+    }
+  }
+
+  // Evaluate Cash Equity (*-EQ) setups
+  if (mState === "OPEN" && hasFreshLive) {
+    const eqDecisions = store.compileEquityDecisions();
+    for (const eq of eqDecisions) {
+      const plan = eq.signal_plan;
+      if (!plan) continue;
+      const eqSigId = `${eq.instrument}-${eq.signal_verdict}-${bucket15}`;
+      if (
+        !store.sentSignalIds.has(eqSigId) &&
+        !store.hasOpenSignal(eq.instrument, undefined, "EQUITY") &&
+        !store.inSignalCooldown(eq.instrument, 20 * 60_000, undefined, "EQUITY")
+      ) {
+        const eqMsg =
+          `📈 NSE CASH EQUITY SIGNAL\n\n` +
+          `${eq.signal_verdict === "BUY" ? "🟢 BUY" : "🔴 SELL"} ${eq.instrument} (Cash EQ)\n\n` +
+          `🎯 Entry Price: ₹${plan.entry.toFixed(2)}\n` +
+          `🛑 Stop Loss: ₹${plan.stop_loss.toFixed(2)} (Risk: ${plan.risk_points} pts)\n` +
+          `🥇 Target 1 (1:1.5): ₹${plan.target_1.toFixed(2)}\n` +
+          `🥈 Target 2 (1:2.0): ₹${plan.target_2.toFixed(2)}\n` +
+          `🥉 Target 3 (1:2.5): ₹${plan.target_3.toFixed(2)}\n` +
+          `📦 Qty Sizing (0.5% cap): ${plan.shares} shares\n` +
+          `📝 Reason: ${plan.rationale}\n` +
+          `⚠️ Signal only; no broker order is placed.`;
+
+        let tgState = "NOT_CONFIGURED";
+        if (store.telegramConfigured()) {
+          const sent = await sendTelegramAlert(eqMsg, eqSigId);
+          tgState = sent.status;
+        }
+        store.sentSignalIds.add(eqSigId);
+        const eqRecord = {
+          signal_id: eqSigId,
+          underlying: eq.starter_weight_bnf_pct > 0 ? "BANKNIFTY" : "NIFTY",
+          asset_class: "EQUITY" as const,
+          instrument: eq.instrument,
+          direction: plan.direction,
+          timeframe: "5m",
+          signal_time: new Date().toISOString(),
+          entry: plan.entry,
+          stop_loss: plan.stop_loss,
+          initial_stop_loss: plan.stop_loss,
+          targets: [plan.target_1, plan.target_2, plan.target_3],
+          risk_points: plan.risk_points,
+          reward_ratio: plan.reward_ratio,
+          zone: eq.active_scenario || "Cash Equity SMC",
+          depth_status: "EQUITY_CASH",
+          state: "ACTIVE",
+          outcome: "PENDING",
+          telegram_status: tgState,
+          rationale: plan.rationale,
+        };
+        store.activeSignals.push(eqRecord);
+        db.saveActiveSignal(eqRecord);
+      }
+    }
   }
 
   store.liveStatus = {
@@ -1269,7 +1454,7 @@ async function runLiveAnalysisCycle() {
     updated_at: new Date().toISOString(),
     market: mState,
     trade_alert_status: alertStatus,
-    options_alert_status: "MONITORING_CE_PE_GREEKS",
+    options_alert_status: optionsStatus,
     last_analysis_at: new Date().toISOString(),
   };
 }
@@ -1282,6 +1467,11 @@ export function stopLiveCollector() {
   liveHeartbeatTimer = null;
   liveAnalysisTimer = null;
   liveReconnectTimer = null;
+  try {
+    store.flushLiveCandlesToDb();
+  } catch {
+    // non-fatal
+  }
   if (liveWs) {
     try {
       liveWs.close();
@@ -1358,7 +1548,7 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
       ticks: { ticks: count, last_tick_at: store.streamStatus.last_tick || null },
       analysis_runs: 1,
       trade_alert_status: mState === "OPEN" ? "NO_VALID_SETUP" : "MARKET_CLOSED",
-      options_alert_status: "MODEL_SL_UNAVAILABLE",
+      options_alert_status: "MONITORING_CE_PE_GREEKS",
     };
 
     if (liveHeartbeatTimer) clearInterval(liveHeartbeatTimer);
@@ -1471,7 +1661,7 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
         ticks: { ticks: count, last_tick_at: nowIso },
         analysis_runs: Number(store.liveStatus.analysis_runs || 0) + 1,
         trade_alert_status: store.liveStatus.trade_alert_status || "NO_VALID_SETUP",
-        options_alert_status: "MODEL_SL_UNAVAILABLE",
+        options_alert_status: store.liveStatus.options_alert_status || "MONITORING_CE_PE_GREEKS",
       };
     } catch {
       // skip malformed packet
@@ -1769,6 +1959,12 @@ async function syncSpotHistoryInternal(): Promise<number> {
     updated_at: new Date().toISOString(),
   };
   db.setKv("history_status", store.historyStatus);
+  try {
+    store.syncScenariosFromHistoryAndLive("BANKNIFTY", "5m", true);
+    store.syncScenariosFromHistoryAndLive("NIFTY", "5m", true);
+  } catch {
+    // non-fatal
+  }
   return primaryCount;
 }
 
@@ -1988,6 +2184,12 @@ async function bootstrapFuturesHistoryInternal(): Promise<void> {
       }
     }
   }
+  try {
+    store.syncScenariosFromHistoryAndLive("BANKNIFTY", "5m", true);
+    store.syncScenariosFromHistoryAndLive("NIFTY", "5m", true);
+  } catch {
+    // non-fatal
+  }
 }
 
 async function syncOptionsHistoryInternal(): Promise<number> {
@@ -2192,6 +2394,11 @@ async function syncStocksHistoryInternal(): Promise<number> {
     } catch (err) {
       console.warn(`[smartapi] ${meta.instrument} 1D equity history skipped:`, safeError(err));
     }
+  }
+  try {
+    store.syncScenariosFromHistoryAndLive("BANKNIFTY", "5m", true);
+  } catch {
+    // non-fatal
   }
   return syncedStocks;
 }

@@ -123,6 +123,11 @@ app.get("/decisions", (_req, res) => {
     generated_at: new Date().toISOString(),
     BANKNIFTY: store.compileTradeDecision("BANKNIFTY"),
     NIFTY: store.compileTradeDecision("NIFTY"),
+    OPTIONS: {
+      BANKNIFTY: store.compileOptionsTradeDecision("BANKNIFTY"),
+      NIFTY: store.compileOptionsTradeDecision("NIFTY"),
+    },
+    EQUITIES: store.compileEquityDecisions(),
   });
 });
 
@@ -134,6 +139,21 @@ app.get("/analytics", (req, res) => {
     ...data,
     decision: store.compileTradeDecision(sym),
     signal_analytics: store.getSignalAnalytics().analytics,
+  });
+});
+
+app.get("/ticks", (req, res) => {
+  const sym = parseUnderlying(req.query.underlying);
+  const asset = parseAsset(req.query.asset);
+  const customInstrument = req.query.instrument ? String(req.query.instrument).trim() : undefined;
+  const limit = Math.max(20, Math.min(800, Number(req.query.limit) || 240));
+  const data = store.getTickSeries(sym, asset, customInstrument, limit);
+  res.json({
+    underlying: sym,
+    asset_class: asset,
+    instrument: data.instrument,
+    count: data.ticks.length,
+    ticks: data.ticks,
   });
 });
 
@@ -222,7 +242,13 @@ app.get("/events", (_req, res) => {
 
 app.get("/signals", (_req, res) => {
   const { signals, analytics } = store.getSignalAnalytics();
-  const activeSignals = signals.filter((row) => row.state === "ACTIVE");
+  const activeSignals = signals.filter(
+    (row) =>
+      row.state !== "SL_HIT" &&
+      row.state !== "TARGET_3_HIT" &&
+      row.state !== "EXPIRED" &&
+      !(row.exit_time && row.outcome !== "PENDING")
+  );
   res.json({
     active_signals: activeSignals,
     signals,
@@ -237,6 +263,7 @@ app.post("/alerts/send-summary", async (req, res) => {
   }
   const sym = parseUnderlying(req.body?.underlying ?? req.query.underlying);
   const decision = store.compileTradeDecision(sym);
+  const opt = store.compileOptionsTradeDecision(sym);
   const plan = decision.trade_plan;
   const lines = [
     `📊 ${sym} BNF-AI STATUS SNAPSHOT`,
@@ -248,10 +275,15 @@ app.post("/alerts/send-summary", async (req, res) => {
     lines.push(
       `Entry: ₹${plan.entry.toFixed(2)}`,
       `SL: ₹${plan.stop_loss.toFixed(2)} (Risk ${plan.risk_points} pts)`,
-      `T1 (1:2.0): ₹${plan.target_1.toFixed(2)}`,
-      `T2 (1:2.5): ₹${plan.target_2?.toFixed(2) ?? "--"}`,
-      `T3 (1:3.0): ₹${plan.target_3?.toFixed(2) ?? "--"}`,
+      `T1 (1:1.5): ₹${plan.target_1.toFixed(2)}`,
+      `T2 (1:2.0): ₹${plan.target_2?.toFixed(2) ?? "--"}`,
+      `T3 (1:2.5): ₹${plan.target_3?.toFixed(2) ?? "--"}`,
       `R:R: 1:${plan.reward_ratio ?? "--"}`
+    );
+  }
+  if (opt.instrument && opt.entry != null && opt.stop_loss != null && opt.target_1 != null) {
+    lines.push(
+      `Options (${opt.verdict}): ${opt.instrument} · Entry ₹${opt.entry.toFixed(2)} · SL ₹${opt.stop_loss.toFixed(2)} · T1 ₹${opt.target_1.toFixed(2)}`
     );
   }
   lines.push(`Note: ${decision.rationale}`, `⚠️ Research alert only; no broker order.`);
@@ -890,6 +922,11 @@ function gracefulShutdown(signal: string): void {
   if (shuttingDown) return;
   shuttingDown = true;
   logEvent("INFO", "SERVER", `Received ${signal}; flushing buffers and closing SQLite`);
+  try {
+    store.flushLiveCandlesToDb();
+  } catch {
+    // ignore
+  }
   try {
     stopLiveCollector();
   } catch {

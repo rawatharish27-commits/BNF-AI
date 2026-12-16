@@ -103,6 +103,7 @@ class ResearchDatabase {
         CREATE TABLE IF NOT EXISTS active_signals (
           signal_id TEXT PRIMARY KEY,
           underlying TEXT NOT NULL DEFAULT 'BANKNIFTY',
+          asset_class TEXT NOT NULL DEFAULT 'FUTURES',
           instrument TEXT NOT NULL,
           expiry TEXT,
           direction TEXT NOT NULL,
@@ -309,6 +310,7 @@ class ResearchDatabase {
     };
     safeAlter("ALTER TABLE history_candles ADD COLUMN interval TEXT NOT NULL DEFAULT 'FIVE_MINUTE'");
     safeAlter("ALTER TABLE active_signals ADD COLUMN underlying TEXT NOT NULL DEFAULT 'BANKNIFTY'");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN asset_class TEXT NOT NULL DEFAULT 'FUTURES'");
     safeAlter("ALTER TABLE active_signals ADD COLUMN expiry TEXT");
     safeAlter("ALTER TABLE active_signals ADD COLUMN timeframe TEXT NOT NULL DEFAULT '5m'");
     safeAlter("ALTER TABLE active_signals ADD COLUMN risk_points REAL");
@@ -799,18 +801,28 @@ class ResearchDatabase {
   saveActiveSignal(sig: Record<string, unknown>): void {
     if (!this.db) return;
     try {
+      const inst = String(sig.instrument || "");
+      const inferredAsset =
+        sig.asset_class
+          ? String(sig.asset_class)
+          : inst.endsWith("-EQ")
+          ? "EQUITY"
+          : inst.includes("-CE-") || inst.includes("-PE-")
+          ? "OPTIONS"
+          : "FUTURES";
       this.db
         .prepare(
           `INSERT OR REPLACE INTO active_signals (
-            signal_id, underlying, instrument, expiry, direction, timeframe, signal_time,
+            signal_id, underlying, asset_class, instrument, expiry, direction, timeframe, signal_time,
             entry, stop_loss, targets_json, risk_points, reward_ratio, zone, depth_status,
             state, outcome, exit_price, exit_time, pnl_points, telegram_status, rationale
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           String(sig.signal_id),
-          String(sig.underlying || (String(sig.instrument || "").startsWith("NIFTY") ? "NIFTY" : "BANKNIFTY")),
-          String(sig.instrument || ""),
+          String(sig.underlying || (inst.startsWith("NIFTY") ? "NIFTY" : inst.endsWith("-EQ") ? "EQUITY" : "BANKNIFTY")),
+          inferredAsset,
+          inst,
           sig.expiry ? String(sig.expiry) : null,
           String(sig.direction || ""),
           String(sig.timeframe || "5m"),
@@ -841,29 +853,40 @@ class ResearchDatabase {
       const rows = this.db
         .prepare("SELECT * FROM active_signals ORDER BY signal_time ASC")
         .all() as Array<Record<string, unknown>>;
-      return rows.map((r) => ({
-        signal_id: r.signal_id,
-        underlying: r.underlying || (String(r.instrument || "").startsWith("NIFTY") ? "NIFTY" : "BANKNIFTY"),
-        instrument: r.instrument,
-        expiry: r.expiry ?? null,
-        direction: r.direction,
-        timeframe: r.timeframe || "5m",
-        signal_time: r.signal_time,
-        entry: Number(r.entry),
-        stop_loss: Number(r.stop_loss),
-        targets: JSON.parse(String(r.targets_json || "[]")),
-        risk_points: r.risk_points != null ? Number(r.risk_points) : null,
-        reward_ratio: r.reward_ratio != null ? Number(r.reward_ratio) : null,
-        zone: r.zone,
-        depth_status: r.depth_status,
-        state: r.state,
-        outcome: r.outcome || "PENDING",
-        exit_price: r.exit_price != null ? Number(r.exit_price) : null,
-        exit_time: r.exit_time ?? null,
-        pnl_points: r.pnl_points != null ? Number(r.pnl_points) : null,
-        telegram_status: r.telegram_status ?? null,
-        rationale: r.rationale ?? null,
-      }));
+      return rows.map((r) => {
+        const inst = String(r.instrument || "");
+        const inferredAsset = r.asset_class
+          ? String(r.asset_class)
+          : inst.endsWith("-EQ")
+          ? "EQUITY"
+          : inst.includes("-CE-") || inst.includes("-PE-")
+          ? "OPTIONS"
+          : "FUTURES";
+        return {
+          signal_id: r.signal_id,
+          underlying: r.underlying || (inst.startsWith("NIFTY") ? "NIFTY" : "BANKNIFTY"),
+          asset_class: inferredAsset,
+          instrument: r.instrument,
+          expiry: r.expiry ?? null,
+          direction: r.direction,
+          timeframe: r.timeframe || "5m",
+          signal_time: r.signal_time,
+          entry: Number(r.entry),
+          stop_loss: Number(r.stop_loss),
+          targets: JSON.parse(String(r.targets_json || "[]")),
+          risk_points: r.risk_points != null ? Number(r.risk_points) : null,
+          reward_ratio: r.reward_ratio != null ? Number(r.reward_ratio) : null,
+          zone: r.zone,
+          depth_status: r.depth_status,
+          state: r.state,
+          outcome: r.outcome || "PENDING",
+          exit_price: r.exit_price != null ? Number(r.exit_price) : null,
+          exit_time: r.exit_time ?? null,
+          pnl_points: r.pnl_points != null ? Number(r.pnl_points) : null,
+          telegram_status: r.telegram_status ?? null,
+          rationale: r.rationale ?? null,
+        };
+      });
     } catch {
       return [];
     }
@@ -977,7 +1000,7 @@ class ResearchDatabase {
           );
         }
         this.db.exec(
-          "DELETE FROM scenario_cases WHERE rowid NOT IN (SELECT rowid FROM scenario_cases ORDER BY rowid DESC LIMIT 2000)"
+          "DELETE FROM scenario_cases WHERE rowid NOT IN (SELECT rowid FROM scenario_cases ORDER BY rowid DESC LIMIT 5000)"
         );
         this.db.exec("COMMIT");
       } catch (err) {
@@ -987,6 +1010,94 @@ class ResearchDatabase {
     } catch {
       // non-fatal
     }
+  }
+
+  loadScenarioCases(limit = 300): ScenarioMatchCandidate[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT payload_json FROM scenario_cases ORDER BY detected_at DESC LIMIT ?")
+        .all(limit) as Array<{ payload_json: string }>;
+      return rows
+        .map((r) => {
+          try {
+            return JSON.parse(r.payload_json) as ScenarioMatchCandidate;
+          } catch {
+            return null;
+          }
+        })
+        .filter((x): x is ScenarioMatchCandidate => Boolean(x));
+    } catch {
+      return [];
+    }
+  }
+
+  loadConfirmedScenarioCases(limit = 400): ScenarioMatchCandidate[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT payload_json FROM scenario_cases WHERE lifecycle_state = 'CONFIRMED-AS-RESEARCH' ORDER BY detected_at DESC LIMIT ?")
+        .all(limit) as Array<{ payload_json: string }>;
+      return rows
+        .map((r) => {
+          try {
+            return JSON.parse(r.payload_json) as ScenarioMatchCandidate;
+          } catch {
+            return null;
+          }
+        })
+        .filter((x): x is ScenarioMatchCandidate => Boolean(x));
+    } catch {
+      return [];
+    }
+  }
+
+  getScenarioSummary(): {
+    total_cases: number;
+    confirmed_count: number;
+    total_attributions: number;
+    by_state: Record<string, number>;
+    by_family: Record<string, { total: number; confirmed: number }>;
+  } {
+    const by_state: Record<string, number> = {};
+    const by_family: Record<string, { total: number; confirmed: number }> = {};
+    let total_cases = 0;
+    let confirmed_count = 0;
+    let total_attributions = 0;
+    if (!this.db) {
+      return { total_cases, confirmed_count, total_attributions, by_state, by_family };
+    }
+    try {
+      const stateRows = this.db
+        .prepare("SELECT lifecycle_state, COUNT(*) AS cnt FROM scenario_cases GROUP BY lifecycle_state")
+        .all() as Array<{ lifecycle_state: string; cnt: number }>;
+      for (const r of stateRows) {
+        const st = String(r.lifecycle_state || "UNKNOWN");
+        const cnt = Number(r.cnt || 0);
+        by_state[st] = cnt;
+        total_cases += cnt;
+        if (st === "CONFIRMED-AS-RESEARCH") confirmed_count = cnt;
+      }
+      const famRows = this.db
+        .prepare("SELECT family, lifecycle_state, COUNT(*) AS cnt FROM scenario_cases GROUP BY family, lifecycle_state")
+        .all() as Array<{ family: string; lifecycle_state: string; cnt: number }>;
+      for (const r of famRows) {
+        const fam = String(r.family || "UNKNOWN");
+        const cnt = Number(r.cnt || 0);
+        if (!by_family[fam]) by_family[fam] = { total: 0, confirmed: 0 };
+        by_family[fam].total += cnt;
+        if (String(r.lifecycle_state) === "CONFIRMED-AS-RESEARCH") {
+          by_family[fam].confirmed += cnt;
+        }
+      }
+      const attrRow = this.db
+        .prepare("SELECT COUNT(*) AS cnt FROM outcome_attributions")
+        .get() as { cnt?: number } | undefined;
+      total_attributions = Number(attrRow?.cnt || 0);
+    } catch {
+      // non-fatal
+    }
+    return { total_cases, confirmed_count, total_attributions, by_state, by_family };
   }
 
   saveOutcomeAttributions(records: OutcomeAttributionRecord[]): void {
@@ -1017,7 +1128,7 @@ class ResearchDatabase {
           );
         }
         this.db.exec(
-          "DELETE FROM outcome_attributions WHERE rowid NOT IN (SELECT rowid FROM outcome_attributions ORDER BY rowid DESC LIMIT 2000)"
+          "DELETE FROM outcome_attributions WHERE rowid NOT IN (SELECT rowid FROM outcome_attributions ORDER BY rowid DESC LIMIT 5000)"
         );
         this.db.exec("COMMIT");
       } catch (err) {
@@ -1653,9 +1764,23 @@ class ResearchDatabase {
     if (!this.db) this.connect();
     if (!this.db) throw new Error("Database unavailable for compaction.");
     const before = fs.existsSync(DB_PATH) ? fs.statSync(DB_PATH).size : 0;
-    this.db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
-    this.db.exec("VACUUM;");
-    this.db.exec("PRAGMA optimize;");
+    try {
+      this.db.exec("PRAGMA wal_checkpoint(PASSIVE);");
+    } catch {
+      // ignore if checkpoint contended
+    }
+    try {
+      this.db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+      this.db.exec("VACUUM;");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!/locked|busy/i.test(msg)) throw err;
+    }
+    try {
+      this.db.exec("PRAGMA optimize;");
+    } catch {
+      // ignore if busy
+    }
     const after = fs.existsSync(DB_PATH) ? fs.statSync(DB_PATH).size : 0;
     const integrity = this.integrityCheck();
     return {

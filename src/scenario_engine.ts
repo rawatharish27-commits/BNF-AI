@@ -22,6 +22,7 @@ import type {
   ScenarioDefinition,
   ScenarioFamilyCode,
   ScenarioMatchCandidate,
+  TradeSideMethod,
 } from "./types.js";
 
 // E27 Canonical Scenario Registry: All 10 Families (A01-J12) + 6 Screenshot Observations
@@ -951,6 +952,7 @@ export interface ScenarioMatcherInput {
   duplicateAlertCount?: number;
   regimeTransitionCount?: number;
   swingLabels?: Array<{ type: string }>;
+  tradeSideMethod?: TradeSideMethod;
 }
 
 export function matchScenariosAndCompete(input: ScenarioMatcherInput): {
@@ -1005,8 +1007,9 @@ export function matchScenariosAndCompete(input: ScenarioMatcherInput): {
   ) => {
     const def = SCENARIO_CATALOGUE.find((d) => d.scenario_id === defId);
     if (!def || def.status !== "APPROVED") return;
-    const total = sup.length + mis.length;
-    const completeness = total > 0 ? Math.round((sup.length / total) * 100) / 100 : 0;
+    const evaluatedCount = sup.length + con.length;
+    const total = evaluatedCount + mis.length;
+    const completeness = total > 0 ? Math.round((evaluatedCount / total) * 100) / 100 : 0;
     const cal = calMap.get(defId);
     let lcState: ScenarioMatchCandidate["lifecycle_state"] = forceState || "UNRESOLVED";
     if (!forceState) {
@@ -1264,21 +1267,22 @@ export function matchScenariosAndCompete(input: ScenarioMatcherInput): {
   }
 
   // ================= FAMILY G: FLOW / POSITIONING (G01–G13 APPROVED) =================
+  const flowEvClass: EvidenceLabel = input.tradeSideMethod === "DERIVED" ? "DERIVED" : "PROXY";
   if (input.cvdSlope !== 0 || !input.hasDepth) {
     const sup: ScenarioMatchCandidate["supporting_evidence"] = [];
     const mis: string[] = [];
-    if (input.cvdSlope !== 0) sup.push({ label: `CVD_SLOPE_PROXY_${input.cvdSlope > 0 ? "POS" : "NEG"}`, evidence_class: "PROXY" });
+    if (input.cvdSlope !== 0) sup.push({ label: `CVD_SLOPE_${flowEvClass}_${input.cvdSlope > 0 ? "POS" : "NEG"}`, evidence_class: flowEvClass });
     if (!input.hasDepth) mis.push("MODE3_DISPLAYED_DEPTH_UNAVAILABLE");
     pushCandidate("G01", sup, [], mis, null, "OBSERVED");
   }
   if (input.cvdSlope > 0 && (input.priceChangeWindow || 0) > 0) {
-    pushCandidate("G02", [{ label: "POS_CVD_WITH_PRICE_UP", evidence_class: "PROXY" }], [], [], null, "OBSERVED");
+    pushCandidate("G02", [{ label: "POS_CVD_WITH_PRICE_UP", evidence_class: flowEvClass }], [], [], null, "OBSERVED");
   } else if (input.cvdSlope < 0 && (input.priceChangeWindow || 0) < 0) {
-    pushCandidate("G03", [{ label: "NEG_CVD_WITH_PRICE_DOWN", evidence_class: "PROXY" }], [], [], null, "OBSERVED");
+    pushCandidate("G03", [{ label: "NEG_CVD_WITH_PRICE_DOWN", evidence_class: flowEvClass }], [], [], null, "OBSERVED");
   } else if (input.cvdSlope > 0 && (input.priceChangeWindow || 0) <= 0) {
-    pushCandidate("G04", [{ label: "POS_CVD_WITHOUT_PRICE_PROGRESS", evidence_class: "PROXY" }], [], [], null, "WATCH");
+    pushCandidate("G04", [{ label: "POS_CVD_WITHOUT_PRICE_PROGRESS", evidence_class: flowEvClass }], [], [], null, "WATCH");
   } else if (input.cvdSlope < 0 && (input.priceChangeWindow || 0) >= 0) {
-    pushCandidate("G05", [{ label: "NEG_CVD_WITHOUT_PRICE_PROGRESS", evidence_class: "PROXY" }], [], [], null, "WATCH");
+    pushCandidate("G05", [{ label: "NEG_CVD_WITHOUT_PRICE_PROGRESS", evidence_class: flowEvClass }], [], [], null, "WATCH");
   }
   if (input.hasDepth && input.depthImbalance != null && Math.abs(input.depthImbalance) > 0.12) {
     pushCandidate("G06", [{ label: `DEPTH_SKEW_${Math.round(input.depthImbalance * 100)}%`, evidence_class: "OBSERVED" }], [], [], null, "OBSERVED");

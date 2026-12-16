@@ -1917,14 +1917,18 @@ export function splitSeparatedZones<T extends { zone_type?: unknown }>(zones: T[
   };
 }
 
-// E11 / E12 / Checklist §5 Order-Flow Footprint Proxy, Stacked Imbalance, & Divergence
+// E11 / E12 / Checklist §5 Order-Flow Footprint (DERIVED via Lee-Ready on live ticks; PROXY on OHLCV bars), Stacked Imbalance, & Divergence
 export function evaluateOrderFlowExtras(params: {
   futBars: RawRow[];
   latestDepth: DepthSnapshot | null;
   vwapSeries: Array<{ time: string; price: number; vwap: number; cvd: number; volume: number }>;
+  liveQuoteTicks?: RawRow[];
   bins?: number;
 }): {
   trade_side_method: TradeSideMethod;
+  derived_buy_vol: number | null;
+  derived_sell_vol: number | null;
+  derived_cvd: number | null;
   footprint_proxy: FootprintLevelProxy[];
   stacked_imbalance: StackedImbalanceSummary;
   order_flow_divergence: OrderFlowDivergenceSummary;
@@ -1933,11 +1937,100 @@ export function evaluateOrderFlowExtras(params: {
   const recentBars = params.futBars.slice(-40);
   const binCount = params.bins ?? 12;
   const hasVolume = recentBars.some((b) => typeof b.volume === "number" && b.volume > 0);
-  const tradeSideMethod: TradeSideMethod = hasVolume ? "PROXY" : "UNKNOWN";
 
-  // Footprint proxy buckets (buy_vol_proxy / sell_vol_proxy inferred only from bar close vs open)
+  // Check if live Mode 3 ticks have true quote + trade prices for Lee-Ready classification
+  const validQuoteTicks = (params.liveQuoteTicks || []).filter(
+    (t) =>
+      typeof t.bid === "number" &&
+      typeof t.ask === "number" &&
+      t.bid > 0 &&
+      t.ask >= t.bid &&
+      typeof (t.trade_price ?? t.close) === "number" &&
+      Number(t.trade_price ?? t.close) > 0 &&
+      typeof t.volume === "number" &&
+      t.volume > 0
+  );
+  const hasLiveLeeReady = validQuoteTicks.length >= 3;
+  const tradeSideMethod: TradeSideMethod = hasLiveLeeReady
+    ? "DERIVED"
+    : hasVolume
+    ? "PROXY"
+    : "UNKNOWN";
+
+  let derivedBuyVol: number | null = null;
+  let derivedSellVol: number | null = null;
+  let derivedCvd: number | null = null;
   const footprintProxy: FootprintLevelProxy[] = [];
-  if (recentBars.length && hasVolume) {
+
+  if (hasLiveLeeReady) {
+    const sliceTicks = validQuoteTicks.slice(-300);
+    const minP = Math.min(...sliceTicks.map((t) => Number(t.trade_price ?? t.close)));
+    const maxP = Math.max(...sliceTicks.map((t) => Number(t.trade_price ?? t.close)));
+    const step = maxP > minP ? (maxP - minP) / binCount : 1;
+    const buckets = Array.from({ length: binCount }, (_, idx) => ({
+      price_low: round2(minP + idx * step),
+      price_high: round2(minP + (idx + 1) * step),
+      midpoint: round2(minP + (idx + 0.5) * step),
+      buy_vol_proxy: 0,
+      sell_vol_proxy: 0,
+    }));
+
+    let buySum = 0;
+    let sellSum = 0;
+    let prevTradePx = Number(sliceTicks[0].trade_price ?? sliceTicks[0].close);
+    let lastDir: 1 | -1 = 1;
+
+    for (const t of sliceTicks) {
+      const vol = Number(t.volume || 0);
+      if (vol <= 0) continue;
+      const px = Number(t.trade_price ?? t.close);
+      const bid = Number(t.bid);
+      const ask = Number(t.ask);
+      const mid = (bid + ask) / 2;
+
+      // Lee-Ready Quote + Tick Rule:
+      // >= ask -> buyer initiated; <= bid -> seller initiated; inside spread -> compare midpoint & prior trade price
+      let side: 1 | -1;
+      if (px >= ask) side = 1;
+      else if (px <= bid) side = -1;
+      else if (px > mid) side = 1;
+      else if (px < mid) side = -1;
+      else if (px > prevTradePx) side = 1;
+      else if (px < prevTradePx) side = -1;
+      else side = lastDir;
+
+      lastDir = side;
+      prevTradePx = px;
+
+      const idx = maxP > minP ? Math.min(binCount - 1, Math.max(0, Math.floor(((px - minP) / (maxP - minP)) * binCount))) : 0;
+      if (side > 0) {
+        buySum += vol;
+        buckets[idx].buy_vol_proxy += vol;
+      } else {
+        sellSum += vol;
+        buckets[idx].sell_vol_proxy += vol;
+      }
+    }
+
+    derivedBuyVol = Math.round(buySum);
+    derivedSellVol = Math.round(sellSum);
+    derivedCvd = Math.round(buySum - sellSum);
+
+    for (const bk of buckets) {
+      if (bk.buy_vol_proxy > 0 || bk.sell_vol_proxy > 0) {
+        footprintProxy.push({
+          price_low: bk.price_low,
+          price_high: bk.price_high,
+          midpoint: bk.midpoint,
+          buy_vol_proxy: Math.round(bk.buy_vol_proxy),
+          sell_vol_proxy: Math.round(bk.sell_vol_proxy),
+          delta_proxy: Math.round(bk.buy_vol_proxy - bk.sell_vol_proxy),
+          evidence_class: "DERIVED",
+        });
+      }
+    }
+  } else if (recentBars.length && hasVolume) {
+    // Footprint proxy buckets (buy_vol_proxy / sell_vol_proxy inferred only from bar close vs open)
     const minP = Math.min(...recentBars.map((b) => b.low ?? b.close));
     const maxP = Math.max(...recentBars.map((b) => b.high ?? b.close));
     const step = maxP > minP ? (maxP - minP) / binCount : 0;
@@ -2030,12 +2123,13 @@ export function evaluateOrderFlowExtras(params: {
   }
 
   // Order-flow divergence (compare first half vs second half of recent VWAP/CVD window)
+  const divEvidenceClass: EvidenceLabel = hasLiveLeeReady ? "DERIVED" : hasVolume && params.vwapSeries.length >= 10 ? "PROXY" : "UNKNOWN";
   let divergence: OrderFlowDivergenceSummary = {
     state: hasVolume && params.vwapSeries.length >= 10 ? "NONE" : "UNKNOWN",
     trade_side_method: tradeSideMethod,
-    evidence_class: hasVolume && params.vwapSeries.length >= 10 ? "PROXY" : "UNKNOWN",
+    evidence_class: divEvidenceClass,
     detail: hasVolume && params.vwapSeries.length >= 10
-      ? "No price vs CVD proxy divergence across recent halves."
+      ? `No price vs ${hasLiveLeeReady ? "Lee-Ready derived CVD" : "CVD proxy"} divergence across recent halves.`
       : "Insufficient Futures volume bars for CVD divergence.",
   };
   if (hasVolume && params.vwapSeries.length >= 10) {
@@ -2052,22 +2146,25 @@ export function evaluateOrderFlowExtras(params: {
     if (p2High > p1High && c2End < c1End) {
       divergence = {
         state: "BEARISH_DIVERGENCE",
-        trade_side_method: "PROXY",
-        evidence_class: "PROXY",
-        detail: "Price made higher high while bar-close CVD proxy fell (non-causal proxy divergence).",
+        trade_side_method: tradeSideMethod,
+        evidence_class: divEvidenceClass,
+        detail: `Price made higher high while ${hasLiveLeeReady ? "Lee-Ready derived CVD" : "bar-close CVD proxy"} fell.`,
       };
     } else if (p2Low < p1Low && c2End > c1End) {
       divergence = {
         state: "BULLISH_DIVERGENCE",
-        trade_side_method: "PROXY",
-        evidence_class: "PROXY",
-        detail: "Price made lower low while bar-close CVD proxy rose (non-causal proxy divergence).",
+        trade_side_method: tradeSideMethod,
+        evidence_class: divEvidenceClass,
+        detail: `Price made lower low while ${hasLiveLeeReady ? "Lee-Ready derived CVD" : "bar-close CVD proxy"} rose.`,
       };
     }
   }
 
   return {
     trade_side_method: tradeSideMethod,
+    derived_buy_vol: derivedBuyVol,
+    derived_sell_vol: derivedSellVol,
+    derived_cvd: derivedCvd,
     footprint_proxy: footprintProxy,
     stacked_imbalance: stackedImbalance,
     order_flow_divergence: divergence,
