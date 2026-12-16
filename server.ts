@@ -131,6 +131,18 @@ app.get("/decisions", (_req, res) => {
   });
 });
 
+app.get("/adaptive-decision", (req, res) => {
+  const sym = parseUnderlying(req.query.underlying);
+  const tf = parseTimeframe(req.query.tf);
+  res.json(store.getAdaptiveDecision(sym, tf));
+});
+
+app.get("/thresholds/calibrate", (req, res) => {
+  const sym = parseUnderlying(req.query.underlying);
+  const tf = parseTimeframe(req.query.tf);
+  res.json(store.getWalkForwardCalibration(sym, tf));
+});
+
 app.get("/analytics", (req, res) => {
   const sym = parseUnderlying(req.query.underlying);
   const tf = parseTimeframe(req.query.tf);
@@ -226,6 +238,7 @@ app.post("/config", (req, res) => {
   if (!requireDashboardRequest(req, res)) return;
   try {
     const updated = updateResearchConfig((req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>);
+    store.invalidateEngineCaches(false);
     res.json(updated);
   } catch (err) {
     res.status(400).json({ detail: err instanceof Error ? err.message : "Invalid research configuration." });
@@ -289,15 +302,23 @@ app.post("/alerts/send-summary", async (req, res) => {
   const decision = store.compileTradeDecision(sym);
   const opt = store.compileOptionsTradeDecision(sym);
   const plan = decision.trade_plan;
+  const ad = decision.adaptive_decision;
+  const adRegime = ad?.market_regime?.primary_regime || "UNKNOWN_REGIME";
+  const adSig = ad?.primary_signal || null;
+  const adConflict = ad?.conflicts?.[0]?.summary || null;
   const lines = [
-    `📊 ${sym} BNF-AI STATUS SNAPSHOT`,
-    `Verdict: ${decision.verdict_label} (${decision.confirmed_pillars}/${decision.total_pillars} pillars)`,
+    `📊 ${sym} BNF-AI ADAPTIVE STATUS SNAPSHOT`,
+    `Verdict: ${decision.verdict_label} (${decision.confirmed_pillars}/${decision.total_pillars} pillars) | Status: ${ad?.overall_status || decision.scenario_context?.gate_adjustment || "NEUTRAL"}`,
+    `Regime: ${adRegime}${adSig ? ` | Top Scenario: ${adSig.scenario_id} (${adSig.scenario_name})` : ""}`,
     `HTF Trend: ${decision.htf_trend} | Entry TF: ${decision.entry_timeframe}`,
     `Instrument: ${decision.instrument || `${sym}-SPOT`}`,
   ];
+  if (adConflict) {
+    lines.push(`⚠️ Competing Conflict: ${adConflict}`);
+  }
   if (plan.entry != null && plan.stop_loss != null && plan.target_1 != null) {
     lines.push(
-      `Entry: ₹${plan.entry.toFixed(2)}`,
+      `Chart Reference Price: ₹${plan.entry.toFixed(2)} (research ref, not an execution fill)`,
       `SL: ₹${plan.stop_loss.toFixed(2)} (Risk ${plan.risk_points} pts)`,
       `T1 (1:1.5): ₹${plan.target_1.toFixed(2)}`,
       `T2 (1:2.0): ₹${plan.target_2?.toFixed(2) ?? "--"}`,
@@ -307,10 +328,10 @@ app.post("/alerts/send-summary", async (req, res) => {
   }
   if (opt.instrument && opt.entry != null && opt.stop_loss != null && opt.target_1 != null) {
     lines.push(
-      `Options (${opt.verdict}): ${opt.instrument} · Entry ₹${opt.entry.toFixed(2)} · SL ₹${opt.stop_loss.toFixed(2)} · T1 ₹${opt.target_1.toFixed(2)}`
+      `Options (${opt.verdict}): ${opt.instrument} · Ref ₹${opt.entry.toFixed(2)} · SL ₹${opt.stop_loss.toFixed(2)} · T1 ₹${opt.target_1.toFixed(2)}`
     );
   }
-  lines.push(`Note: ${decision.rationale}`, `⚠️ Research alert only; no broker order.`);
+  lines.push(`Note: ${decision.rationale}`, `⚠️ Read-only research terminal; zero broker order placed.`);
   const delivery = await sendTelegramAlert(lines.join("\n"));
   if (delivery.status === "PAUSED") {
     return res.status(409).json({ detail: delivery.error || "Telegram alerts are paused by operator." });
@@ -557,6 +578,7 @@ app.post("/system/compact", (req, res) => {
   if (!requireDashboardRequest(req, res)) return;
   try {
     const result = db.compact();
+    store.invalidateEngineCaches(true);
     db.appendAuditLog({
       engine_id: "E26_STORAGE",
       action: "COMPACT_SQLITE",
@@ -599,6 +621,7 @@ app.post("/system/restore", (req, res) => {
   }
   try {
     const result = db.restoreBackup(resolved);
+    store.invalidateEngineCaches(true);
     logEvent("AUDIT", "E26_RESTORE", "Restored SQLite database from backup", {
       restored_from: result.restored_from,
       preserved_copy: result.preserved_copy,

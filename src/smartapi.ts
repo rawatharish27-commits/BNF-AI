@@ -51,6 +51,9 @@ const lastTickRawSaveMs = new Map<string, number>();
 let feedSequenceCounter = 0;
 let lastLiveCandleFlushMs = 0;
 let lastScenarioSyncMs = 0;
+let lastRestPollMs = 0;
+let lastAnalysisTickKey = "";
+let lastIdleCycleMs = 0;
 let currentFeedState: "STARTING" | "CONNECTED" | "DEGRADED" | "DISCONNECTED" | "RECOVERING" = "STARTING";
 
 function transitionFeedState(
@@ -1172,9 +1175,19 @@ export async function sendTelegramAlert(
 async function runLiveAnalysisCycle() {
   const allLivePoints = store.liveSeries.flatMap((s) => s.points);
   if (!allLivePoints.length) return;
-  store.ingestCandlesToPipeline(allLivePoints, false);
-
   const nowMs = Date.now();
+  const { holidays } = loadHolidays();
+  const mState = marketState(new Date(nowMs), holidays);
+  const liveTickKey = `${allLivePoints.length}:${String(store.streamStatus.last_tick || "")}:${String(store.streamStatus.received || 0)}`;
+  const hasNewLiveTicks = liveTickKey !== lastAnalysisTickKey;
+  if (hasNewLiveTicks) {
+    lastAnalysisTickKey = liveTickKey;
+    store.ingestCandlesToPipeline(allLivePoints, false);
+  } else if (mState !== "OPEN" && nowMs - lastIdleCycleMs < 30_000) {
+    return;
+  }
+  lastIdleCycleMs = nowMs;
+
   if (nowMs - lastLiveCandleFlushMs >= 60_000) {
     lastLiveCandleFlushMs = nowMs;
     try {
@@ -1198,8 +1211,6 @@ async function runLiveAnalysisCycle() {
     return Number.isFinite(ts) && nowMs - ts <= 180_000;
   });
 
-  const { holidays } = loadHolidays();
-  const mState = marketState(new Date(), holidays);
   let alertStatus = mState === "OPEN" ? "NO_VALID_SETUP" : "MARKET_CLOSED";
   let optionsStatus = "MONITORING_CE_PE_GREEKS";
   const bucket15 = Math.floor(nowMs / 900_000);
@@ -1260,22 +1271,25 @@ async function runLiveAnalysisCycle() {
         !store.hasOpenSignal(futInst, sym, "FUTURES") &&
         !store.inSignalCooldown(futInst, 15 * 60_000, sym, "FUTURES")
       ) {
+        const ad = decision.adaptive_decision;
+        const adRegime = ad?.market_regime?.primary_regime || "UNKNOWN_REGIME";
+        const adScen = ad?.primary_signal ? `${ad.primary_signal.scenario_id} (${ad.primary_signal.scenario_name})` : "CORE_SMC";
         const dirText =
           decision.verdict === "BUY" ? `BULLISH SETUP – BUY ${sym}` : `BEARISH SETUP – SELL ${sym}`;
         const msg =
-          `🏛️ ${sym} SMC FUTURES SIGNAL\n\n` +
+          `🏛️ ${sym} ADAPTIVE RESEARCH SIGNAL\n\n` +
           `${decision.verdict === "BUY" ? "🟢" : "🔴"} ${dirText}\n\n` +
-          `📌 Instrument: ${futInst}\n` +
+          `📌 Instrument: ${futInst} | Regime: ${adRegime} | Scenario: ${adScen}\n` +
           `🧭 HTF Trend: ${decision.htf_trend} | Entry TF: ${decision.entry_timeframe}\n` +
-          `🎯 Entry Price: ₹${decision.trade_plan.entry.toFixed(2)}\n` +
-          `🛑 Stop Loss: ₹${decision.trade_plan.stop_loss.toFixed(2)} (Risk: ${decision.trade_plan.risk_points} pts)\n` +
+          `🎯 Chart Reference Price: ₹${decision.trade_plan.entry.toFixed(2)} (research ref, not an execution fill)\n` +
+          `🛑 Invalidation / SL: ₹${decision.trade_plan.stop_loss.toFixed(2)} (Risk: ${decision.trade_plan.risk_points} pts)\n` +
           `🥇 Target 1 (1:1.5): ₹${decision.trade_plan.target_1.toFixed(2)}\n` +
           `🥈 Target 2 (1:2.0): ₹${decision.trade_plan.target_2.toFixed(2)}\n` +
           `🥉 Target 3 (1:2.5): ₹${decision.trade_plan.target_3.toFixed(2)}\n` +
           `⚖️ R:R Ratio: 1:${decision.trade_plan.reward_ratio}\n` +
           `📦 Lot Sizing (0.5% cap): ${decision.trade_plan.lots != null ? `${decision.trade_plan.lots} lot(s)` : decision.trade_plan.quantity_status}\n` +
           `📝 Reason: ${decision.rationale}\n` +
-          `⚠️ Signal only; no broker order is placed.`;
+          `⚠️ Research & paper tracking only; zero broker order placed.`;
 
         let tgState = "NOT_CONFIGURED";
         if (store.telegramConfigured()) {
@@ -1709,10 +1723,15 @@ function startLiveCollector() {
   liveAnalysisTimer = setInterval(async () => {
     if (stopRequested) return;
     try {
+      const nowMs = Date.now();
+      const { holidays } = loadHolidays();
+      const mState = marketState(new Date(nowMs), holidays);
       const lastTickMs = store.streamStatus.last_tick
         ? Date.parse(String(store.streamStatus.last_tick))
         : 0;
-      if (!lastTickMs || Date.now() - lastTickMs > 10000) {
+      const staleGapMs = mState === "OPEN" ? 10_000 : store.liveLatest.length ? 60_000 : 15_000;
+      if ((!lastTickMs || nowMs - lastTickMs > staleGapMs) && nowMs - lastRestPollMs >= staleGapMs) {
+        lastRestPollMs = nowMs;
         await pollRestQuoteSnapshot();
       }
       await runLiveAnalysisCycle();

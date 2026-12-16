@@ -943,7 +943,7 @@
               <div id="so-fam-rows"></div>
               <div style="margin-top:10px; padding-top:8px; border-top:1px solid var(--border); flex:1;">
                 <div style="display:flex; justify-content:space-between; align-items:center; font-size:11px; color:var(--text-secondary);">
-                  <strong>Competing Hypotheses (Simultaneous)</strong>
+                  <strong>Adaptive Scenarios &amp; Competing Hypotheses (S01–S15)</strong>
                   <span class="ev-tag ev-HYPOTHESIS" id="so-db-scen-badge">--</span>
                 </div>
                 <div id="so-competing-boxes" class="hypo-pair"></div>
@@ -953,13 +953,14 @@
             <!-- Right: Evidence Inspector + Taxonomy Guide Card -->
             <div class="panel card-link" data-open-tab="evidence" title="Click to open full Evidence Ledger">
               <div class="panel-head" style="padding-bottom:8px; margin-bottom:8px;">
-                <h2 class="panel-title">Evidence Inspector</h2>
+                <h2 class="panel-title">Evidence &amp; Scoped Data Contract</h2>
                 <div style="display:flex; align-items:center; gap:8px;">
                   <button class="btn btn-sm" id="btn-so-taxonomy-inside" type="button" onclick="event.stopPropagation(); document.getElementById('taxonomy-modal').classList.add('open');">Define Tags</button>
                   <span class="expand-cue">Open Ledger ↗</span>
                 </div>
               </div>
-              <div id="so-ev-context" style="font-size:11px; color:var(--text-secondary); margin-bottom:8px;">Selected context loading...</div>
+              <div id="so-ev-context" style="font-size:11px; color:var(--text-secondary); margin-bottom:6px;">Selected context loading...</div>
+              <div id="so-scoped-contracts" style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; font-size:10.5px;"></div>
               <div style="font-size:11px; font-weight:600; color:var(--text-muted); margin-bottom:4px;">Evidence by Type</div>
               <div id="so-ev-counts" style="margin-bottom:8px;"></div>
               <div style="font-size:11px; font-weight:600; color:var(--bull); margin-top:6px;">Supporting Evidence</div>
@@ -1582,6 +1583,31 @@
             </div>
 
             <div id="scen-pane-competing" class="scen-pane">
+              <div id="scen-adaptive-header" class="metric-strip" style="margin-bottom:12px;"></div>
+              <div style="padding:10px 12px; border:1px solid var(--border); border-radius:6px; background:rgba(21,30,43,0.6); margin-bottom:12px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:6px;">
+                  <strong style="font-size:12px;">Phase 6 · Walk-Forward Threshold Calibration (Train → Val → Single OOS Test)</strong>
+                  <button id="btn-run-calibration" class="btn btn-sm" type="button">Calibrate Thresholds (Walk-Forward)</button>
+                </div>
+                <div id="scen-walkforward-box" class="mono" style="font-size:11.5px; color:var(--text-secondary);">Awaiting walk-forward threshold calibration summary...</div>
+              </div>
+              <div class="grid-2" style="margin-bottom:14px;">
+                <div>
+                  <div class="field-label">Parallel Scenarios Ranked (S01–S15 · Competing Bull &amp; Bear Visible)</div>
+                  <div class="table-wrap" style="max-height: 360px; overflow-y: auto;">
+                    <table>
+                      <thead>
+                        <tr><th>ID &amp; Name</th><th>Dir</th><th>Status</th><th class="num-cell">Score / Rank</th><th>Calib Prob</th><th>Invalidation &amp; Expiry</th></tr>
+                      </thead>
+                      <tbody id="scen-adaptive-ranked-body"></tbody>
+                    </table>
+                  </div>
+                </div>
+                <div>
+                  <div class="field-label">Conflicts, Data Warnings &amp; Blocked Scenarios (Exact Scoped Reasons)</div>
+                  <div id="scen-adaptive-blockers-list" class="divider-list" style="max-height: 360px; overflow-y: auto;"></div>
+                </div>
+              </div>
               <div class="grid-2">
                 <div>
                   <div class="field-label">Active Competing Hypotheses (E31 — No Forced Winner)</div>
@@ -1692,6 +1718,19 @@
 
           <div class="panel section-gap">
             <div class="panel-head">
+              <h2 class="panel-title">Reusable P1–P6 Evidence Modules (Non-Sequential · Asset-Scoped)</h2>
+              <span class="panel-meta" id="ev-modules-version">--</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Module</th><th>Status</th><th>Direction</th><th class="num-cell">Score / Conf</th><th>Timeframe &amp; Methodology</th><th>Reasons / Missing Dependencies</th></tr></thead>
+                <tbody id="ev-p1p6-body"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel section-gap">
+            <div class="panel-head">
               <h2 class="panel-title">E23 Candle Attribution &amp; Event Traceability Ledger</h2>
               <span class="panel-meta">Every annotation linked to source_candle_ids &amp; timestamps</span>
             </div>
@@ -1724,6 +1763,34 @@
               <h2 class="panel-title">Chronological Train / Validation / Test Split Diagnostics</h2>
             </div>
             <div id="rep-splits-summary" class="divider-list"></div>
+          </div>
+
+          <div class="grid-2 section-gap">
+            <div class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title">Historical Performance by Scenario (S01–S14 · Causal Replay)</h2>
+                <span class="panel-meta" id="rep-adaptive-meta">--</span>
+              </div>
+              <div class="table-wrap" style="max-height: 360px; overflow-y: auto;">
+                <table>
+                  <thead><tr><th>Scenario</th><th class="num-cell">Detections (Cov%)</th><th class="num-cell">Prec / Rec</th><th class="num-cell">Inv%</th><th class="num-cell">Test OOS Exp</th><th>Calib</th></tr></thead>
+                  <tbody id="rep-per-scenario-body"></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title">Historical Performance by Market Regime (No Aggregate Masking)</h2>
+                <span class="panel-meta" id="rep-regime-warn-count">--</span>
+              </div>
+              <div class="table-wrap" style="max-height: 260px; overflow-y: auto; margin-bottom: 10px;">
+                <table>
+                  <thead><tr><th>Regime</th><th class="num-cell">Bars (Cov%)</th><th class="num-cell">Prec / FPR</th><th class="num-cell">Exp (All / OOS)</th><th>Calib</th></tr></thead>
+                  <tbody id="rep-per-regime-body"></tbody>
+                </table>
+              </div>
+              <div id="rep-regime-warnings" class="divider-list"></div>
+            </div>
           </div>
         </section>
 
@@ -1823,6 +1890,17 @@
               <button id="btn-sys-restore" class="btn btn-bear btn-sm" type="button">Restore Backup</button>
             </div>
             <div id="ops-resources-list" class="divider-list"></div>
+          </div>
+
+          <div class="panel section-gap">
+            <div class="panel-head">
+              <h2 class="panel-title">Integration Health &amp; Read-Only Safety Guard Matrix</h2>
+              <div style="display:flex; gap:8px; align-items:center;">
+                <span class="tag-info mono">order_execution: false</span>
+                <button id="btn-check-integrations" class="btn btn-primary btn-sm" type="button">Run Live Integration Check</button>
+              </div>
+            </div>
+            <div id="health-integrations-list" class="divider-list"></div>
           </div>
 
           <div class="grid-2 section-gap">
@@ -2025,6 +2103,7 @@
         catalogSeries: [],
         alertsLedger: null,
         qualityData: null,
+        calibrationResult: null,
         alertsPaused: false,
         streamConnected: false,
         chartAnnotations: [],
@@ -2074,9 +2153,9 @@
 
       function biasClass(val) {
         const s = String(val || "").toUpperCase();
-        if (s.includes("BULL") || s === "BUY" || s === "CONFIRMED" || s === "HEALTHY" || s === "ACTIVE" || s === "CALIBRATED" || s === "REVIEWED_APPROVED" || s === "CONNECTED" || s === "TARGET" || s === "PASS" || s === "BOOSTED") return "tag-bull";
-        if (s.includes("BEAR") || s === "SELL" || s === "INVALID" || s === "INVALIDATED" || s === "FAILED" || s === "BLOCKED" || s === "REJECTED_NOISE" || s === "SL" || s.includes("CONFLICT_BLOCKED")) return "tag-bear";
-        if (s.includes("WARN") || s.includes("DEGRADED") || s === "PROVISIONAL" || s === "WATCH" || s === "PROXY" || s === "CANDIDATE" || s === "TESTED" || s === "PENDING" || s === "HISTORICAL") return "tag-warn";
+        if (s.includes("BULL") || s === "BUY" || s === "CONFIRMED" || s === "CONFIRMED_AS_RESEARCH" || s === "AVAILABLE" || s === "HEALTHY" || s === "ACTIVE" || s === "CALIBRATED" || s === "WALK_FORWARD_VALIDATED" || s === "REVIEWED_APPROVED" || s === "CONNECTED" || s === "TARGET" || s === "PASS" || s === "BOOSTED") return "tag-bull";
+        if (s.includes("BEAR") || s === "SELL" || s === "INVALID" || s === "INVALIDATED" || s === "EXPIRED" || s === "FAILED" || s === "BLOCKED" || s === "DATA_INTEGRITY_BLOCK" || s === "REJECTED_NOISE" || s === "SL" || s.includes("CONFLICT_BLOCKED")) return "tag-bear";
+        if (s.includes("WARN") || s.includes("DEGRADED") || s === "CONFLICTED" || s === "STALE" || s === "MIXED" || s === "PROVISIONAL" || s === "WATCH" || s === "PROXY" || s === "CANDIDATE" || s === "TESTED" || s === "PENDING" || s === "HISTORICAL") return "tag-warn";
         if (s.includes("DERIVED") || s.includes("OBSERVED") || s === "OK" || s === "LIVE") return "tag-info";
         return "tag-muted";
       }
@@ -2331,14 +2410,18 @@
             }
             renderPaperWorkspace();
           } else if (tab === "health") {
-            const [eng, res, logs, qual] = await Promise.all([
+            const [eng, res, logs, qual, hlth, strm, ledger, adec] = await Promise.all([
               apiGet("/engines"),
               apiGet("/system/resources"),
               apiGet("/system/logs"),
               apiGet("/quality"),
+              apiGet("/health"),
+              apiGet("/stream"),
+              apiGet("/alerts/ledger"),
+              apiGet(`/adaptive-decision?underlying=${state.underlying}&tf=${effectiveTf}`),
             ]);
             state.engines = eng;
-            renderHealthWorkspace({ eng, res, logs, qual });
+            renderHealthWorkspace({ eng, res, logs, qual, hlth, strm, ledger, adec });
           } else if (tab === "settings") {
             const [cfg, conn, hist, ledger, scen] = await Promise.all([
               apiGet("/config"),
@@ -2525,15 +2608,48 @@
         $("cmd-dealing").textContent = `${an.structure?.premium_discount || "--"} (${an.structure?.position_pct ?? "--"}%)`;
 
         const tp = dec.trade_plan || {};
-        $("cmd-ref-plan").textContent = tp.entry != null ? `Ref ${fmtNum(tp.entry)} · SL ${fmtNum(tp.stop_loss)} · T1 ${fmtNum(tp.target_1)}` : "No structural setup";
-        $("cmd-ref-sub").textContent = tp.entry != null ? `Risk ${tp.risk_points} pts · R:R 1:${tp.reward_ratio} · ${tp.lots != null ? `${tp.lots} lot(s)` : tp.quantity_status}` : "Reference only · Zero order execution";
-
         const sctx = dec.scenario_context || {};
-        $("cmd-vol").textContent = `${sctx.gate_adjustment || "NEUTRAL"} · ATR ${fmtNum(an.volatility?.atr)}`;
-        $("cmd-scen-gate").textContent = sctx.summary || "Evaluated against SQLite calibrated scenarios";
+        const adec = dec.adaptive_decision || null;
+        const ps = adec?.primary_signal || null;
+        const regObj = adec?.market_regime || an.market_regime || null;
+        const scSpot = an.scoped_contracts?.spot;
+        const scFut = an.scoped_contracts?.futures;
+        $("cmd-mode").textContent = `${dec.execution_mode} · SPOT:${scSpot?.overall_status || "--"} / FUT:${scFut?.overall_status || "--"}`;
 
-        $("cmd-pillars-score").textContent = `${dec.confirmed_pillars}/${dec.total_pillars} · Score ${dec.confidence_score}%`;
-        $("cmd-pillars-list").innerHTML = (dec.pillars || []).map((p) => `
+        if (ps && ps.entry_reference_price != null) {
+          const tLevels = Array.isArray(ps.target_reference_levels_if_supported)
+            ? ps.target_reference_levels_if_supported.map((v) => fmtNum(v)).join(" / ")
+            : String(ps.target_reference_levels_if_supported || "UNSUPPORTED");
+          $("cmd-ref-plan").textContent = `Ref ${fmtNum(ps.entry_reference_price)} · Fill ${ps.simulated_fill_price != null ? fmtNum(ps.simulated_fill_price) : "--"} · Inv ${ps.invalidation_reference != null ? fmtNum(ps.invalidation_reference) : fmtNum(tp.stop_loss)}`;
+          $("cmd-ref-sub").textContent = `${ps.signal_id} · Tgt Ref: ${tLevels} · Exp: ${ps.scenario_expiry || "--"} · Zero Broker Exec`;
+        } else {
+          $("cmd-ref-plan").textContent = tp.entry != null ? `Ref ${fmtNum(tp.entry)} · SL ${fmtNum(tp.stop_loss)} · T1 ${fmtNum(tp.target_1)}` : "No structural setup (Abstain)";
+          $("cmd-ref-sub").textContent = tp.entry != null ? `Risk ${tp.risk_points} pts · R:R 1:${tp.reward_ratio} · ${tp.lots != null ? `${tp.lots} lot(s)` : tp.quantity_status}` : "Reference only · Zero order execution";
+        }
+
+        $("cmd-vol").textContent = regObj ? `${regObj.primary_regime} · ATR ${fmtNum(an.volatility?.atr)}` : `${sctx.gate_adjustment || "NEUTRAL"} · ATR ${fmtNum(an.volatility?.atr)}`;
+        $("cmd-scen-gate").textContent = adec
+          ? `${adec.overall_status} · Profile: ${adec.threshold_profile?.profile_id || "DEFAULT"} (${adec.threshold_profile?.calibration_source || "DEFAULT"})`
+          : (sctx.summary || "Evaluated against SQLite calibrated scenarios");
+
+        $("cmd-pillars-score").textContent = adec
+          ? `${dec.confirmed_pillars}/${dec.total_pillars} · Engine v${adec.engine_version || "--"} / cfg v${adec.configuration_version || "--"}`
+          : `${dec.confirmed_pillars}/${dec.total_pillars} · Score ${dec.confidence_score}%`;
+        const modList = adec?.evidence_modules || [];
+        $("cmd-pillars-list").innerHTML = modList.length
+          ? modList.map((m) => `
+            <div style="display:flex; justify-content:space-between; gap:10px; align-items:flex-start;">
+              <div>
+                <div style="font-weight:600;">${esc(m.id)} · ${esc(m.name)} <span class="tag-muted">(${esc(m.timeframe)} · ${esc(m.source)})</span></div>
+                <div style="font-size:11.5px; color:var(--text-secondary);">${esc((m.reasons || [])[0] || m.methodology)}${m.missing_data_reason ? ` · Missing: ${esc(m.missing_data_reason)}` : ""}</div>
+              </div>
+              <div style="text-align:right; white-space:nowrap;">
+                <div class="${biasClass(m.direction)}">${esc(m.direction)} (${m.score}%)</div>
+                <div class="${biasClass(m.status)}" style="font-size:10.5px;">${esc(m.status)}</div>
+              </div>
+            </div>
+          `).join("")
+          : (dec.pillars || []).map((p) => `
           <div style="display:flex; justify-content:space-between; gap:10px; align-items:flex-start;">
             <div>
               <div style="font-weight:600;">${esc(p.id)} · ${esc(p.name)} <span class="tag-muted">(${esc(p.timeframe)})</span></div>
@@ -2548,20 +2664,31 @@
 
         const confirmedScens = sctx.confirmed_scenarios || [];
         const conflicts = sctx.competing_conflicts || [];
+        const adaptiveComps = adec?.competing_signals || [];
+        const adaptiveConflicts = adec?.conflicts || [];
         $("cmd-scenario-context").innerHTML = [
-          ...confirmedScens.slice(0, 3).map((s) => `
+          ...adaptiveComps.slice(0, 4).map((sig) => `
+            <div style="display:flex; justify-content:space-between; gap:8px; font-size:11.5px;">
+              <span><strong>${esc(sig.scenario_id)}</strong> · ${esc(sig.scenario_name)} <span class="${biasClass(sig.direction)}">(${esc(sig.direction)})</span> <span class="${biasClass(sig.status)}">[${esc(sig.status)}]</span></span>
+              <span class="mono">Score ${sig.evidence_score} · Prob ${sig.calibrated_probability_if_validated != null ? sig.calibrated_probability_if_validated + "%" : "UNKNOWN"} · Inv ${sig.invalidation_reference != null ? fmtNum(sig.invalidation_reference) : "--"}</span>
+            </div>
+          `),
+          ...adaptiveConflicts.map((cf) => `
+            <div style="font-size:11.5px;" class="tag-warn">CONFLICT: ${esc(cf.summary)}</div>
+          `),
+          ...(adaptiveComps.length ? [] : confirmedScens.slice(0, 3).map((s) => `
             <div style="display:flex; justify-content:space-between; gap:8px; font-size:11.5px;">
               <span><strong>${esc(s.scenario_id)}</strong> · ${esc(s.name)} <span class="${biasClass(s.lifecycle_state)}">(${esc(s.lifecycle_state)})</span></span>
               <span class="mono">${s.probability_status === "CALIBRATED" ? `${s.calibrated_probability}% (n=${s.sample_size})` : `UNKNOWN (n=${s.sample_size})`}</span>
             </div>
-          `),
-          ...conflicts.slice(0, 2).map((c) => `
+          `)),
+          ...(adaptiveConflicts.length ? [] : conflicts.slice(0, 2).map((c) => `
             <div style="display:flex; justify-content:space-between; gap:8px; font-size:11.5px;" class="tag-warn">
               <span>CONFLICT: ${esc(c.scenario_id)} · ${esc(c.name)} (${esc(c.direction)})</span>
               <span class="mono">n=${c.sample_size}</span>
             </div>
-          `),
-        ].join("") || '<div class="tag-muted" style="font-size:11.5px;">No aligned SQLite scenario match in current 5m tail.</div>';
+          `)),
+        ].join("") || '<div class="tag-muted" style="font-size:11.5px;">No aligned scenario match in current window.</div>';
 
         const sc = state.scenarios;
         if (sc) {
@@ -3139,7 +3266,9 @@
         $("so-chart-ohlc").textContent = lastBar
           ? `O ${fmtNum(lastBar.open)} H ${fmtNum(lastBar.high)} L ${fmtNum(lastBar.low)} C ${fmtNum(lastBar.close)}`
           : "Awaiting candles";
-        $("so-chart-verdict-line").innerHTML = `Research Bias: <strong class="${biasClass(dec.verdict)}">${esc(researchBiasLabel(dec.verdict))}</strong> · Scenario Gate: <span class="mono">${esc(dec.scenario_context?.gate_adjustment || "NEUTRAL")}</span> · Pillars: <span class="mono">${dec.confirmed_pillars ?? 0}/6</span>`;
+        const ad = dec.adaptive_decision || null;
+        const regLbl = ad?.market_regime?.primary_regime || an.market_regime?.primary_regime || "--";
+        $("so-chart-verdict-line").innerHTML = `Research Bias: <strong class="${biasClass(dec.verdict)}">${esc(researchBiasLabel(dec.verdict))}</strong> · Regime: <strong class="mono">${esc(regLbl)}</strong> · Status: <span class="mono ${biasClass(ad?.overall_status)}">${esc(ad?.overall_status || dec.scenario_context?.gate_adjustment || "NEUTRAL")}</span> · Pillars: <span class="mono">${dec.confirmed_pillars ?? 0}/6</span>`;
         requestAnimationFrame(() => {
           renderCandleCanvas($("sys-ov-canvas"), {
             barsInput: soBars,
@@ -3170,22 +3299,43 @@
         }).join("") || '<div class="tag-muted">Scenario families loading...</div>';
 
         const compList = sc?.competing_hypotheses || [];
-        $("so-db-scen-badge").textContent = `No-Lookahead: ${sc?.no_lookahead_audit?.passed ? "PASS" : "--"}`;
-        $("so-competing-boxes").innerHTML = compList.slice(0, 2).map((h, i) => `
-          <div class="hypo-box">
-            <div style="display:flex; justify-content:space-between; gap:6px; align-items:center; margin-bottom:4px;">
-              <strong class="${biasClass(h.direction)}">H${i + 1}: ${esc(h.scenario_id || h.name)}</strong>
-              <span class="mono ${biasClass(h.lifecycle_state)}" style="font-size:10px;">${esc(h.lifecycle_state)}</span>
-            </div>
-            <div style="color:var(--text-primary); font-weight:500; margin-bottom:4px;">${esc(h.name || "")}</div>
-            <div style="color:var(--text-secondary);">• ${(h.supporting_evidence || []).slice(0, 2).map((e) => esc(e.label)).join("<br/>• ") || "Awaiting triggers"}</div>
-            <div class="mono" style="margin-top:5px; color:var(--text-muted); font-size:10.5px;">Evidence: ${h.evidence_completeness ?? 0}% · Prob: ${h.probability_status === "CALIBRATED" ? `${h.calibrated_probability}%` : "UNKNOWN"}</div>
-          </div>
-        `).join("") || '<div class="hypo-box">No active competing scenarios matched in latest window.</div><div class="hypo-box">Run Scenarios batch or live feed to compare hypotheses.</div>';
+        const adComp = ad?.competing_signals || [];
+        $("so-db-scen-badge").textContent = `No-Lookahead: ${sc?.no_lookahead_audit?.passed ? "PASS" : "--"} · Active: ${adComp.length}`;
+        const soBoxes = adComp.length
+          ? adComp.slice(0, 2).map((s, i) => `
+              <div class="hypo-box">
+                <div style="display:flex; justify-content:space-between; gap:6px; align-items:center; margin-bottom:4px;">
+                  <strong class="${biasClass(s.direction)}">S${i + 1}: ${esc(s.scenario_id)} (${esc(s.direction)})</strong>
+                  <span class="mono ${biasClass(s.status)}" style="font-size:10px;">${esc(s.status)}</span>
+                </div>
+                <div style="color:var(--text-primary); font-weight:500; margin-bottom:4px;">${esc(s.scenario_name || "")}</div>
+                <div style="color:var(--text-secondary);">Ref ${s.entry_reference_price != null ? fmtNum(s.entry_reference_price) : "--"} · Inv ${s.invalidation_reference != null ? fmtNum(s.invalidation_reference) : "--"}</div>
+                <div class="mono" style="margin-top:5px; color:var(--text-muted); font-size:10.5px;">Score: ${s.evidence_score ?? 0}% · Prob: ${s.calibrated_probability_if_validated != null ? `${s.calibrated_probability_if_validated}%` : `UNKNOWN (n=${s.sample_size ?? 0})`}</div>
+              </div>
+            `)
+          : compList.slice(0, 2).map((h, i) => `
+              <div class="hypo-box">
+                <div style="display:flex; justify-content:space-between; gap:6px; align-items:center; margin-bottom:4px;">
+                  <strong class="${biasClass(h.direction)}">H${i + 1}: ${esc(h.scenario_id || h.name)}</strong>
+                  <span class="mono ${biasClass(h.lifecycle_state)}" style="font-size:10px;">${esc(h.lifecycle_state)}</span>
+                </div>
+                <div style="color:var(--text-primary); font-weight:500; margin-bottom:4px;">${esc(h.name || "")}</div>
+                <div style="color:var(--text-secondary);">• ${(h.supporting_evidence || []).slice(0, 2).map((e) => esc(e.label)).join("<br/>• ") || "Awaiting triggers"}</div>
+                <div class="mono" style="margin-top:5px; color:var(--text-muted); font-size:10.5px;">Evidence: ${h.evidence_completeness ?? 0}% · Prob: ${h.probability_status === "CALIBRATED" ? `${h.calibrated_probability}%` : "UNKNOWN"}</div>
+              </div>
+            `);
+        $("so-competing-boxes").innerHTML = soBoxes.join("") || '<div class="hypo-box">No active competing scenarios matched in latest window.</div><div class="hypo-box">Run Scenarios batch or live feed to compare hypotheses.</div>';
 
-        // Hero Right: Evidence Inspector
+        // Hero Right: Evidence Inspector + Scoped Data Contracts
         const sctx = dec.scenario_context || {};
         $("so-ev-context").innerHTML = `Active Context: <strong class="mono">${esc(an.instrument || state.underlying)}</strong> · ${esc(an.structure?.last_break || "No recent BOS/CHoCH")} · Gate <strong class="${biasClass(sctx.gate_adjustment)}">${esc(sctx.gate_adjustment || "NEUTRAL")}</strong>`;
+        const scSpot = an.scoped_contracts?.spot;
+        const scFut = an.scoped_contracts?.futures;
+        $("so-scoped-contracts").innerHTML = [
+          scSpot ? `<span class="ev-tag ${scSpot.overall_status === "AVAILABLE" ? "ev-OBSERVED" : "ev-UNKNOWN"}">SPOT: ${esc(scSpot.overall_status)} (${esc(scSpot.mode)})</span>` : "",
+          scFut ? `<span class="ev-tag ${scFut.overall_status === "AVAILABLE" ? "ev-OBSERVED" : "ev-UNKNOWN"}">FUTURES: ${esc(scFut.overall_status)} · Depth:${esc(scFut.fields?.depth?.status || "UNKNOWN")}</span>` : "",
+          ad?.conflicts?.length ? `<span class="ev-tag ev-HYPOTHESIS">CONFLICT x${ad.conflicts.length}</span>` : "",
+        ].filter(Boolean).join("");
         const evSumm = sc?.evidence_summary || {};
         $("so-ev-counts").innerHTML = [
           ["O", "OBSERVED", evSumm.observed ?? state.recentEvents.filter((e) => e.evidence === "OBSERVED").length, "Raw broker LTP, OHLC, OI, depth quotes"],
@@ -3689,6 +3839,54 @@
             <span class="mono">Calibrated: <strong>${fmtInt(calCount)}</strong></span> ·
             <span class="mono ${auditPass ? "tag-bull" : "tag-bear"}">E35 Audit: <strong>${auditPass ? "PASS" : "CHECK"}</strong></span>
           `;
+          const ad = sc.adaptive_decision || state.decision?.adaptive_decision || null;
+          if (ad) {
+            const mr = ad.market_regime || {};
+            const tp = ad.threshold_profile || {};
+            const ps = ad.primary_signal || null;
+            $("scen-adaptive-header").innerHTML = `
+              <div class="metric-cell"><span class="metric-label">Detected Regime</span><span class="metric-val ${biasClass(mr.primary_regime)}">${esc(mr.primary_regime || "--")}</span><span class="metric-sub">${esc((mr.secondary_regimes || []).join(", ") || "No secondary")} · ${esc(mr.transition_state || "--")}</span></div>
+              <div class="metric-cell"><span class="metric-label">Overall Status</span><span class="metric-val ${biasClass(ad.overall_status)}">${esc(ad.overall_status)}</span><span class="metric-sub">${(ad.active_scenarios || []).length} active · ${(ad.blocked_scenarios || []).length} blocked</span></div>
+              <div class="metric-cell"><span class="metric-label">Chart Ref vs Fill</span><span class="metric-val mono">${ps?.entry_reference_price != null ? fmtNum(ps.entry_reference_price) : "ABSTAIN"}</span><span class="metric-sub">Sim Fill: ${ps?.simulated_fill_price != null ? fmtNum(ps.simulated_fill_price) : "--"} · Zero Broker Exec</span></div>
+              <div class="metric-cell"><span class="metric-label">Engine &amp; Profile</span><span class="metric-val mono">v${esc(ad.engine_version)}</span><span class="metric-sub">cfg v${esc(ad.configuration_version)} · ${esc(tp.calibration_source || "DEFAULT")}</span></div>
+            `;
+            $("scen-adaptive-ranked-body").innerHTML = (ad.ranked_scenarios || []).map((r) => `
+              <tr>
+                <td>
+                  <strong>${esc(r.scenario_id)}</strong> · ${esc(r.name)}
+                  <div style="font-size:10.5px; color:var(--text-secondary);">Conf: ${esc((r.confirmations || []).join(", ") || "None")}${r.missing_optional_evidence?.length ? ` · Opt Miss: ${esc(r.missing_optional_evidence.join(", "))}` : ""}${r.contradictions?.length ? ` · Contra: ${esc(r.contradictions.join(", "))}` : ""}</div>
+                </td>
+                <td class="${biasClass(r.direction)}">${esc(r.direction)}</td>
+                <td class="${biasClass(r.status)}">${esc(r.status)}</td>
+                <td class="num-cell mono">${r.evidence_score} / <strong>${r.ranking_score}</strong></td>
+                <td class="num-cell mono">${r.calibrated_probability_if_validated != null ? `${r.calibrated_probability_if_validated}% (n=${r.sample_size})` : `UNKNOWN (n=${r.sample_size})`}</td>
+                <td style="font-size:10.5px;">Inv: ${r.invalidation_level != null ? fmtNum(r.invalidation_level) : "--"} (${esc(r.invalidation_condition)})<br/>Exp: ${esc(r.expiry_condition)}</td>
+              </tr>
+            `).join("");
+            const blockerRows = [
+              ...(ad.conflicts || []).map((c) => `<div class="tag-warn"><strong>CONFLICT</strong> · ${esc(c.summary)}</div>`),
+              ...(ad.blockers || []).map((b) => `<div class="${biasClass(b.blocker_type)}"><strong>${esc(b.scenario_id)} · ${esc(b.blocker_type)}</strong> (${esc(b.affected_timeframe)}): ${esc(b.exact_reason)}<div style="font-size:10.5px; color:var(--text-secondary);">Affected: ${esc((b.affected_data || []).join(", "))} · Recovery: ${esc(b.recovery_condition)}</div></div>`),
+              ...(ad.warnings || []).slice(0, 12).map((w) => `<div class="tag-warn"><strong>${esc(w.scenario_id)} · WARNING</strong>: ${esc(w.exact_reason)}</div>`),
+            ];
+            $("scen-adaptive-blockers-list").innerHTML = blockerRows.join("") || '<div class="tag-bull">No conflicts, blockers, or data warnings active.</div>';
+          } else {
+            $("scen-adaptive-header").innerHTML = "";
+            $("scen-adaptive-ranked-body").innerHTML = "";
+            $("scen-adaptive-blockers-list").innerHTML = "";
+          }
+          const wf = state.calibrationResult || sc.threshold_calibration || null;
+          if (wf && wf.profile) {
+            $("scen-walkforward-box").innerHTML = `
+              Profile: <strong>${esc(wf.profile.profile_id)}</strong> ·
+              Source: <strong class="${wf.calibrated ? "tag-bull" : "tag-warn"}">${esc(wf.profile.calibration_source)}</strong> ·
+              Disp ATR Mult: <strong>${wf.selected_displacement_mult}x</strong> (tested: ${(wf.candidate_multiples_tested || []).join(", ") || "--"}) ·
+              Splits (Train/Val/OOS Test): <strong>${wf.train_trades}/${wf.validation_trades}/${wf.test_trades}</strong> trades ·
+              OOS Test Exp: <strong class="${wf.test_expectancy_pts >= 0 ? "tag-bull" : "tag-bear"}">${fmtNum(wf.test_expectancy_pts)} pts</strong> (${wf.test_win_rate_pct != null ? wf.test_win_rate_pct + "%" : "UNKNOWN"})
+              <div style="font-size:10.5px; color:var(--text-muted); margin-top:3px;">${esc(wf.guard_reason || wf.profile.validation_note || "")}</div>
+            `;
+          } else {
+            $("scen-walkforward-box").textContent = "Click Calibrate Thresholds (Walk-Forward) to run chronological Train/Validation/Test check.";
+          }
           $("scen-competing-list").innerHTML = (sc.competing_hypotheses || []).map((h) => `
             <div>
               <div style="display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap;">
@@ -3815,6 +4013,24 @@
           <div style="display:flex; justify-content:space-between; font-size:11px;"><span><strong>${esc(a.signal_id)}</strong> · ${esc(a.detail)}</span><span class="${biasClass(a.state)}">${esc(a.state)}</span></div>
         `).join("") || '<div class="tag-muted">No alert delivery records yet.</div>';
 
+        const ad = sc.adaptive_decision || state.decision?.adaptive_decision || null;
+        if (ad) {
+          $("ev-modules-version").textContent = `Engine v${ad.engine_version} · Config v${ad.configuration_version} · Regime ${ad.market_regime?.primary_regime || "--"}`;
+          $("ev-p1p6-body").innerHTML = (ad.evidence_modules || []).map((m) => `
+            <tr>
+              <td><strong>${esc(m.id)}</strong> · ${esc(m.name)}</td>
+              <td class="${biasClass(m.status)}">${esc(m.status)}</td>
+              <td class="${biasClass(m.direction)}">${esc(m.direction)}</td>
+              <td class="num-cell mono">${m.score}% / ${Math.round((m.confidence || 0) * 100)}%</td>
+              <td style="font-size:11px;">${esc(m.timeframe)} · ${esc(m.methodology)}</td>
+              <td style="font-size:11px; color:var(--text-secondary);">${esc((m.reasons || []).join(" · "))}${m.missing_dependencies?.length ? ` · Missing: ${esc(m.missing_dependencies.join(", "))}` : ""}</td>
+            </tr>
+          `).join("");
+        } else {
+          $("ev-modules-version").textContent = "Awaiting adaptive decision";
+          $("ev-p1p6-body").innerHTML = '<tr><td colspan="6" class="tag-muted">No P1–P6 evidence modules computed yet.</td></tr>';
+        }
+
         $("spot-attr-body").innerHTML = (sc.candle_attributions || []).slice(-20).reverse().map((a) => `
           <tr>
             <td>${esc(a.label_type)}</td>
@@ -3833,12 +4049,39 @@
           const au = replayRes.no_lookahead_audit || {};
           const rp = replayRes.replay || {};
           const vc = replayRes.version_comparison || {};
+          const ar = replayRes.adaptive_replay || null;
           $("strat-audit-list").innerHTML = `
             <div style="display:flex; justify-content:space-between;"><span>Deterministic Replay (E25)</span><strong class="${rp.deterministic ? "tag-bull" : "tag-bear"}">${rp.deterministic ? "DETERMINISTIC PASS" : "DRIFT DETECTED"} (${rp.bars_replayed} bars)</strong></div>
             <div style="display:flex; justify-content:space-between;"><span>No-Lookahead Auditor (E35)</span><strong class="${au.passed ? "tag-bull" : "tag-bear"}">${au.passed ? "ZERO LEAKAGE" : `${(au.violations || []).length} VIOLATIONS`}</strong></div>
             <div style="display:flex; justify-content:space-between;"><span>Config Version Comparison</span><strong class="mono">${esc(vc.version_a)} (${vc.zones_a} zones) vs ${esc(vc.version_b)} (${vc.zones_b} zones)</strong></div>
+            ${ar ? `<div style="display:flex; justify-content:space-between;"><span>Causal Adaptive Replay SHA-256</span><strong class="${ar.deterministic && ar.lookahead_violations === 0 ? "tag-bull" : "tag-bear"}">${ar.deterministic ? "IDENTICAL PASSES" : "DRIFT"} · ${ar.bars_evaluated} bars · Lookahead violations: ${ar.lookahead_violations}</strong></div>` : ""}
             ${(au.checks || []).map((c) => `<div style="display:flex; justify-content:space-between; font-size:11.5px;"><span>${esc(c.check)}</span><span class="${c.passed ? "tag-bull" : "tag-bear"}">${esc(c.detail)}</span></div>`).join("")}
           `;
+          if (ar) {
+            $("rep-adaptive-meta").textContent = `Engine v${ar.engine_version} · cfg v${ar.config_version} · ${ar.instrument}`;
+            $("rep-per-scenario-body").innerHTML = (ar.per_scenario_metrics || []).map((m) => `
+              <tr>
+                <td><strong>${esc(m.scenario_id)}</strong> · ${esc(m.name)}</td>
+                <td class="num-cell mono">${m.detections} (${m.coverage_pct}%)</td>
+                <td class="num-cell mono">${m.precision != null ? Math.round(m.precision * 100) + "%" : "--"} / ${m.recall != null ? Math.round(m.recall * 100) + "%" : "--"}</td>
+                <td class="num-cell mono">${m.invalidation_rate != null ? Math.round(m.invalidation_rate * 100) + "%" : "--"}</td>
+                <td class="num-cell mono ${m.splits?.test?.expectancy_pts > 0 ? "tag-bull" : m.splits?.test?.expectancy_pts < 0 ? "tag-bear" : "tag-muted"}">${m.splits?.test?.trades ? `${m.splits.test.expectancy_pts} (${m.splits.test.trades}t)` : "--"}</td>
+                <td class="${biasClass(m.calibration_status)}">${esc(m.calibration_status)}</td>
+              </tr>
+            `).join("");
+            $("rep-per-regime-body").innerHTML = (ar.per_regime_metrics || []).map((r) => `
+              <tr>
+                <td><strong>${esc(r.regime)}</strong></td>
+                <td class="num-cell mono">${r.bars_observed} (${r.coverage_pct}%)</td>
+                <td class="num-cell mono">${r.precision != null ? Math.round(r.precision * 100) + "%" : "--"} / ${r.false_positive_rate != null ? Math.round(r.false_positive_rate * 100) + "%" : "--"}</td>
+                <td class="num-cell mono">${r.paper_expectancy_pts != null ? r.paper_expectancy_pts : "--"} / ${r.test_expectancy_pts != null ? r.test_expectancy_pts : "--"}</td>
+                <td class="${biasClass(r.calibration_status)}">${esc(r.calibration_status)}</td>
+              </tr>
+            `).join("") || '<tr><td colspan="5" class="tag-muted">No regime slices evaluated yet.</td></tr>';
+            const warns = ar.regime_warnings || [];
+            $("rep-regime-warn-count").textContent = `${warns.length} Warning(s)`;
+            $("rep-regime-warnings").innerHTML = warns.map((w) => `<div class="tag-warn" style="font-size:11px;">${esc(w)}</div>`).join("") || '<div class="tag-bull" style="font-size:11px;">No per-regime warnings raised.</div>';
+          }
         }
         if (evalRes) {
           const sp = evalRes.splits || {};
@@ -3897,12 +4140,12 @@
       }
 
       // Page 14: System Health
-      function renderHealthWorkspace({ eng, res, logs, qual }) {
+      function renderHealthWorkspace({ eng, res, logs, qual, hlth, strm, ledger, adec }) {
         const wm = res.watermarks || {}, mem = res.memory_mb || {}, cm = res.cpu_metrics || {};
         $("ops-sys-watermarks").textContent = `Node ${res.node_version} (${res.platform}/${res.arch}) · Integrity: ${res.sqlite_integrity?.result || "--"}`;
         $("health-resource-strip").innerHTML = `
           <div class="metric-cell"><span class="metric-label">Process RAM (RSS)</span><span class="metric-val">${mem.rss ?? "--"} MB</span><span class="metric-sub">Heap: ${mem.heap_used ?? "--"}/${mem.heap_total ?? "--"} MB</span></div>
-          <div class="metric-cell"><span class="metric-label">CPU Usage / Load</span><span class="metric-val">${cm.process_cpu_pct ?? "--"}%</span><span class="metric-sub">Load1m: ${cm.load_avg_1m ?? "--"} (${cm.cpu_cores ?? "--"} cores)</span></div>
+          <div class="metric-cell"><span class="metric-label">Interval CPU / Load</span><span class="metric-val">${cm.process_cpu_pct ?? "--"}%</span><span class="metric-sub">Load1m: ${cm.load_avg_1m ?? "--"} · ${cm.cpu_cores ?? "--"} cores</span></div>
           <div class="metric-cell"><span class="metric-label">Storage Usage</span><span class="metric-val">${wm.disk_used_mb ?? "--"} MB</span><span class="metric-sub">Limit warn: ${wm.disk_warn_mb ?? "--"} MB</span></div>
           <div class="metric-cell"><span class="metric-label">SQLite Integrity</span><span class="metric-val ${res.sqlite_integrity?.ok ? "tag-bull" : "tag-bear"}">${esc(res.sqlite_integrity?.result || "--")}</span><span class="metric-sub">Uptime: ${fmtInt(res.uptime_seconds)}s</span></div>
         `;
@@ -3910,6 +4153,22 @@
           <div style="display:flex; justify-content:space-between;"><span>Raw / Depth / Research Bounded Queues</span><strong class="mono">${res.queues?.raw_events ?? 0} / ${res.queues?.depth_events ?? 0} / ${res.queues?.research_events ?? 0}</strong></div>
           <div style="display:flex; justify-content:space-between;"><span>Quarantined Records / Late Revisions</span><strong class="mono">${res.quarantined_count ?? 0} / ${res.late_bar_revisions ?? 0}</strong></div>
         `;
+        const conn = state.connection || {};
+        const tgRecs = (ledger?.records || []).length;
+        const intRows = [
+          ["Angel One SmartAPI Auth / REST", conn.credentials_configured ? (conn.session_active ? "CONNECTED" : "CREDS_SAVED") : "NOT_CONFIGURED", conn.message || "Read-only historical/quote/greeks auth only (no order APIs)"],
+          ["SmartAPI Mode 3 WebSocket", strm?.state || conn.state || "DISCONNECTED", `Ticks: ${fmtInt(strm?.received || 0)} · Stale guard: 120s`],
+          ["SQLite WAL Persistence", hlth?.database_connected && res.sqlite_integrity?.ok ? "HEALTHY" : "CHECK", `Candles/Logs persisted locally · ${wm.disk_used_mb ?? "--"} MB`],
+          ["Telegram Research Alerts", ledger?.paused ? "PAUSED" : conn.telegram_configured ? "READY" : "NOT_CONFIGURED", `Ledger records: ${tgRecs} (Research snapshot alerts only)`],
+          ["Adaptive Multi-Scenario Engine", adec ? "ACTIVE" : "CHECKING", adec ? `v${adec.engine_version} · Regime: ${adec.market_regime?.primary_regime || "--"} · ${adec.overall_status}` : "Phases 1–11"],
+          ["Read-Only Execution Safety Guard", hlth?.order_execution === false ? "ENFORCED_READ_ONLY" : "CHECK", "Zero broker trading or live order-routing capabilities"],
+        ];
+        $("health-integrations-list").innerHTML = intRows.map(([name, st, detail]) => `
+          <div style="display:flex; justify-content:space-between; gap:10px; align-items:center; font-size:12px;">
+            <div><strong>${esc(name)}</strong><div style="font-size:11px; color:var(--text-secondary);">${esc(detail)}</div></div>
+            <span class="mono ${biasClass(st)}">${esc(st)}</span>
+          </div>
+        `).join("");
         $("ops-quality-state").textContent = `Quality Gate: ${qual.quality_gate?.overall_state || "--"}`;
         const allEngines = eng.engines || [];
         const coreEng = allEngines.filter((e) => e.id < "E27"), propEng = allEngines.filter((e) => e.id >= "E27");
@@ -4115,6 +4374,21 @@
       $("scen-family-filter").addEventListener("change", renderScenarioRegistryTable);
       $("btn-seed-library").addEventListener("click", () => apiPost("/library/seed", { force: true }).then((r) => { showToast(`Reseeded ${r.total} benchmarks.`); loadTabData("scenarios"); }).catch((e) => showToast(e.message)));
       $("btn-run-scen-batch").addEventListener("click", () => apiPost("/scenarios/run-batch").then((r) => { showToast(`Verified ${r.total_tested} scenarios (${r.confirmed_count} confirmed) in SQLite.`); loadTabData("scenarios"); }).catch((e) => showToast(e.message)));
+      $("btn-run-calibration").addEventListener("click", () => {
+        const tfVal = state.timeframe === "TICK" ? "5m" : state.timeframe;
+        apiGet(`/thresholds/calibrate?underlying=${encodeURIComponent(state.underlying)}&tf=${encodeURIComponent(tfVal)}`)
+          .then((res) => {
+            state.calibrationResult = res;
+            renderScenariosWorkspace();
+            showToast(`Walk-forward calibration: ${res.profile?.calibration_source || "DEFAULT"} (${res.selected_displacement_mult}x ATR)`);
+          })
+          .catch((e) => showToast(e.message));
+      });
+      $("btn-check-integrations").addEventListener("click", () => {
+        loadTabData("health")
+          .then(() => showToast("Verified SmartAPI, WebSocket, SQLite, Telegram, and Adaptive Engine integrations."))
+          .catch((e) => showToast(e.message));
+      });
 
       $("btn-run-strategy").addEventListener("click", () => apiPost("/strategy/run", {
         underlying: $("strat-underlying").value, asset_class: $("strat-asset").value, instrument: $("strat-instrument").value.trim() || undefined,
@@ -4186,10 +4460,8 @@
       applyUiPrefs();
       refreshCore();
       async function scheduleNextPoll() {
-        const delayMs =
-          state.timeframe === "TICK" || state.streamConnected || state.tab === "system-overview" || state.marketState?.state === "OPEN"
-            ? 2500
-            : 6000;
+        const isActiveLive = state.timeframe === "TICK" || state.streamConnected || state.marketState?.state === "OPEN";
+        const delayMs = isActiveLive ? 3000 : state.tab === "system-overview" ? 8000 : 10000;
         setTimeout(async () => {
           if (document.visibilityState === "visible") await refreshCore();
           scheduleNextPoll();

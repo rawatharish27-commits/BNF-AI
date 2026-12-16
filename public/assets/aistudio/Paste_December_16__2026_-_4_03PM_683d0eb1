@@ -1,0 +1,759 @@
+BNF-AI — Permanent Adaptive Multi-Scenario Decision Engine Implementation
+ROLE
+Act as a Senior Quantitative Systems Architect, Market Microstructure Engineer, TypeScript Backend Architect, and Financial Research Systems Engineer.
+Your task is to audit and upgrade the existing BNF-AI project into a robust, adaptive, multi-scenario market research and paper-signal engine.
+Do not build a new disconnected project. Work with the existing repository, preserve existing functionality, and make controlled, testable changes.
+1. NON-NEGOTIABLE REQUIREMENTS
+Never claim 100% prediction accuracy.
+Never fabricate market data, indicators, volume, OI, Greeks, delta, CVD, depth, or historical results.
+Missing fields must remain UNKNOWN, not zero or false.
+Every signal must retain source, timestamp, instrument, timeframe, calculation method, and data-quality metadata.
+Never let one scenario's missing confirmation block unrelated scenarios.
+Never use a universal P1-to-P6 sequential confirmation chain.
+Evaluate all eligible scenarios independently and in parallel.
+Keep the existing project structure and working features unless a change is justified and tested.
+Do not add broker order placement, automated execution, or live-trading functionality. This project is for market research and paper simulation only.
+Never describe a signal as guaranteed or perfectly accurate.
+2. PHASE 0 — REPOSITORY AUDIT
+Before editing:
+Inspect the complete existing repository and actual working tree.
+Identify current application entry points, services, APIs, database schemas, WebSocket handlers, analytics modules, signal engine, E00–E36 engines, dashboard, and Telegram notification module.
+Read the existing F&O checklist, ENGINE_MATRIX.md, data dictionary, scenario definitions, and existing decision compiler.
+Map every existing P1–P6 dependency.
+Identify duplicated calculations, stale-data handling, instrument mismatches, timestamp inconsistencies, look-ahead risks, and incorrect fallback behavior.
+Identify all existing tests and test commands.
+Create a baseline report with:
+Existing behavior
+Implemented functionality
+Partial functionality
+Missing functionality
+Proxy calculations
+Data limitations
+Existing blockers
+Regression risks
+Do not modify files during this phase.
+3. PHASE 1 — DATA CONTRACT AND QUALITY LAYER
+Create a centralized data-quality and instrument-validation layer.
+Validate:
+Instrument identity and exchange
+Spot/Futures/Options asset class
+Symbol and expiry
+Timeframe
+Timestamp and timezone
+Feed freshness
+Out-of-order ticks
+Duplicate events
+Missing OHLCV fields
+Invalid prices and quantities
+WebSocket connection and reconnect state
+Historical/live source consistency
+Use explicit field states:
+AVAILABLE
+UNKNOWN
+STALE
+INVALID
+NOT_SUPPORTED
+A missing field must never silently become zero.
+Data-quality failures must be scoped to the affected instrument, timeframe, calculation, or scenario.
+Do not globally disable unrelated scenarios when one data source is unavailable.
+4. PHASE 2 — MARKET REGIME DETECTION
+Build an adaptive market-regime engine.
+It must identify, where supported by available data:
+TRENDING_UP
+TRENDING_DOWN
+RANGE_BOUND
+HIGH_VOLATILITY
+LOW_VOLATILITY
+VOLATILITY_EXPANSION
+VOLATILITY_COMPRESSION
+GAP_UP
+GAP_DOWN
+BREAKOUT
+BREAKDOWN
+FAILED_BREAKOUT
+FAILED_BREAKDOWN
+REVERSAL_TRANSITION
+UNKNOWN_REGIME
+Use price structure, realized volatility, ATR, volume, VWAP, market profile, and available derivatives context.
+Do not rely on one fixed indicator or one universal threshold.
+Thresholds must be configurable and validated through historical walk-forward testing. Do not use future bars or future information in regime classification.
+Support mixed and transitioning regimes instead of forcing every observation into one category.
+5. PHASE 3 — PARALLEL SCENARIO ENGINES
+Build independent scenario evaluators:
+S01 BULLISH_REVERSAL
+S02 BEARISH_REVERSAL
+S03 BULLISH_CONTINUATION
+S04 BEARISH_CONTINUATION
+S05 RANGE_ROTATION
+S06 RANGE_BREAKOUT
+S07 RANGE_BREAKDOWN
+S08 FAILED_BULLISH_BREAKOUT
+S09 FAILED_BEARISH_BREAKDOWN
+S10 VOLATILITY_EXPANSION
+S11 VOLATILITY_COMPRESSION
+S12 GAP_CONTINUATION
+S13 GAP_REVERSAL
+S14 AUCTION_FAILURE
+S15 NO_CLEAR_SCENARIO
+Each evaluator must:
+Run independently.
+Define its own required evidence.
+Define optional supporting evidence.
+Define contradiction rules.
+Define invalidation conditions.
+Define expiry conditions.
+Return a structured result.
+Explain why it passed, failed, or remains a candidate.
+A scenario must not require conditions that are irrelevant to its market logic.
+Example:
+A bearish continuation scenario may qualify through bearish structure and continuation evidence without requiring a new liquidity sweep.
+A reversal scenario must have its own reversal-specific evidence.
+A missing FVG must not globally block a valid range or continuation scenario.
+6. PHASE 4 — P1–P6 EVIDENCE FRAMEWORK
+Retain P1–P6 as reusable evidence modules, not sequential universal gates.
+P1: Structure and Liquidity
+HH, HL, LH, LL
+BOS and CHoCH
+Swing points
+BSL and SSL
+EQH and EQL
+Liquidity sweeps
+Structural acceptance and rejection
+P2: Displacement and Momentum
+Candle range versus adaptive ATR
+Relative volume
+Directional displacement
+Follow-through
+Failed displacement
+P3: Zones and Price Reaction
+FVG
+Order Blocks
+Mitigation
+Retest
+Rejection
+Zone invalidation
+P4: Higher-Timeframe Context
+1m, 3m, 5m, 15m, 30m
+1h, 4h, Daily, Weekly
+Structure alignment
+Conflicting timeframes
+Data availability per timeframe
+P5: Derivatives and Market Microstructure
+Futures price and OI
+OI regime
+Options chain
+PCR
+Greeks and IV
+Available market depth
+Volume and order-flow proxies
+P6: Data Integrity and Session Context
+Data freshness
+Market session
+Instrument consistency
+Timeframe completeness
+Historical/live data separation
+Risk and paper-simulation validation
+Every evidence module must return:
+status
+value
+source
+timestamp
+timeframe
+methodology
+confidence or reliability measure
+missing-data reason
+applicable scenarios
+7. PHASE 5 — BLOCKER REPLACEMENT
+Replace the existing global blocker architecture with three explicit categories:
+A. DATA_INTEGRITY_BLOCK
+Blocks only the analysis dependent on invalid, stale, or mismatched data.
+B. SCENARIO_PREREQUISITE_FAILURE
+Rejects only the scenario whose explicitly documented prerequisites failed.
+C. EVIDENCE_WARNING
+Records missing optional evidence, disagreement, weak confirmation, or opposing scenarios without blocking unrelated candidates.
+No global conflict lock is permitted for ordinary analytical disagreement.
+Every blocked scenario must expose:
+scenario_id
+blocker_type
+exact_reason
+affected_data
+affected_timeframe
+timestamp
+recovery_condition
+8. PHASE 6 — SCENARIO RANKING AND DECISION ENGINE
+Evaluate all eligible scenario results together.
+Rank them using:
+Scenario-specific evidence quality
+Structure quality
+Displacement quality
+Confirmation quality
+Data reliability
+Higher-timeframe compatibility
+Derivatives evidence where available
+Contradictory evidence
+Historical out-of-sample performance
+Do not interpret a raw score as a probability of winning.
+If a probability is displayed, it must come from a separately validated and calibrated model using out-of-sample data.
+The decision engine must support:
+CONFIRMED_AS_RESEARCH
+CANDIDATE
+WATCH
+CONFLICTED
+INVALIDATED
+EXPIRED
+DATA_WARNING
+BLOCKED
+NO_VALID_SIGNAL
+Do not force a directional decision when evidence is insufficient.
+If bullish and bearish scenarios are both credible, preserve both and explain their different conditions and invalidation levels.
+9. PHASE 7 — ADAPTIVE THRESHOLD CALIBRATION
+Remove arbitrary hardcoded thresholds where they are not justified.
+Implement configurable threshold profiles based on:
+Instrument
+Timeframe
+Volatility regime
+Market regime
+Session
+Scenario type
+Use historical data to calibrate thresholds.
+Use walk-forward validation and out-of-sample testing.
+Prevent:
+Look-ahead bias
+Data leakage
+Survivorship bias
+Overfitting
+Repeated tuning against the same test set
+Keep a versioned configuration and record which threshold profile generated each result.
+Do not automatically modify production thresholds from a small sample of recent signals.
+10. PHASE 8 — SIGNAL OUTPUT CONTRACT
+Every research signal must include:
+signal_id
+instrument
+exchange
+asset_class
+timeframe
+detected_regime
+scenario_id
+direction
+status
+evidence_score
+calibrated_probability_if_validated
+source_data_quality
+confirmed_evidence
+missing_evidence
+contradictory_evidence
+entry_reference_price
+invalidation_reference
+target_reference_levels_if_supported
+scenario_expiry
+timestamp
+engine_version
+configuration_version
+explanation
+blockers
+warnings
+Distinguish a chart reference price from an executable price. Do not claim that a paper reference price is an actual fill.
+11. PHASE 9 — HISTORICAL REPLAY AND TESTING
+Build deterministic historical replay.
+Test:
+Strong trending sessions
+Range-bound sessions
+Gap-up sessions
+Gap-down sessions
+Reversal sessions
+Failed breakouts
+Failed breakdowns
+High-volatility sessions
+Low-volatility sessions
+Mixed and conflicting conditions
+Missing OI
+Missing Greeks
+Missing depth
+Missing FVG
+Missing higher-timeframe data
+WebSocket disconnects
+Stale ticks
+Instrument mismatch
+Incomplete candles
+For every test, verify that unrelated scenarios continue running when one scenario fails.
+Measure:
+Scenario detection coverage
+False-positive rate
+False-negative rate
+Precision and recall
+Signal frequency
+Invalidation rate
+Time-to-detection
+Calibration quality
+Performance by instrument and regime
+Paper-simulation results after realistic costs and slippage assumptions
+Report results separately for each scenario and regime. Do not use one aggregate accuracy number to hide poor performance in a particular market condition.
+12. PHASE 10 — DASHBOARD AND EXPLANATION
+Display:
+Current market regime
+All active scenarios
+Scenario rankings
+Confirmed and missing evidence
+Conflicting scenarios
+Data-quality warnings
+Blocked scenarios and exact reasons
+Invalidation conditions
+Historical performance by scenario
+Engine and configuration version
+Do not show only the winning scenario. Make competing scenarios visible.
+13. PHASE 11 — IMPLEMENTATION SAFETY
+Implement in small, reversible phases.
+Before each phase:
+Identify files to change.
+Explain the reason for each change.
+Preserve existing working behavior.
+Add tests before or alongside logic changes.
+After each phase:
+Run TypeScript type checking.
+Run unit tests.
+Run integration tests.
+Run historical replay tests.
+Report actual command output.
+Report modified files.
+Report failures honestly.
+Do not claim that a feature is implemented unless its code and tests support that claim.
+Do not delete or overwrite original modules without explicit justification.
+14. FINAL ACCEPTANCE CRITERIA
+The project is acceptable only when:
+All eligible scenarios are evaluated independently.
+A missing optional indicator cannot globally block a valid unrelated scenario.
+A bearish continuation does not require a fresh bearish liquidity sweep unless its own documented logic explicitly requires it.
+A reversal is evaluated with reversal-specific evidence.
+Data-integrity failures remain enforceable.
+UNKNOWN is never converted into fabricated confirmation.
+Conflicting scenarios remain visible.
+No forced BUY/SELL output is produced when evidence is insufficient.
+Historical replay is deterministic.
+No look-ahead bias is present in tests.
+Paper-simulation performance is measured out of sample.
+Existing application functions continue to work.
+No broker order execution has been introduced.
+EXECUTION ORDER
+First deliver the Phase 0 audit report. Do not start changing code until the audit and proposed file-level change plan are available.
+Then implement Phase 1 through Phase 11 incrementally, testing and reporting each phase.
+The goal is not to remove all safeguards. The goal is to remove inappropriate global analytical blockers while retaining strict data integrity, scenario-specific validation, and honest uncertainty. आपकी बात सही है। अगर BNF-AI में हर दिन एक ही fixed condition, P1–P6 की एक ही sequence और एक ही confirmation chain लागू रहेगी, तो बदलती हुई market conditions में अच्छे signals भी छूटेंगे। इसका समाधान thresholds को ढीला करना नहीं, बल्कि पूरे decision engine की architecture बदलना है।
+एक बात स्पष्ट है: कोई भी market system हर परिस्थिति में 100% accurate signal की गारंटी नहीं दे सकता। लेकिन ऐसा architecture बनाया जा सकता है जिसमें कोई वैध market scenario केवल इसलिए reject न हो कि कोई असंबंधित condition पूरी नहीं हुई।
+1. Permanent solution: Adaptive Multi-Scenario Decision Engine
+BNF-AI — Adaptive Market Intelligence Engine
+Proposed target architecture · Research and paper simulation
+LIVE / HISTORICAL MARKET DATA
+Spot · Futures · Options · OI · Greeks · Depth · Volume · Constituents · VIX
+1. Data Quality & Instrument Validation
+Freshness · Timestamp · Symbol · Expiry · Missing fields · Source integrity
+2. Market Regime Detection
+Trend · Range · Volatility · Expansion · Compression · Gap · Transition
+3. Parallel Scenario Discovery
+Bullish Reversal
+Bearish Reversal
+Bullish Continuation
+Bearish Continuation
+Range / Auction
+Breakout / Breakdown
+4. Scenario-Specific Evidence Evaluation
+P1–P6 · Structure · Displacement · Zones · HTF · Derivatives · Session
+5. Scenario Ranking & Conflict Resolution
+Evidence strength · Contradictions · Data confidence · Historical performance
+6. Research Signal & Decision Output
+Direction · Scenario · Confidence · Evidence · Invalidation · Status · Explanation
+2. सबसे महत्वपूर्ण बदलाव: एक ही condition सभी scenarios पर लागू नहीं होगी
+हर scenario की अपनी अलग confirmation requirements होंगी।
+Scenario	मुख्य evidence	क्या अनिवार्य नहीं होना चाहिए
+Bullish reversal	Bearish exhaustion, bullish structure shift, recovery evidence	हर बार fresh SSL sweep
+Bearish reversal	Bullish exhaustion, bearish structure shift, rejection evidence	हर बार fresh BSL sweep
+Bullish continuation	Bullish structure, higher low, continuation evidence	नया CHoCH
+Bearish continuation	Bearish structure, lower high, bearish BOS	नया liquidity sweep
+Range / Auction	Range boundaries, failed acceptance, rotation	Trend confirmation
+Breakout / Breakdown	Range exit, displacement, acceptance/retest evidence	अनिवार्य OB/FVG retest
+ये proposed scenario definitions हैं। इन्हें आपके मौजूदा E00–E36 engine और उपलब्ध data fields के साथ validate करना होगा।
+3. P1–P6 को बदलने का सही तरीका
+P1–P6 को universal sequential blockers मत बनाइए।
+Pillar	नई भूमिका
+P1 – Structure & Liquidity	Scenario के अनुसार structure evidence
+P2 – Displacement	Momentum और expansion evidence
+P3 – FVG / Order Block	Location और reaction evidence
+P4 – Higher Timeframe	Directional context
+P5 – OI / Depth / Options	Derivatives confirmation, जहां data उपलब्ध हो
+P6 – Data Quality & Session	केवल relevant data-integrity और session validation
+मुख्य नियम: P1 fail होने पर सभी scenarios बंद नहीं होने चाहिए। उदाहरण के लिए, continuation scenario bearish BOS पर आधारित हो सकता है, जबकि reversal scenario को अलग evidence चाहिए।
+तीन प्रकार के blockers अलग करें
+A. Hard data-integrity block
+Block allowed
+गलत instrument, corrupted data, invalid timestamp, stale feed या गलत expiry होने पर संबंधित analysis रोकना जरूरी है।
+B. Scenario prerequisite
+Scoped block
+किसी एक scenario की आवश्यक condition न मिले तो सिर्फ वही scenario reject हो। बाकी scenarios चलते रहें।
+C. Optional evidence / conflict
+Never global block
+Missing FVG, missing OI, opposing HTF signal या कम confirmation को evidence score और warning में दिखाएं। इनसे दूसरे valid scenarios बंद न हों।
+ध्यान दें: Missing data को zero या neutral मानकर positive confirmation नहीं बनाना है। उसे UNKNOWN रखना है।
+4. नया decision logic
+मेरा सुझाव है कि engine निम्न states में काम करे:
+Status	अर्थ
+CONFIRMED_AS_RESEARCH	निर्धारित scenario requirements पूरी
+CANDIDATE	मजबूत संभावित scenario, confirmation बाकी
+WATCH	Scenario विकसित हो रहा है
+CONFLICTED	एक से अधिक मजबूत विपरीत scenarios
+INVALIDATED	Scenario की मूल संरचना टूट गई
+EXPIRED	Scenario की वैधता अवधि समाप्त
+DATA_WARNING	जरूरी data उपलब्ध नहीं या संदिग्ध
+BLOCKED	संबंधित scenario की hard prerequisite विफल
+सभी scenarios एक साथ evaluate होंगे। फिर engine उनके evidence और data quality के आधार पर rank करेगा।
+महत्वपूर्ण: Signal generator को हर परिस्थिति में BUY/SELL देने के लिए मजबूर नहीं करना है। जब evidence अपर्याप्त हो, NO_VALID_SIGNAL भी एक सही और आवश्यक decision है।
+5. AI Coding Agent के लिए implementation prompt
+नीचे वाला prompt BNF-AI के मौजूदा codebase को audit करके architecture बदलने के लिए है। इसे सीधे coding agent में दें।
+BNF-AI — Permanent Adaptive Multi-Scenario Decision Engine Implementation
+ROLE
+Act as a Senior Quantitative Systems Architect, Market Microstructure Engineer, TypeScript Backend Architect, and Financial Research Systems Engineer.
+Your task is to audit and upgrade the existing BNF-AI project into a robust, adaptive, multi-scenario market research and paper-signal engine.
+Do not build a new disconnected project. Work with the existing repository, preserve existing functionality, and make controlled, testable changes.
+1. NON-NEGOTIABLE REQUIREMENTS
+Never claim 100% prediction accuracy.
+Never fabricate market data, indicators, volume, OI, Greeks, delta, CVD, depth, or historical results.
+Missing fields must remain UNKNOWN, not zero or false.
+Every signal must retain source, timestamp, instrument, timeframe, calculation method, and data-quality metadata.
+Never let one scenario's missing confirmation block unrelated scenarios.
+Never use a universal P1-to-P6 sequential confirmation chain.
+Evaluate all eligible scenarios independently and in parallel.
+Keep the existing project structure and working features unless a change is justified and tested.
+Do not add broker order placement, automated execution, or live-trading functionality. This project is for market research and paper simulation only.
+Never describe a signal as guaranteed or perfectly accurate.
+2. PHASE 0 — REPOSITORY AUDIT
+Before editing:
+Inspect the complete existing repository and actual working tree.
+Identify current application entry points, services, APIs, database schemas, WebSocket handlers, analytics modules, signal engine, E00–E36 engines, dashboard, and Telegram notification module.
+Read the existing F&O checklist, ENGINE_MATRIX.md, data dictionary, scenario definitions, and existing decision compiler.
+Map every existing P1–P6 dependency.
+Identify duplicated calculations, stale-data handling, instrument mismatches, timestamp inconsistencies, look-ahead risks, and incorrect fallback behavior.
+Identify all existing tests and test commands.
+Create a baseline report with:
+Existing behavior
+Implemented functionality
+Partial functionality
+Missing functionality
+Proxy calculations
+Data limitations
+Existing blockers
+Regression risks
+Do not modify files during this phase.
+3. PHASE 1 — DATA CONTRACT AND QUALITY LAYER
+Create a centralized data-quality and instrument-validation layer.
+Validate:
+Instrument identity and exchange
+Spot/Futures/Options asset class
+Symbol and expiry
+Timeframe
+Timestamp and timezone
+Feed freshness
+Out-of-order ticks
+Duplicate events
+Missing OHLCV fields
+Invalid prices and quantities
+WebSocket connection and reconnect state
+Historical/live source consistency
+Use explicit field states:
+AVAILABLE
+UNKNOWN
+STALE
+INVALID
+NOT_SUPPORTED
+A missing field must never silently become zero.
+Data-quality failures must be scoped to the affected instrument, timeframe, calculation, or scenario.
+Do not globally disable unrelated scenarios when one data source is unavailable.
+4. PHASE 2 — MARKET REGIME DETECTION
+Build an adaptive market-regime engine.
+It must identify, where supported by available data:
+TRENDING_UP
+TRENDING_DOWN
+RANGE_BOUND
+HIGH_VOLATILITY
+LOW_VOLATILITY
+VOLATILITY_EXPANSION
+VOLATILITY_COMPRESSION
+GAP_UP
+GAP_DOWN
+BREAKOUT
+BREAKDOWN
+FAILED_BREAKOUT
+FAILED_BREAKDOWN
+REVERSAL_TRANSITION
+UNKNOWN_REGIME
+Use price structure, realized volatility, ATR, volume, VWAP, market profile, and available derivatives context.
+Do not rely on one fixed indicator or one universal threshold.
+Thresholds must be configurable and validated through historical walk-forward testing. Do not use future bars or future information in regime classification.
+Support mixed and transitioning regimes instead of forcing every observation into one category.
+5. PHASE 3 — PARALLEL SCENARIO ENGINES
+Build independent scenario evaluators:
+S01 BULLISH_REVERSAL
+S02 BEARISH_REVERSAL
+S03 BULLISH_CONTINUATION
+S04 BEARISH_CONTINUATION
+S05 RANGE_ROTATION
+S06 RANGE_BREAKOUT
+S07 RANGE_BREAKDOWN
+S08 FAILED_BULLISH_BREAKOUT
+S09 FAILED_BEARISH_BREAKDOWN
+S10 VOLATILITY_EXPANSION
+S11 VOLATILITY_COMPRESSION
+S12 GAP_CONTINUATION
+S13 GAP_REVERSAL
+S14 AUCTION_FAILURE
+S15 NO_CLEAR_SCENARIO
+Each evaluator must:
+Run independently.
+Define its own required evidence.
+Define optional supporting evidence.
+Define contradiction rules.
+Define invalidation conditions.
+Define expiry conditions.
+Return a structured result.
+Explain why it passed, failed, or remains a candidate.
+A scenario must not require conditions that are irrelevant to its market logic.
+Example:
+A bearish continuation scenario may qualify through bearish structure and continuation evidence without requiring a new liquidity sweep.
+A reversal scenario must have its own reversal-specific evidence.
+A missing FVG must not globally block a valid range or continuation scenario.
+6. PHASE 4 — P1–P6 EVIDENCE FRAMEWORK
+Retain P1–P6 as reusable evidence modules, not sequential universal gates.
+P1: Structure and Liquidity
+HH, HL, LH, LL
+BOS and CHoCH
+Swing points
+BSL and SSL
+EQH and EQL
+Liquidity sweeps
+Structural acceptance and rejection
+P2: Displacement and Momentum
+Candle range versus adaptive ATR
+Relative volume
+Directional displacement
+Follow-through
+Failed displacement
+P3: Zones and Price Reaction
+FVG
+Order Blocks
+Mitigation
+Retest
+Rejection
+Zone invalidation
+P4: Higher-Timeframe Context
+1m, 3m, 5m, 15m, 30m
+1h, 4h, Daily, Weekly
+Structure alignment
+Conflicting timeframes
+Data availability per timeframe
+P5: Derivatives and Market Microstructure
+Futures price and OI
+OI regime
+Options chain
+PCR
+Greeks and IV
+Available market depth
+Volume and order-flow proxies
+P6: Data Integrity and Session Context
+Data freshness
+Market session
+Instrument consistency
+Timeframe completeness
+Historical/live data separation
+Risk and paper-simulation validation
+Every evidence module must return:
+status
+value
+source
+timestamp
+timeframe
+methodology
+confidence or reliability measure
+missing-data reason
+applicable scenarios
+7. PHASE 5 — BLOCKER REPLACEMENT
+Replace the existing global blocker architecture with three explicit categories:
+A. DATA_INTEGRITY_BLOCK
+Blocks only the analysis dependent on invalid, stale, or mismatched data.
+B. SCENARIO_PREREQUISITE_FAILURE
+Rejects only the scenario whose explicitly documented prerequisites failed.
+C. EVIDENCE_WARNING
+Records missing optional evidence, disagreement, weak confirmation, or opposing scenarios without blocking unrelated candidates.
+No global conflict lock is permitted for ordinary analytical disagreement.
+Every blocked scenario must expose:
+scenario_id
+blocker_type
+exact_reason
+affected_data
+affected_timeframe
+timestamp
+recovery_condition
+8. PHASE 6 — SCENARIO RANKING AND DECISION ENGINE
+Evaluate all eligible scenario results together.
+Rank them using:
+Scenario-specific evidence quality
+Structure quality
+Displacement quality
+Confirmation quality
+Data reliability
+Higher-timeframe compatibility
+Derivatives evidence where available
+Contradictory evidence
+Historical out-of-sample performance
+Do not interpret a raw score as a probability of winning.
+If a probability is displayed, it must come from a separately validated and calibrated model using out-of-sample data.
+The decision engine must support:
+CONFIRMED_AS_RESEARCH
+CANDIDATE
+WATCH
+CONFLICTED
+INVALIDATED
+EXPIRED
+DATA_WARNING
+BLOCKED
+NO_VALID_SIGNAL
+Do not force a directional decision when evidence is insufficient.
+If bullish and bearish scenarios are both credible, preserve both and explain their different conditions and invalidation levels.
+9. PHASE 7 — ADAPTIVE THRESHOLD CALIBRATION
+Remove arbitrary hardcoded thresholds where they are not justified.
+Implement configurable threshold profiles based on:
+Instrument
+Timeframe
+Volatility regime
+Market regime
+Session
+Scenario type
+Use historical data to calibrate thresholds.
+Use walk-forward validation and out-of-sample testing.
+Prevent:
+Look-ahead bias
+Data leakage
+Survivorship bias
+Overfitting
+Repeated tuning against the same test set
+Keep a versioned configuration and record which threshold profile generated each result.
+Do not automatically modify production thresholds from a small sample of recent signals.
+10. PHASE 8 — SIGNAL OUTPUT CONTRACT
+Every research signal must include:
+signal_id
+instrument
+exchange
+asset_class
+timeframe
+detected_regime
+scenario_id
+direction
+status
+evidence_score
+calibrated_probability_if_validated
+source_data_quality
+confirmed_evidence
+missing_evidence
+contradictory_evidence
+entry_reference_price
+invalidation_reference
+target_reference_levels_if_supported
+scenario_expiry
+timestamp
+engine_version
+configuration_version
+explanation
+blockers
+warnings
+Distinguish a chart reference price from an executable price. Do not claim that a paper reference price is an actual fill.
+11. PHASE 9 — HISTORICAL REPLAY AND TESTING
+Build deterministic historical replay.
+Test:
+Strong trending sessions
+Range-bound sessions
+Gap-up sessions
+Gap-down sessions
+Reversal sessions
+Failed breakouts
+Failed breakdowns
+High-volatility sessions
+Low-volatility sessions
+Mixed and conflicting conditions
+Missing OI
+Missing Greeks
+Missing depth
+Missing FVG
+Missing higher-timeframe data
+WebSocket disconnects
+Stale ticks
+Instrument mismatch
+Incomplete candles
+For every test, verify that unrelated scenarios continue running when one scenario fails.
+Measure:
+Scenario detection coverage
+False-positive rate
+False-negative rate
+Precision and recall
+Signal frequency
+Invalidation rate
+Time-to-detection
+Calibration quality
+Performance by instrument and regime
+Paper-simulation results after realistic costs and slippage assumptions
+Report results separately for each scenario and regime. Do not use one aggregate accuracy number to hide poor performance in a particular market condition.
+12. PHASE 10 — DASHBOARD AND EXPLANATION
+Display:
+Current market regime
+All active scenarios
+Scenario rankings
+Confirmed and missing evidence
+Conflicting scenarios
+Data-quality warnings
+Blocked scenarios and exact reasons
+Invalidation conditions
+Historical performance by scenario
+Engine and configuration version
+Do not show only the winning scenario. Make competing scenarios visible.
+13. PHASE 11 — IMPLEMENTATION SAFETY
+Implement in small, reversible phases.
+Before each phase:
+Identify files to change.
+Explain the reason for each change.
+Preserve existing working behavior.
+Add tests before or alongside logic changes.
+After each phase:
+Run TypeScript type checking.
+Run unit tests.
+Run integration tests.
+Run historical replay tests.
+Report actual command output.
+Report modified files.
+Report failures honestly.
+Do not claim that a feature is implemented unless its code and tests support that claim.
+Do not delete or overwrite original modules without explicit justification.
+14. FINAL ACCEPTANCE CRITERIA
+The project is acceptable only when:
+All eligible scenarios are evaluated independently.
+A missing optional indicator cannot globally block a valid unrelated scenario.
+A bearish continuation does not require a fresh bearish liquidity sweep unless its own documented logic explicitly requires it.
+A reversal is evaluated with reversal-specific evidence.
+Data-integrity failures remain enforceable.
+UNKNOWN is never converted into fabricated confirmation.
+Conflicting scenarios remain visible.
+No forced BUY/SELL output is produced when evidence is insufficient.
+Historical replay is deterministic.
+No look-ahead bias is present in tests.
+Paper-simulation performance is measured out of sample.
+Existing application functions continue to work.
+No broker order execution has been introduced.
+EXECUTION ORDER
+First deliver the Phase 0 audit report. Do not start changing code until the audit and proposed file-level change plan are available.
+Then implement Phase 1 through Phase 11 incrementally, testing and reporting each phase.
+The goal is not to remove all safeguards. The goal is to remove inappropriate global analytical blockers while retaining strict data integrity, scenario-specific validation, and honest uncertainty.
+6. इसे सही तरीके से verify कैसे करना है?
+सिर्फ 22/22 tests passed पर्याप्त नहीं होगा। आपको एक अलग Scenario Coverage Test Suite चाहिए।
+उदाहरण के लिए:
+Test condition	Expected behaviour
+Bearish BOS, fresh sweep नहीं	Bearish continuation evaluate हो
+Bullish sweep, लेकिन bearish structure कायम	Reversal और continuation दोनों अलग evaluate हों
+FVG unavailable	केवल FVG-dependent scenario प्रभावित हो
+OI unavailable	बाकी price-structure scenarios चलें
+HTF bullish, LTF bearish	दोनों evidence सुरक्षित रहें, conflict दिखे
+WebSocket stale	प्रभावित live-data analysis पर warning/block
+Range market	Range engine सक्रिय हो, trend signal जबरन न बने
+Gap-down और continuation	Gap और continuation scenarios स्वतंत्र evaluate हों

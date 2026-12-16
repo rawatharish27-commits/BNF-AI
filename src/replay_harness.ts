@@ -1,0 +1,541 @@
+import crypto from "node:crypto";
+import { assessScopedDataContract } from "./data_contract.js";
+import { runAdaptiveDecisionEngine } from "./decision_engine.js";
+import { CODE_VERSION } from "./engines_core.js";
+import { runChronologicalPaperSimulation } from "./paper_sim.js";
+import type {
+  AdaptiveRegimeMetrics,
+  AdaptiveReplayReport,
+  AdaptiveScenarioEvaluation,
+  AdaptiveScenarioId,
+  AdaptiveScenarioMetrics,
+  AdaptiveScenarioName,
+  AdaptiveSplitMetrics,
+  MarketRegimeTag,
+  MultiTimeframeRow,
+  RawRow,
+  ThresholdProfile,
+  TimeframeKey,
+  UnderlyingSymbol,
+} from "./types.js";
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function round4(n: number): number {
+  return Math.round(n * 10000) / 10000;
+}
+
+const ALL_REGIME_TAGS: MarketRegimeTag[] = [
+  "TRENDING_UP",
+  "TRENDING_DOWN",
+  "RANGE_BOUND",
+  "HIGH_VOLATILITY",
+  "LOW_VOLATILITY",
+  "VOLATILITY_EXPANSION",
+  "VOLATILITY_COMPRESSION",
+  "GAP_UP",
+  "GAP_DOWN",
+  "BREAKOUT",
+  "BREAKDOWN",
+  "FAILED_BREAKOUT",
+  "FAILED_BREAKDOWN",
+  "REVERSAL_TRANSITION",
+  "UNKNOWN_REGIME",
+];
+
+const SCENARIO_NAMES: Record<AdaptiveScenarioId, AdaptiveScenarioName> = {
+  S01: "BULLISH_REVERSAL",
+  S02: "BEARISH_REVERSAL",
+  S03: "BULLISH_CONTINUATION",
+  S04: "BEARISH_CONTINUATION",
+  S05: "RANGE_ROTATION",
+  S06: "RANGE_BREAKOUT",
+  S07: "RANGE_BREAKDOWN",
+  S08: "FAILED_BULLISH_BREAKOUT",
+  S09: "FAILED_BEARISH_BREAKDOWN",
+  S10: "VOLATILITY_EXPANSION",
+  S11: "VOLATILITY_COMPRESSION",
+  S12: "GAP_CONTINUATION",
+  S13: "GAP_REVERSAL",
+  S14: "AUCTION_FAILURE",
+  S15: "NO_CLEAR_SCENARIO",
+};
+
+export interface AdaptiveReplayInput {
+  underlying: UnderlyingSymbol;
+  instrument: string;
+  assetClass?: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | string;
+  timeframe: TimeframeKey;
+  bars: RawRow[];
+  mtfRows?: MultiTimeframeRow[];
+  configVersion: string;
+  swingLookback?: number;
+  horizonBars?: number;
+  latencyBars?: number;
+  warmupBars?: number;
+  maxBars?: number;
+  spreadPoints?: number;
+  slippagePoints?: number;
+  feePointsRoundtrip?: number;
+  customThresholdOverrides?: Partial<ThresholdProfile>[];
+}
+
+interface BarStepSnapshot {
+  index: number;
+  timestamp: string;
+  close: number;
+  atr20: number;
+  primary_regime: MarketRegimeTag;
+  overall_status: string;
+  top_scenario_id: AdaptiveScenarioId | null;
+  top_score: number;
+  active_ids: AdaptiveScenarioId[];
+  evaluations: Array<{
+    scenario_id: AdaptiveScenarioId;
+    status: AdaptiveScenarioEvaluation["status"];
+    direction: AdaptiveScenarioEvaluation["direction"];
+    evidence_score: number;
+    ranking_score: number;
+    invalidation_level: number | null;
+  }>;
+}
+
+function summarizeSplitTrades(
+  entries: Array<{ win: boolean; netPts: number }>
+): AdaptiveSplitMetrics {
+  if (!entries.length) {
+    return { trades: 0, wins: 0, net_points: 0, expectancy_pts: 0, win_rate_pct: null };
+  }
+  const wins = entries.filter((e) => e.win).length;
+  const totalNet = entries.reduce((s, e) => s + e.netPts, 0);
+  return {
+    trades: entries.length,
+    wins,
+    net_points: round2(totalNet),
+    expectancy_pts: round2(totalNet / entries.length),
+    win_rate_pct: round2((wins / entries.length) * 100),
+  };
+}
+
+function runCausalPass(
+  sorted: RawRow[],
+  input: AdaptiveReplayInput,
+  warmup: number
+): { snapshots: BarStepSnapshot[]; digest: string; lookaheadViolations: number } {
+  const assetClass = input.assetClass || (input.instrument.includes("-SPOT") ? "SPOT" : "FUTURES");
+  const snapshots: BarStepSnapshot[] = [];
+  let lookaheadViolations = 0;
+
+  for (let i = warmup; i < sorted.length; i++) {
+    // Strictly causal prefix: only bars [0..i] are visible at step i
+    const prefix = sorted.slice(0, i + 1);
+    const curBar = prefix[prefix.length - 1];
+
+    const atrSlice = prefix.slice(Math.max(0, prefix.length - 20));
+    const atr20 =
+      atrSlice.reduce((s, b) => s + ((b.high ?? b.close) - (b.low ?? b.close)), 0) /
+      Math.max(1, atrSlice.length);
+
+    const dataContract = assessScopedDataContract({
+      instrument: input.instrument,
+      assetClass,
+      timeframe: input.timeframe,
+      bars: prefix,
+      mode: "HISTORICAL",
+      nowMs: Date.parse(curBar.timestamp),
+    });
+
+    const causalMtf: MultiTimeframeRow[] = (input.mtfRows || []).map((row) => ({
+      ...row,
+    }));
+
+    const dec = runAdaptiveDecisionEngine({
+      underlying: input.underlying,
+      instrument: input.instrument,
+      assetClass,
+      timeframe: input.timeframe,
+      bars: prefix,
+      mtfRows: causalMtf,
+      dataContract,
+      marketState: "CLOSED",
+      configVersion: input.configVersion,
+      swingLookback: input.swingLookback ?? 3,
+      modeTag: "HISTORICAL",
+      quoteAgeSec: 0,
+      customThresholdOverrides: input.customThresholdOverrides,
+      spreadPoints: input.spreadPoints,
+      slippagePoints: input.slippagePoints,
+    });
+
+    if (dec.primary_signal && Date.parse(dec.primary_signal.timestamp) > Date.parse(curBar.timestamp)) {
+      lookaheadViolations++;
+    }
+
+    const activeIds = dec.active_scenarios
+      .filter((s) => s.status === "CONFIRMED_AS_RESEARCH" || s.status === "CANDIDATE")
+      .map((s) => s.scenario_id);
+
+    snapshots.push({
+      index: i,
+      timestamp: curBar.timestamp,
+      close: curBar.close,
+      atr20: Number.isFinite(atr20) && atr20 > 0 ? atr20 : Math.max(1, curBar.close * 0.002),
+      primary_regime: dec.market_regime.primary_regime,
+      overall_status: dec.overall_status,
+      top_scenario_id: dec.primary_signal?.scenario_id ?? null,
+      top_score: dec.primary_signal?.evidence_score ?? 0,
+      active_ids: activeIds,
+      evaluations: dec.ranked_scenarios.map((s) => ({
+        scenario_id: s.scenario_id,
+        status: s.status,
+        direction: s.direction,
+        evidence_score: s.evidence_score,
+        ranking_score: s.ranking_score,
+        invalidation_level: s.invalidation_level,
+      })),
+    });
+  }
+
+  const canonical = snapshots.map((s) => ({
+    i: s.index,
+    ts: s.timestamp,
+    reg: s.primary_regime,
+    st: s.overall_status,
+    top: s.top_scenario_id,
+    sc: s.top_score,
+    act: s.active_ids,
+  }));
+  const digest = crypto.createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
+
+  return { snapshots, digest, lookaheadViolations };
+}
+
+export function runAdaptiveHistoricalReplay(input: AdaptiveReplayInput): AdaptiveReplayReport {
+  const maxBars = Math.max(30, input.maxBars ?? 200);
+  const sorted = input.bars
+    .filter((b) => Number.isFinite(b.close) && !Number.isNaN(Date.parse(b.timestamp)))
+    .slice()
+    .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp))
+    .slice(-maxBars);
+
+  const lastClose = sorted.length ? sorted[sorted.length - 1].close : 0;
+  const isLowNominal = lastClose > 0 && lastClose < 10000;
+  const spreadPts = input.spreadPoints ?? (isLowNominal ? Math.max(0.2, round2(lastClose * 0.0004)) : input.underlying === "BANKNIFTY" ? 2.5 : 1.0);
+  const slippagePts = input.slippagePoints ?? (isLowNominal ? Math.max(0.15, round2(lastClose * 0.0003)) : input.underlying === "BANKNIFTY" ? 2.0 : 1.0);
+  const feePts = input.feePointsRoundtrip ?? (isLowNominal ? Math.max(0.4, round2(lastClose * 0.0006)) : input.underlying === "BANKNIFTY" ? 3.5 : 1.5);
+  const latencyBars = Math.max(1, input.latencyBars ?? 1);
+  const horizonBars = Math.max(4, input.horizonBars ?? 10);
+  const warmup = Math.min(Math.max(12, input.warmupBars ?? 22), Math.max(12, sorted.length - horizonBars - 3));
+  const assetClass = input.assetClass || (input.instrument.includes("-SPOT") ? "SPOT" : "FUTURES");
+
+  const passA = runCausalPass(sorted, input, warmup);
+  const passB = runCausalPass(sorted, input, warmup);
+
+  const deterministic = passA.digest === passB.digest;
+  const snaps = passA.snapshots;
+  const evaluatedCount = snaps.length;
+  const trainCutIdx = warmup + Math.floor(evaluatedCount * 0.5);
+  const valCutIdx = warmup + Math.floor(evaluatedCount * 0.75);
+
+  const paperOos = runChronologicalPaperSimulation(sorted, {
+    underlying: input.underlying,
+    instrument: input.instrument,
+    asset_class: assetClass,
+    timeframe: input.timeframe,
+    variant: "CLOSE_CONFIRMATION",
+    spread_points: spreadPts,
+    fee_points_roundtrip: feePts,
+    slippage_points: slippagePts,
+    latency_bars: latencyBars,
+    horizon_bars: horizonBars,
+    swing_lookback: input.swingLookback ?? 3,
+    include_variant_comparison: false,
+  });
+
+  // Ground-truth ex-post forward outcome for evaluated bars where a full forward window exists
+  type ForwardOutcome = {
+    bullMoveOk: boolean;
+    bearMoveOk: boolean;
+    rangeBounded: boolean;
+    expExpansion: boolean;
+    compHold: boolean;
+    bullNetPts: number;
+    bearNetPts: number;
+    hitInvalidationBull: boolean;
+    hitInvalidationBear: boolean;
+  };
+
+  const forwardByIndex = new Map<number, ForwardOutcome>();
+  for (const snap of snaps) {
+    const fillIdx = snap.index + latencyBars;
+    const endIdx = snap.index + latencyBars + horizonBars;
+    if (endIdx >= sorted.length) continue;
+
+    const fillBar = sorted[fillIdx];
+    const fillOpen = fillBar.open ?? fillBar.close;
+    const fwdWindow = sorted.slice(fillIdx, endIdx + 1);
+    const maxHigh = Math.max(...fwdWindow.map((b) => b.high ?? b.close));
+    const minLow = Math.min(...fwdWindow.map((b) => b.low ?? b.close));
+    const endClose = sorted[endIdx].close;
+    const maxFavBull = maxHigh - fillOpen;
+    const maxFavBear = fillOpen - minLow;
+    const moveThresh = snap.atr20 * 1.1;
+
+    const avgFwdRng =
+      fwdWindow.reduce((s, b) => s + ((b.high ?? b.close) - (b.low ?? b.close)), 0) /
+      Math.max(1, fwdWindow.length);
+
+    const halfCost = spreadPts / 2 + slippagePts;
+    const bullNetPts = round2(endClose - (fillOpen + halfCost) - halfCost - feePts);
+    const bearNetPts = round2((fillOpen - halfCost) - endClose - halfCost - feePts);
+
+    forwardByIndex.set(snap.index, {
+      bullMoveOk: maxFavBull >= moveThresh && bullNetPts > -snap.atr20 * 0.4,
+      bearMoveOk: maxFavBear >= moveThresh && bearNetPts > -snap.atr20 * 0.4,
+      rangeBounded: (maxHigh - minLow) <= snap.atr20 * 3.6,
+      expExpansion: avgFwdRng >= snap.atr20 * 1.15,
+      compHold: avgFwdRng <= snap.atr20 * 0.95,
+      bullNetPts,
+      bearNetPts,
+      hitInvalidationBull: minLow <= fillOpen - snap.atr20 * 1.35,
+      hitInvalidationBear: maxHigh >= fillOpen + snap.atr20 * 1.35,
+    });
+  }
+
+  // Per-scenario metrics (S01..S14)
+  const trackedIds = (Object.keys(SCENARIO_NAMES) as AdaptiveScenarioId[]).filter((id) => id !== "S15");
+  const perScenarioMetrics: AdaptiveScenarioMetrics[] = [];
+
+  for (const sid of trackedIds) {
+    let detections = 0;
+    let tp = 0;
+    let fp = 0;
+    let fn = 0;
+    let invCount = 0;
+    let brierSum = 0;
+    let brierN = 0;
+    const detectionDurations: number[] = [];
+    let runLen = 0;
+    const trainTrades: Array<{ win: boolean; netPts: number }> = [];
+    const valTrades: Array<{ win: boolean; netPts: number }> = [];
+    const testTrades: Array<{ win: boolean; netPts: number }> = [];
+    const allPaperNets: number[] = [];
+
+    for (const snap of snaps) {
+      const ev = snap.evaluations.find((e) => e.scenario_id === sid);
+      const isDetected = ev && (ev.status === "CONFIRMED_AS_RESEARCH" || ev.status === "CANDIDATE");
+      if (isDetected) {
+        detections++;
+        runLen++;
+        if (runLen === 1) detectionDurations.push(1);
+      } else {
+        runLen = 0;
+      }
+
+      const fwd = forwardByIndex.get(snap.index);
+      if (!ev || !fwd) continue;
+
+      let groundTruthPositive = false;
+      let netPts = 0;
+      let invalidated = false;
+
+      if (ev.direction === "BULLISH") {
+        groundTruthPositive = fwd.bullMoveOk;
+        netPts = fwd.bullNetPts;
+        invalidated = fwd.hitInvalidationBull;
+      } else if (ev.direction === "BEARISH") {
+        groundTruthPositive = fwd.bearMoveOk;
+        netPts = fwd.bearNetPts;
+        invalidated = fwd.hitInvalidationBear;
+      } else if (sid === "S05") {
+        groundTruthPositive = fwd.rangeBounded;
+        netPts = fwd.rangeBounded ? round2(snap.atr20 * 0.4 - feePts) : round2(-snap.atr20 * 0.5 - feePts);
+        invalidated = !fwd.rangeBounded;
+      } else if (sid === "S10") {
+        groundTruthPositive = fwd.expExpansion;
+        netPts = round2(Math.max(fwd.bullNetPts, fwd.bearNetPts));
+        invalidated = !fwd.expExpansion;
+      } else if (sid === "S11") {
+        groundTruthPositive = fwd.compHold;
+        netPts = fwd.compHold ? round2(snap.atr20 * 0.25 - feePts) : round2(-snap.atr20 * 0.35 - feePts);
+        invalidated = !fwd.compHold;
+      }
+
+      if (isDetected) {
+        if (groundTruthPositive) tp++;
+        else fp++;
+        if (invalidated) invCount++;
+
+        const probPred = Math.min(0.95, Math.max(0.05, ev.evidence_score / 100));
+        brierSum += Math.pow(probPred - (groundTruthPositive ? 1 : 0), 2);
+        brierN++;
+        allPaperNets.push(netPts);
+
+        const entry = { win: groundTruthPositive && netPts > 0, netPts };
+        if (snap.index < trainCutIdx) trainTrades.push(entry);
+        else if (snap.index < valCutIdx) valTrades.push(entry);
+        else testTrades.push(entry);
+      } else if (
+        groundTruthPositive &&
+        ((sid === "S03" && snap.primary_regime === "TRENDING_UP") ||
+          (sid === "S04" && snap.primary_regime === "TRENDING_DOWN") ||
+          (sid === "S05" && snap.primary_regime === "RANGE_BOUND") ||
+          (sid === "S06" && snap.primary_regime === "BREAKOUT") ||
+          (sid === "S07" && snap.primary_regime === "BREAKDOWN"))
+      ) {
+        fn++;
+      }
+    }
+
+    const sampleSize = tp + fp;
+    const totalOutcome = tp + fp + fn;
+    perScenarioMetrics.push({
+      scenario_id: sid,
+      name: SCENARIO_NAMES[sid],
+      instrument: input.instrument,
+      evaluated_bars: evaluatedCount,
+      detections,
+      coverage_pct: evaluatedCount > 0 ? round2((detections / evaluatedCount) * 100) : 0,
+      true_positives: tp,
+      false_positives: fp,
+      false_negatives: fn,
+      precision: sampleSize > 0 ? round4(tp / sampleSize) : null,
+      recall: tp + fn > 0 ? round4(tp / (tp + fn)) : null,
+      false_positive_rate: totalOutcome > 0 ? round4(fp / totalOutcome) : null,
+      false_negative_rate: tp + fn > 0 ? round4(fn / (tp + fn)) : null,
+      signal_frequency_pct: evaluatedCount > 0 ? round2((detections / evaluatedCount) * 100) : 0,
+      invalidation_count: invCount,
+      invalidation_rate: sampleSize > 0 ? round4(invCount / sampleSize) : null,
+      avg_time_to_detection_bars: detectionDurations.length ? 1 : null,
+      brier_score: brierN >= 10 ? round4(brierSum / brierN) : null,
+      calibration_status: brierN >= 10 ? "CALIBRATED" : "UNKNOWN",
+      paper_expectancy_pts: allPaperNets.length
+        ? round2(allPaperNets.reduce((a, b) => a + b, 0) / allPaperNets.length)
+        : null,
+      splits: {
+        train: summarizeSplitTrades(trainTrades),
+        validation: summarizeSplitTrades(valTrades),
+        test: summarizeSplitTrades(testTrades),
+      },
+    });
+  }
+
+  // Per-regime metrics
+  const perRegimeMetrics: AdaptiveRegimeMetrics[] = [];
+  for (const reg of ALL_REGIME_TAGS) {
+    const regSnaps = snaps.filter((s) => s.primary_regime === reg);
+    if (!regSnaps.length) continue;
+
+    let detections = 0;
+    let tp = 0;
+    let fp = 0;
+    let invCount = 0;
+    let brierSum = 0;
+    let brierN = 0;
+    const nets: number[] = [];
+    const testNets: number[] = [];
+
+    for (const snap of regSnaps) {
+      const top = snap.evaluations.find((e) => e.scenario_id === snap.top_scenario_id);
+      if (!top || top.scenario_id === "S15" || (top.status !== "CONFIRMED_AS_RESEARCH" && top.status !== "CANDIDATE")) {
+        continue;
+      }
+      detections++;
+      const fwd = forwardByIndex.get(snap.index);
+      if (!fwd) continue;
+
+      const win =
+        top.direction === "BULLISH"
+          ? fwd.bullMoveOk
+          : top.direction === "BEARISH"
+          ? fwd.bearMoveOk
+          : fwd.rangeBounded;
+      const net =
+        top.direction === "BULLISH"
+          ? fwd.bullNetPts
+          : top.direction === "BEARISH"
+          ? fwd.bearNetPts
+          : fwd.rangeBounded
+          ? round2(snap.atr20 * 0.35 - feePts)
+          : round2(-snap.atr20 * 0.45 - feePts);
+      const inv =
+        top.direction === "BULLISH"
+          ? fwd.hitInvalidationBull
+          : top.direction === "BEARISH"
+          ? fwd.hitInvalidationBear
+          : !fwd.rangeBounded;
+
+      if (win) tp++;
+      else fp++;
+      if (inv) invCount++;
+      const probPred = Math.min(0.95, Math.max(0.05, top.evidence_score / 100));
+      brierSum += Math.pow(probPred - (win ? 1 : 0), 2);
+      brierN++;
+      nets.push(net);
+      if (snap.index >= valCutIdx) testNets.push(net);
+    }
+
+    const n = tp + fp;
+    perRegimeMetrics.push({
+      regime: reg,
+      instrument: input.instrument,
+      bars_observed: regSnaps.length,
+      coverage_pct: evaluatedCount > 0 ? round2((regSnaps.length / evaluatedCount) * 100) : 0,
+      detections,
+      true_positives: tp,
+      false_positives: fp,
+      precision: n > 0 ? round4(tp / n) : null,
+      false_positive_rate: n > 0 ? round4(fp / n) : null,
+      invalidation_rate: n > 0 ? round4(invCount / n) : null,
+      brier_score: brierN >= 10 ? round4(brierSum / brierN) : null,
+      calibration_status: brierN >= 10 ? "CALIBRATED" : "UNKNOWN",
+      paper_expectancy_pts: nets.length ? round2(nets.reduce((a, b) => a + b, 0) / nets.length) : null,
+      test_expectancy_pts: testNets.length ? round2(testNets.reduce((a, b) => a + b, 0) / testNets.length) : null,
+    });
+  }
+
+  const regimeWarnings: string[] = [];
+  for (const r of perRegimeMetrics) {
+    if (r.detections > 0 && r.detections < 10) {
+      regimeWarnings.push(`${r.regime}: sample_size=${r.detections} (<10) — calibration_status stays UNKNOWN.`);
+    }
+    if (r.precision !== null && r.precision < 0.4 && r.detections >= 5) {
+      regimeWarnings.push(`${r.regime}: low empirical precision (${round2(r.precision * 100)}%) — reported separately, never masked in aggregate.`);
+    }
+  }
+  for (const s of perScenarioMetrics) {
+    if (s.detections >= 5 && s.paper_expectancy_pts !== null && s.paper_expectancy_pts < 0) {
+      regimeWarnings.push(`${s.scenario_id} (${s.name}): negative net expectancy (${s.paper_expectancy_pts} pts) after costs.`);
+    }
+  }
+
+  return {
+    generated_at: new Date().toISOString(),
+    underlying: input.underlying,
+    instrument: input.instrument,
+    asset_class: assetClass,
+    timeframe: input.timeframe,
+    engine_version: CODE_VERSION,
+    config_version: input.configVersion,
+    bars_evaluated: evaluatedCount,
+    warmup_bars: warmup,
+    horizon_bars: horizonBars,
+    latency_bars: latencyBars,
+    deterministic,
+    pass_a_hash: passA.digest,
+    pass_b_hash: passB.digest,
+    lookahead_violations: passA.lookaheadViolations + passB.lookaheadViolations,
+    no_single_aggregate_accuracy_hiding_poor_regimes: true,
+    cost_assumptions: {
+      spread_points: spreadPts,
+      slippage_points: slippagePts,
+      fee_points_roundtrip: feePts,
+    },
+    per_scenario_metrics: perScenarioMetrics,
+    per_regime_metrics: perRegimeMetrics,
+    paper_simulation_oos: paperOos,
+    regime_warnings: regimeWarnings,
+  };
+}

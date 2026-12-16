@@ -22,6 +22,7 @@ export interface PaperSimOptions {
   latency_bars?: number;
   horizon_bars?: number;
   swing_lookback?: number;
+  displacement_atr_mult?: number;
   expiry_context?: string;
   include_variant_comparison?: boolean;
 }
@@ -100,12 +101,13 @@ export function runChronologicalPaperSimulation(
     const curRng = curHi - curLo;
 
     // Causal candidate trigger: SSL Sweep+Reclaim or BSL Sweep+Rejection + Expansion
+    const dispMult = opts.displacement_atr_mult ?? 1.1;
     let direction: "BULLISH" | "BEARISH" | null = null;
     let invalidationRef = cur.close;
-    if (curLo < refLow && cur.close > refLow && curRng > atr * 1.1) {
+    if (curLo < refLow && cur.close > refLow && curRng > atr * dispMult) {
       direction = "BULLISH";
       invalidationRef = round2(curLo - atr * 0.35);
-    } else if (curHi > refHigh && cur.close < refHigh && curRng > atr * 1.1) {
+    } else if (curHi > refHigh && cur.close < refHigh && curRng > atr * dispMult) {
       direction = "BEARISH";
       invalidationRef = round2(curHi + atr * 0.35);
     }

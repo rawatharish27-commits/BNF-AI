@@ -8,7 +8,7 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test tests/blueprint.test.ts",
+    "test": "tsx --test tests/blueprint.test.ts tests/adaptive_engine.test.ts tests/scenario_coverage.test.ts",
     "ops": "node scripts/bnf-ops.mjs"
   },
   "dependencies": {

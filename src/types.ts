@@ -280,6 +280,7 @@ export interface CompiledDecision {
   };
   rationale: string;
   telegram_eligible: boolean;
+  adaptive_decision?: AdaptiveDecisionReport;
 }
 
 // =====================================================================
@@ -897,3 +898,412 @@ export interface MarketConditionSeed {
   };
   created_at: string;
 }
+
+// =====================================================================
+// Phase 1: Data Contract & Scoped Field Quality Layer
+// =====================================================================
+
+export type FieldQualityStatus =
+  | "AVAILABLE"
+  | "UNKNOWN"
+  | "STALE"
+  | "INVALID"
+  | "NOT_SUPPORTED";
+
+export interface FieldQualityEntry {
+  field: string;
+  status: FieldQualityStatus;
+  value_present: boolean;
+  age_seconds: number | null;
+  reason: string;
+  evidence_class: EvidenceLabel;
+}
+
+export interface DataQualityIssue {
+  code: string;
+  severity: "ERROR" | "WARNING";
+  scope: "REQUIRED" | "OPTIONAL";
+  instrument: string;
+  timeframe?: TimeframeKey;
+  detail: string;
+}
+
+export interface ScopedDataContract {
+  instrument: string;
+  asset_class: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | string;
+  timeframe: TimeframeKey | "TICK";
+  evaluated_at: string;
+  overall_status: FieldQualityStatus;
+  mode: "LIVE" | "HISTORICAL" | "UNKNOWN";
+  stale_after_seconds: number;
+  age_seconds: number | null;
+  bars_count: number;
+  ohlc_valid: boolean;
+  timestamps_monotonic: boolean;
+  duplicates_count: number;
+  missing_required_fields: string[];
+  optional_degraded_fields: string[];
+  fields: Record<string, FieldQualityEntry>;
+  issues: DataQualityIssue[];
+}
+
+// =====================================================================
+// Phase 2: Adaptive Multi-Label Market Regime Detection
+// =====================================================================
+
+export type MarketRegimeTag =
+  | "TRENDING_UP"
+  | "TRENDING_DOWN"
+  | "RANGE_BOUND"
+  | "HIGH_VOLATILITY"
+  | "LOW_VOLATILITY"
+  | "VOLATILITY_EXPANSION"
+  | "VOLATILITY_COMPRESSION"
+  | "GAP_UP"
+  | "GAP_DOWN"
+  | "BREAKOUT"
+  | "BREAKDOWN"
+  | "FAILED_BREAKOUT"
+  | "FAILED_BREAKDOWN"
+  | "REVERSAL_TRANSITION"
+  | "UNKNOWN_REGIME";
+
+export type MarketRegimeTransitionState = "STABLE" | "TRANSITIONING" | "MIXED" | "UNKNOWN";
+
+export interface RegimeDetectionThresholds {
+  atr_fast_window: number;
+  atr_slow_window: number;
+  expansion_ratio: number;
+  compression_ratio: number;
+  high_vol_percentile: number;
+  low_vol_percentile: number;
+  trend_efficiency_min: number;
+  range_efficiency_max: number;
+  gap_min_pct: number;
+  gap_min_atr_mult: number;
+  swing_lookback: number;
+  breakout_buffer_atr: number;
+}
+
+export interface MarketRegimeFeatureSnapshot {
+  bars_analyzed: number;
+  atr_fast: number | null;
+  atr_slow: number | null;
+  atr_ratio: number | null;
+  realized_vol_pct: number | null;
+  volatility_percentile: number | null;
+  trend_efficiency: number | null;
+  directional_slope_atr: number | null;
+  range_width_atr: number | null;
+  range_position_pct: number | null;
+  gap_points: number | null;
+  gap_pct: number | null;
+  vwap_distance_pct: number | null;
+  poc_distance_pct: number | null;
+  india_vix: number | null;
+  oi_regime: string | null;
+  latest_structure_break: string | null;
+}
+
+export interface MarketRegimeState {
+  evaluated_at: string;
+  as_of_bar_time: string | null;
+  instrument: string;
+  timeframe: TimeframeKey;
+  primary_regime: MarketRegimeTag;
+  secondary_regimes: MarketRegimeTag[];
+  all_regimes: MarketRegimeTag[];
+  confidence: number;
+  is_mixed: boolean;
+  transition_state: MarketRegimeTransitionState;
+  evidence_class: EvidenceLabel;
+  feature_snapshot: MarketRegimeFeatureSnapshot;
+  thresholds_used: RegimeDetectionThresholds;
+  reasons: string[];
+  missing_features: string[];
+}
+
+// =====================================================================
+// Phases 3-8: Reusable Evidence Modules, S01-S15 Evaluators, Scoped Blockers,
+//             Ranking Decision Engine, Threshold Profiles & Signal Contract
+// =====================================================================
+
+export type AdaptiveScenarioId =
+  | "S01"
+  | "S02"
+  | "S03"
+  | "S04"
+  | "S05"
+  | "S06"
+  | "S07"
+  | "S08"
+  | "S09"
+  | "S10"
+  | "S11"
+  | "S12"
+  | "S13"
+  | "S14"
+  | "S15";
+
+export type AdaptiveScenarioName =
+  | "BULLISH_REVERSAL"
+  | "BEARISH_REVERSAL"
+  | "BULLISH_CONTINUATION"
+  | "BEARISH_CONTINUATION"
+  | "RANGE_ROTATION"
+  | "RANGE_BREAKOUT"
+  | "RANGE_BREAKDOWN"
+  | "FAILED_BULLISH_BREAKOUT"
+  | "FAILED_BEARISH_BREAKDOWN"
+  | "VOLATILITY_EXPANSION"
+  | "VOLATILITY_COMPRESSION"
+  | "GAP_CONTINUATION"
+  | "GAP_REVERSAL"
+  | "AUCTION_FAILURE"
+  | "NO_CLEAR_SCENARIO";
+
+export type EvidenceModuleId = "P1" | "P2" | "P3" | "P4" | "P5" | "P6";
+
+export interface EvidenceModuleOutput {
+  id: EvidenceModuleId;
+  name: string;
+  status: FieldQualityStatus;
+  value: Record<string, unknown>;
+  score: number;
+  direction: "BULLISH" | "BEARISH" | "NEUTRAL" | "MIXED" | "UNKNOWN";
+  source: string;
+  timestamp: string | null;
+  timeframe: string;
+  methodology: string;
+  confidence: number;
+  reasons: string[];
+  missing_dependencies: string[];
+  missing_data_reason: string | null;
+  data_quality: FieldQualityStatus;
+  applicable_scenarios: AdaptiveScenarioId[];
+}
+
+export type BlockerCategory =
+  | "DATA_INTEGRITY_BLOCK"
+  | "SCENARIO_PREREQUISITE_FAILURE"
+  | "EVIDENCE_WARNING";
+
+export interface ScopedBlockerEntry {
+  scenario_id: AdaptiveScenarioId | "GLOBAL_DATA_SCOPE";
+  blocker_type: BlockerCategory;
+  exact_reason: string;
+  affected_data: string[];
+  affected_timeframe: string;
+  timestamp: string;
+  recovery_condition: string;
+}
+
+export type AdaptiveDecisionStatus =
+  | "CONFIRMED_AS_RESEARCH"
+  | "CANDIDATE"
+  | "WATCH"
+  | "CONFLICTED"
+  | "INVALIDATED"
+  | "EXPIRED"
+  | "DATA_WARNING"
+  | "BLOCKED"
+  | "NO_VALID_SIGNAL";
+
+export interface AdaptiveScenarioEvaluation {
+  scenario_id: AdaptiveScenarioId;
+  name: AdaptiveScenarioName;
+  category: "REVERSAL" | "CONTINUATION" | "RANGE" | "BREAKOUT" | "VOLATILITY" | "GAP" | "AUCTION" | "NONE";
+  status: AdaptiveDecisionStatus;
+  direction: "BULLISH" | "BEARISH" | "NEUTRAL";
+  evidence_score: number;
+  ranking_score: number;
+  calibrated_probability_if_validated: number | null;
+  calibration_status: "CALIBRATED" | "UNKNOWN";
+  sample_size: number;
+  prerequisites_met: string[];
+  missing_prerequisites: string[];
+  confirmations: string[];
+  missing_optional_evidence: string[];
+  contradictions: string[];
+  invalidation_level: number | null;
+  invalidation_condition: string;
+  expiry_condition: string;
+  blockers: ScopedBlockerEntry[];
+  warnings: ScopedBlockerEntry[];
+  explanation: string;
+  linked_blueprint_ids: string[];
+  regime_compatibility_score: number;
+}
+
+export type MarketSessionPhase = "PRE_OPEN" | "OPENING_RANGE" | "MID_SESSION" | "CLOSING_HOUR" | "CLOSED";
+
+export interface ThresholdProfile {
+  profile_id: string;
+  profile_version: string;
+  instrument: string;
+  timeframe: TimeframeKey;
+  volatility_regime: "LOW" | "NORMAL" | "HIGH" | "ANY";
+  market_regime: MarketRegimeTag | "ANY";
+  session_phase: MarketSessionPhase | "ANY";
+  scenario_id: AdaptiveScenarioId | "ANY";
+  displacement_atr_mult: number;
+  min_confirm_score: number;
+  min_candidate_score: number;
+  min_watch_score: number;
+  gap_min_pct: number;
+  rr_min: number;
+  conflict_delta_threshold: number;
+  expiry_bars: number;
+  calibration_source: "DEFAULT" | "WALK_FORWARD_VALIDATED";
+  validation_note: string;
+}
+
+export interface AdaptiveSignalContract {
+  signal_id: string;
+  instrument: string;
+  exchange: string;
+  asset_class: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | string;
+  timeframe: TimeframeKey;
+  detected_regime: MarketRegimeTag;
+  secondary_regimes: MarketRegimeTag[];
+  scenario_id: AdaptiveScenarioId;
+  scenario_name: AdaptiveScenarioName;
+  direction: "BULLISH" | "BEARISH" | "NEUTRAL";
+  status: AdaptiveDecisionStatus;
+  evidence_score: number;
+  calibrated_probability_if_validated: number | null;
+  calibration_status: "CALIBRATED" | "UNKNOWN";
+  source_data_quality: FieldQualityStatus;
+  confirmed_evidence: string[];
+  missing_evidence: string[];
+  contradictory_evidence: string[];
+  entry_reference_price: number | null;
+  entry_price_note: string;
+  simulated_fill_price: number | null;
+  invalidation_reference: number | null;
+  invalidation_condition: string;
+  target_reference_levels_if_supported: number[];
+  scenario_expiry: string;
+  timestamp: string;
+  engine_version: string;
+  configuration_version: string;
+  threshold_profile_id: string;
+  explanation: string;
+  blockers: ScopedBlockerEntry[];
+  warnings: ScopedBlockerEntry[];
+}
+
+export interface AdaptiveDecisionReport {
+  generated_at: string;
+  underlying: UnderlyingSymbol;
+  instrument: string;
+  exchange: string;
+  asset_class: string;
+  timeframe: TimeframeKey;
+  engine_version: string;
+  configuration_version: string;
+  threshold_profile: ThresholdProfile;
+  market_regime: MarketRegimeState;
+  overall_status: AdaptiveDecisionStatus;
+  primary_signal: AdaptiveSignalContract | null;
+  competing_signals: AdaptiveSignalContract[];
+  ranked_scenarios: AdaptiveScenarioEvaluation[];
+  active_scenarios: AdaptiveScenarioEvaluation[];
+  blocked_scenarios: AdaptiveScenarioEvaluation[];
+  invalidated_scenarios: AdaptiveScenarioEvaluation[];
+  evidence_modules: EvidenceModuleOutput[];
+  blockers: ScopedBlockerEntry[];
+  warnings: ScopedBlockerEntry[];
+  conflicts: Array<{
+    bull_scenario_id: AdaptiveScenarioId;
+    bear_scenario_id: AdaptiveScenarioId;
+    bull_score: number;
+    bear_score: number;
+    summary: string;
+  }>;
+  data_contract: ScopedDataContract;
+  explanation: string;
+}
+
+export interface AdaptiveSplitMetrics {
+  trades: number;
+  wins: number;
+  net_points: number;
+  expectancy_pts: number;
+  win_rate_pct: number | null;
+}
+
+export interface AdaptiveScenarioMetrics {
+  scenario_id: AdaptiveScenarioId;
+  name: AdaptiveScenarioName;
+  instrument: string;
+  evaluated_bars: number;
+  detections: number;
+  coverage_pct: number;
+  true_positives: number;
+  false_positives: number;
+  false_negatives: number;
+  precision: number | null;
+  recall: number | null;
+  false_positive_rate: number | null;
+  false_negative_rate: number | null;
+  signal_frequency_pct: number;
+  invalidation_count: number;
+  invalidation_rate: number | null;
+  avg_time_to_detection_bars: number | null;
+  brier_score: number | null;
+  calibration_status: "CALIBRATED" | "UNKNOWN";
+  paper_expectancy_pts: number | null;
+  splits: {
+    train: AdaptiveSplitMetrics;
+    validation: AdaptiveSplitMetrics;
+    test: AdaptiveSplitMetrics;
+  };
+}
+
+export interface AdaptiveRegimeMetrics {
+  regime: MarketRegimeTag;
+  instrument: string;
+  bars_observed: number;
+  coverage_pct: number;
+  detections: number;
+  true_positives: number;
+  false_positives: number;
+  precision: number | null;
+  false_positive_rate: number | null;
+  invalidation_rate: number | null;
+  brier_score: number | null;
+  calibration_status: "CALIBRATED" | "UNKNOWN";
+  paper_expectancy_pts: number | null;
+  test_expectancy_pts: number | null;
+}
+
+export interface AdaptiveReplayReport {
+  generated_at: string;
+  underlying: UnderlyingSymbol;
+  instrument: string;
+  asset_class: string;
+  timeframe: TimeframeKey;
+  engine_version: string;
+  config_version: string;
+  bars_evaluated: number;
+  warmup_bars: number;
+  horizon_bars: number;
+  latency_bars: number;
+  deterministic: boolean;
+  pass_a_hash: string;
+  pass_b_hash: string;
+  lookahead_violations: number;
+  no_single_aggregate_accuracy_hiding_poor_regimes: true;
+  cost_assumptions: {
+    spread_points: number;
+    slippage_points: number;
+    fee_points_roundtrip: number;
+  };
+  per_scenario_metrics: AdaptiveScenarioMetrics[];
+  per_regime_metrics: AdaptiveRegimeMetrics[];
+  paper_simulation_oos: PaperSimulationReport;
+  regime_warnings: string[];
+}
+
+
