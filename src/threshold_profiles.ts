@@ -196,7 +196,7 @@ export function runWalkForwardThresholdCalibration(
   let bestMult = baseProfile.displacement_atr_mult;
   let bestValScore = -Infinity;
 
-  // Select solely on Train+Validation slices — never peek at Test!
+  // Select solely on Validation split inside Train+Validation slice — never fall back to combined Train expectancy or peek at Test!
   for (const mult of candidateMultiples) {
     const simTv = runChronologicalPaperSimulation(trainValBars, {
       underlying,
@@ -204,9 +204,11 @@ export function runWalkForwardThresholdCalibration(
       variant: "CLOSE_CONFIRMATION",
       displacement_atr_mult: mult,
     });
-    // Adjust score mildly for displacement selectivity vs sample support
-    const exp = simTv.splits.validation.trades > 0 ? simTv.splits.validation.expectancy_pts : simTv.expectancy_pts;
-    const sampleSupport = simTv.sample_size >= 5 ? 1 : 0.4;
+    if (simTv.splits.validation.trades < 2) {
+      continue;
+    }
+    const exp = simTv.splits.validation.expectancy_pts;
+    const sampleSupport = simTv.splits.validation.trades >= 3 ? 1 : 0.4;
     const score = exp * sampleSupport - Math.abs(mult - baseProfile.displacement_atr_mult) * 2;
     if (score > bestValScore) {
       bestValScore = score;
@@ -222,20 +224,26 @@ export function runWalkForwardThresholdCalibration(
     displacement_atr_mult: bestMult,
   });
   const totalTrades = fullSim.sample_size;
+  const valTrades = fullSim.splits.validation.trades;
   const oosTrades = fullSim.splits.test.trades;
-  const validated = totalTrades >= 10 && oosTrades >= 2 && splitTrainEnd > 20;
+  const validated =
+    totalTrades >= 10 &&
+    valTrades >= 2 &&
+    oosTrades >= 2 &&
+    splitTrainEnd > 20 &&
+    Number.isFinite(bestValScore);
 
   const profile: ThresholdProfile = validated
     ? {
         ...baseProfile,
         displacement_atr_mult: bestMult,
         calibration_source: "WALK_FORWARD_VALIDATED",
-        validation_note: `Walk-forward validated (${fullSim.splits.train.trades} train / ${fullSim.splits.validation.trades} val / ${oosTrades} OOS test trades).`,
+        validation_note: `Walk-forward validated (${fullSim.splits.train.trades} train / ${valTrades} val / ${oosTrades} OOS test trades).`,
       }
     : {
         ...baseProfile,
         calibration_source: "DEFAULT",
-        validation_note: `Retaining DEFAULT profile: total sample_size=${totalTrades} (<10 min) or OOS test=${oosTrades}. Small-sample auto-tuning blocked.`,
+        validation_note: `Retaining DEFAULT profile: total sample_size=${totalTrades} (<10 min), validation=${valTrades} (<2 min), or OOS test=${oosTrades} (<2 min). Small-sample auto-tuning blocked.`,
       };
 
   return {

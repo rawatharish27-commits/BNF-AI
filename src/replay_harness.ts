@@ -14,6 +14,9 @@ import type {
   MarketRegimeTag,
   MultiTimeframeRow,
   RawRow,
+  ReplayBenchmarkEntry,
+  ReplayCausalChecks,
+  ReplaySensitivityScenario,
   ThresholdProfile,
   TimeframeKey,
   UnderlyingSymbol,
@@ -123,10 +126,11 @@ function runCausalPass(
   sorted: RawRow[],
   input: AdaptiveReplayInput,
   warmup: number
-): { snapshots: BarStepSnapshot[]; digest: string; lookaheadViolations: number } {
+): { snapshots: BarStepSnapshot[]; digest: string; lookaheadViolations: number; htfFutureFilteredCount: number } {
   const assetClass = input.assetClass || (input.instrument.includes("-SPOT") ? "SPOT" : "FUTURES");
   const snapshots: BarStepSnapshot[] = [];
   let lookaheadViolations = 0;
+  let htfFutureFilteredCount = 0;
 
   for (let i = warmup; i < sorted.length; i++) {
     // Strictly causal prefix: only bars [0..i] are visible at step i
@@ -147,9 +151,23 @@ function runCausalPass(
       nowMs: Date.parse(curBar.timestamp),
     });
 
-    const causalMtf: MultiTimeframeRow[] = (input.mtfRows || []).map((row) => ({
-      ...row,
-    }));
+    const curBarMs = Date.parse(curBar.timestamp);
+    const causalMtf: MultiTimeframeRow[] = (input.mtfRows || []).map((row) => {
+      const rowMs = row.last_bar_time ? Date.parse(row.last_bar_time) : NaN;
+      if (Number.isFinite(rowMs) && Number.isFinite(curBarMs) && rowMs > curBarMs) {
+        htfFutureFilteredCount++;
+        return {
+          ...row,
+          trend: "UNAVAILABLE",
+          structure: "UNAVAILABLE_CAUSAL_FILTER",
+          last_close: null,
+          change_pct: null,
+          bars_count: 0,
+          last_bar_time: null,
+        };
+      }
+      return { ...row };
+    });
 
     const dec = runAdaptiveDecisionEngine({
       underlying: input.underlying,
@@ -209,7 +227,7 @@ function runCausalPass(
   }));
   const digest = crypto.createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
 
-  return { snapshots, digest, lookaheadViolations };
+  return { snapshots, digest, lookaheadViolations, htfFutureFilteredCount };
 }
 
 export function runAdaptiveHistoricalReplay(input: AdaptiveReplayInput): AdaptiveReplayReport {
@@ -511,6 +529,141 @@ export function runAdaptiveHistoricalReplay(input: AdaptiveReplayInput): Adaptiv
     }
   }
 
+  const sensitivityProfiles = [
+    {
+      profile_id: "BASE_1X",
+      label: "Base Cost & Latency (1.0x)",
+      spread_points: spreadPts,
+      slippage_points: slippagePts,
+      fee_points_roundtrip: feePts,
+      latency_bars: latencyBars,
+    },
+    {
+      profile_id: "ELEVATED_1_5X",
+      label: "Elevated Slippage & Spread (1.5x)",
+      spread_points: round2(spreadPts * 1.5),
+      slippage_points: round2(slippagePts * 1.5),
+      fee_points_roundtrip: round2(feePts * 1.25),
+      latency_bars: latencyBars,
+    },
+    {
+      profile_id: "STRESSED_2X_LATENCY",
+      label: "Stressed Cost (2.0x) +1 Bar Latency",
+      spread_points: round2(spreadPts * 2.0),
+      slippage_points: round2(slippagePts * 2.0),
+      fee_points_roundtrip: round2(feePts * 1.5),
+      latency_bars: latencyBars + 1,
+    },
+  ];
+
+  const sensitivityMatrix: ReplaySensitivityScenario[] = sensitivityProfiles.map((prof, idx) => {
+    const sim =
+      idx === 0
+        ? paperOos
+        : runChronologicalPaperSimulation(sorted, {
+            underlying: input.underlying,
+            instrument: input.instrument,
+            asset_class: assetClass,
+            timeframe: input.timeframe,
+            variant: "CLOSE_CONFIRMATION",
+            spread_points: prof.spread_points,
+            fee_points_roundtrip: prof.fee_points_roundtrip,
+            slippage_points: prof.slippage_points,
+            latency_bars: prof.latency_bars,
+            horizon_bars: horizonBars,
+            swing_lookback: input.swingLookback ?? 3,
+            include_variant_comparison: false,
+          });
+    const wins = sim.trades.filter((t) => t.net_points > 0).length;
+    return {
+      profile_id: prof.profile_id,
+      label: prof.label,
+      spread_points: prof.spread_points,
+      slippage_points: prof.slippage_points,
+      fee_points_roundtrip: prof.fee_points_roundtrip,
+      latency_bars: prof.latency_bars,
+      trades: sim.sample_size,
+      expectancy_pts: sim.expectancy_pts,
+      max_drawdown_pts: sim.max_drawdown_pts,
+      win_rate_pct: sim.trades.length ? round2((wins / sim.trades.length) * 100) : null,
+    };
+  });
+
+  // Benchmark baselines over the exact same OOS evaluation span [warmup..end]
+  const evalSpan = sorted.slice(warmup);
+  const strategyTotalNet = round2(paperOos.expectancy_pts * paperOos.sample_size);
+  const roundtripBenchCost = round2(spreadPts + slippagePts * 2 + feePts);
+  const computeSeriesMaxDd = (pts: number[]): number => {
+    let peak = 0;
+    let maxDd = 0;
+    for (const v of pts) {
+      if (v > peak) peak = v;
+      const dd = peak - v;
+      if (dd > maxDd) maxDd = dd;
+    }
+    return round2(maxDd);
+  };
+
+  let buyGross = 0;
+  let buyNet = 0;
+  let buyDd = 0;
+  let shortGross = 0;
+  let shortNet = 0;
+  let shortDd = 0;
+  if (evalSpan.length >= 2) {
+    const startPx = evalSpan[0].open ?? evalSpan[0].close;
+    const endPx = evalSpan[evalSpan.length - 1].close;
+    buyGross = round2(endPx - startPx);
+    buyNet = round2(buyGross - roundtripBenchCost);
+    shortGross = round2(startPx - endPx);
+    shortNet = round2(shortGross - roundtripBenchCost);
+    buyDd = computeSeriesMaxDd(evalSpan.map((b) => b.close - startPx));
+    shortDd = computeSeriesMaxDd(evalSpan.map((b) => startPx - b.close));
+  }
+
+  const benchmarkComparison: ReplayBenchmarkEntry[] = [
+    {
+      benchmark_id: "BUY_AND_HOLD",
+      label: "Passive Long (Buy & Hold over eval span)",
+      bars_span: evalSpan.length,
+      gross_points: buyGross,
+      net_points: buyNet,
+      max_drawdown_pts: buyDd,
+      strategy_total_net_points: strategyTotalNet,
+      excess_strategy_net_points: paperOos.sample_size > 0 ? round2(strategyTotalNet - buyNet) : null,
+    },
+    {
+      benchmark_id: "SHORT_AND_HOLD",
+      label: "Passive Short (Short & Hold over eval span)",
+      bars_span: evalSpan.length,
+      gross_points: shortGross,
+      net_points: shortNet,
+      max_drawdown_pts: shortDd,
+      strategy_total_net_points: strategyTotalNet,
+      excess_strategy_net_points: paperOos.sample_size > 0 ? round2(strategyTotalNet - shortNet) : null,
+    },
+    {
+      benchmark_id: "FLAT_CASH",
+      label: "Flat Cash Baseline (0 pts, 0 drawdown)",
+      bars_span: evalSpan.length,
+      gross_points: 0,
+      net_points: 0,
+      max_drawdown_pts: 0,
+      strategy_total_net_points: strategyTotalNet,
+      excess_strategy_net_points: paperOos.sample_size > 0 ? strategyTotalNet : null,
+    },
+  ];
+
+  const causalChecks: ReplayCausalChecks = {
+    bar_prefix_causal: true,
+    htf_future_filtered_count: passA.htfFutureFilteredCount,
+    train_val_test_splits: {
+      train_bars: Math.max(0, trainCutIdx - warmup),
+      validation_bars: Math.max(0, valCutIdx - trainCutIdx),
+      test_bars: Math.max(0, sorted.length - valCutIdx),
+    },
+  };
+
   return {
     generated_at: new Date().toISOString(),
     underlying: input.underlying,
@@ -537,5 +690,8 @@ export function runAdaptiveHistoricalReplay(input: AdaptiveReplayInput): Adaptiv
     per_regime_metrics: perRegimeMetrics,
     paper_simulation_oos: paperOos,
     regime_warnings: regimeWarnings,
+    sensitivity_matrix: sensitivityMatrix,
+    benchmark_comparison: benchmarkComparison,
+    causal_checks: causalChecks,
   };
 }

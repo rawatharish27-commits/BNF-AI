@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { CODE_VERSION } from "./engines_core.js";
+import { compileDecisionGovernanceReport } from "./decision_governance.js";
 import { evaluateAllEvidenceModules, type EvidenceEvaluationContext } from "./evidence_modules.js";
 import { detectAdaptiveMarketRegime } from "./regime_engine.js";
 import { evaluateParallelScenarios } from "./scenario_evaluators.js";
@@ -12,6 +13,7 @@ import type {
   AdaptiveDecisionReport,
   AdaptiveDecisionStatus,
   AdaptiveScenarioEvaluation,
+  AdaptiveScenarioId,
   AdaptiveSignalContract,
   MarketRegimeState,
   MultiTimeframeRow,
@@ -73,6 +75,7 @@ export interface AdaptiveDecisionCompileInput {
   customThresholdOverrides?: Partial<ThresholdProfile>[];
   slippagePoints?: number;
   spreadPoints?: number;
+  rrCandidate?: number | null;
   marketRegimeOverride?: MarketRegimeState;
 }
 
@@ -92,8 +95,11 @@ function buildSignalContract(
     timestamp: string;
     slippagePts: number;
     spreadPts: number;
+    rrCandidate?: number | null;
+    scenarioProfiles?: Partial<Record<AdaptiveScenarioId, ThresholdProfile>>;
   }
 ): AdaptiveSignalContract {
+  const scProfile = ctx.scenarioProfiles?.[sc.scenario_id] ?? ctx.profile;
   const refPrice = ctx.lastClose != null ? round2(ctx.lastClose) : null;
   const invRef = sc.invalidation_level;
   const riskDist =
@@ -126,6 +132,13 @@ function buildSignalContract(
     .digest("hex")
     .slice(0, 8)}`;
 
+  const resolvedRr =
+    ctx.rrCandidate != null
+      ? round2(ctx.rrCandidate)
+      : sc.direction !== "NEUTRAL" && targets.length >= 2 && riskDist != null && riskDist > 0
+      ? 2.0
+      : null;
+
   return {
     signal_id: sigId,
     instrument: ctx.instrument,
@@ -156,7 +169,9 @@ function buildSignalContract(
     timestamp: ctx.timestamp,
     engine_version: CODE_VERSION,
     configuration_version: ctx.configVersion,
-    threshold_profile_id: ctx.profile.profile_id,
+    threshold_profile_id: sc.threshold_profile_id || scProfile.profile_id,
+    risk_reward_ratio: resolvedRr,
+    rr_min_threshold: scProfile.rr_min,
     explanation: sc.explanation,
     blockers: sc.blockers,
     warnings: sc.warnings,
@@ -198,6 +213,25 @@ export function runAdaptiveDecisionEngine(input: AdaptiveDecisionCompileInput): 
     customOverrides: input.customThresholdOverrides,
   });
 
+  const scenarioIds: AdaptiveScenarioId[] = [
+    "S01", "S02", "S03", "S04", "S05", "S06", "S07",
+    "S08", "S09", "S10", "S11", "S12", "S13", "S14", "S15",
+  ];
+  const scenarioThresholdProfiles = Object.fromEntries(
+    scenarioIds.map((sid) => [
+      sid,
+      resolveThresholdProfile({
+        instrument: input.instrument,
+        timeframe: input.timeframe,
+        volatility_regime: volBucket,
+        market_regime: marketRegime.primary_regime,
+        session_phase: sessionPhase,
+        scenario_id: sid,
+        customOverrides: input.customThresholdOverrides,
+      }),
+    ])
+  ) as Record<AdaptiveScenarioId, ThresholdProfile>;
+
   const evCtx: EvidenceEvaluationContext = {
     underlying: input.underlying,
     instrument: input.instrument,
@@ -235,6 +269,7 @@ export function runAdaptiveDecisionEngine(input: AdaptiveDecisionCompileInput): 
     staleAfterSec: input.staleAfterSec,
     streamConnected: input.streamConnected,
     modeTag: input.modeTag,
+    rrCandidate: input.rrCandidate ?? null,
   };
 
   const evidenceModules = evaluateAllEvidenceModules(evCtx);
@@ -242,7 +277,9 @@ export function runAdaptiveDecisionEngine(input: AdaptiveDecisionCompileInput): 
   const atr20 = p2 && typeof p2.value.atr_20 === "number" ? p2.value.atr_20 : null;
   const liveFeedStale = Boolean(
     (input.modeTag === "LIVE" || input.streamConnected) &&
-      (input.quoteAgeSec == null || input.quoteAgeSec > (input.staleAfterSec ?? 120))
+      (input.quoteAgeSec == null ||
+        input.quoteAgeSec > (input.staleAfterSec ?? 120) ||
+        input.dataContract.overall_status === "STALE")
   );
 
   const scenarios = evaluateParallelScenarios({
@@ -254,6 +291,7 @@ export function runAdaptiveDecisionEngine(input: AdaptiveDecisionCompileInput): 
     marketRegime,
     evidenceModules,
     thresholdProfile,
+    scenarioThresholdProfiles,
     calibrations: input.calibrations,
     ibHigh: input.ibHigh,
     ibLow: input.ibLow,
@@ -345,6 +383,8 @@ export function runAdaptiveDecisionEngine(input: AdaptiveDecisionCompileInput): 
     timestamp: lastTs,
     slippagePts: input.slippagePoints ?? 2,
     spreadPts: input.spreadPoints ?? 2.5,
+    rrCandidate: input.rrCandidate ?? null,
+    scenarioProfiles: scenarioThresholdProfiles,
   };
 
   const primaryEval = topQualified ?? s15;
@@ -370,6 +410,22 @@ export function runAdaptiveDecisionEngine(input: AdaptiveDecisionCompileInput): 
     ? `Top ranked scenario ${topQualified.scenario_id} (${topQualified.name}, ${topQualified.direction}) [${topQualified.status}] under regime ${marketRegime.primary_regime}; ${qualifiedDirectionalOrRange.length} total qualified scenario(s).`
     : `No directional/breakout scenario cleared minimum threshold; status=${overallStatus}.`;
 
+  const governance = compileDecisionGovernanceReport({
+    instrument: input.instrument,
+    assetClass: input.assetClass,
+    timeframe: input.timeframe,
+    dataContract: input.dataContract,
+    barsCount: input.bars.length,
+    modeTag: input.modeTag,
+    liveFeedStale,
+    evidenceModules,
+    scenarios,
+    baseThresholdProfile: thresholdProfile,
+    scenarioThresholdProfiles,
+    overallStatus,
+    conflicts,
+  });
+
   return {
     generated_at: new Date().toISOString(),
     underlying: input.underlying,
@@ -394,5 +450,6 @@ export function runAdaptiveDecisionEngine(input: AdaptiveDecisionCompileInput): 
     conflicts,
     data_contract: input.dataContract,
     explanation,
+    governance,
   };
 }

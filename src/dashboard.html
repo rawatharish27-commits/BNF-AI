@@ -1276,7 +1276,7 @@
               <div id="im-clock-list" class="divider-list"></div>
             </div>
             <div class="panel">
-              <div class="panel-head"><h2 class="panel-title">Unentitled External Feeds (Marked UNKNOWN)</h2></div>
+              <div class="panel-head"><h2 class="panel-title">External Data Feed Adapters (OBSERVED vs UNKNOWN)</h2></div>
               <div id="im-unknown-list" class="divider-list"></div>
             </div>
           </div>
@@ -1591,6 +1591,13 @@
                 </div>
                 <div id="scen-walkforward-box" class="mono" style="font-size:11.5px; color:var(--text-secondary);">Awaiting walk-forward threshold calibration summary...</div>
               </div>
+              <div style="padding:10px 12px; border:1px solid var(--border); border-radius:6px; background:rgba(16,23,34,0.65); margin-bottom:12px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:4px;">
+                  <strong style="font-size:12px;">Permanent Decision Governance &amp; Score Separation</strong>
+                  <span id="scen-gov-status" class="panel-meta mono">--</span>
+                </div>
+                <div id="scen-governance-box" class="mono" style="font-size:11.5px; color:var(--text-secondary);">Awaiting decision governance audit...</div>
+              </div>
               <div class="grid-2" style="margin-bottom:14px;">
                 <div>
                   <div class="field-label">Parallel Scenarios Ranked (S01–S15 · Competing Bull &amp; Bear Visible)</div>
@@ -1790,6 +1797,33 @@
                 </table>
               </div>
               <div id="rep-regime-warnings" class="divider-list"></div>
+            </div>
+          </div>
+
+          <div class="grid-2 section-gap">
+            <div class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title">Cost, Slippage &amp; Latency Sensitivity Matrix</h2>
+                <span class="panel-meta">Chronological OOS Stress Check</span>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Stress Profile</th><th class="num-cell">Cost (Spr/Slip/Fee)</th><th class="num-cell">Lat</th><th class="num-cell">Trades</th><th class="num-cell">Win%</th><th class="num-cell">Exp / MaxDD</th></tr></thead>
+                  <tbody id="rep-sensitivity-body"></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title">Passive Benchmark Comparison (Same Eval Span)</h2>
+                <span class="panel-meta">Net After Costs vs Strategy</span>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Benchmark</th><th class="num-cell">Span</th><th class="num-cell">Gross</th><th class="num-cell">Net / MaxDD</th><th class="num-cell">Strategy Excess</th></tr></thead>
+                  <tbody id="rep-benchmark-body"></tbody>
+                </table>
+              </div>
             </div>
           </div>
         </section>
@@ -3590,9 +3624,44 @@
           <div style="display:flex; justify-content:space-between;"><span>Relative Strength (BNF - NIFTY)</span><strong class="mono">${cm.relative_strength_diff != null ? cm.relative_strength_diff + "%" : "--"}</strong></div>
           <div style="display:flex; justify-content:space-between;"><span>India VIX</span><strong class="mono">${fmtNum(an.india_vix)}</strong></div>
         `;
-        $("im-unknown-list").innerHTML = (cm.unknown_feeds || []).map((f) => `
-          <div style="display:flex; justify-content:space-between;"><span class="mono">${esc(f)}</span><span class="ev-tag ev-UNKNOWN">UNKNOWN (Unentitled)</span></div>
-        `).join("");
+        const extFeeds = cm.external_feeds || null;
+        if (extFeeds && extFeeds.gift_nifty && extFeeds.macro) {
+          const rows = [
+            {
+              name: "GIFT NIFTY (Pre-Open/Live)",
+              status: extFeeds.gift_nifty.status,
+              val: extFeeds.gift_nifty.available && extFeeds.gift_nifty.ltp != null
+                ? `${fmtNum(extFeeds.gift_nifty.ltp)} (${extFeeds.gift_nifty.change_pct != null ? (extFeeds.gift_nifty.change_pct > 0 ? "+" : "") + extFeeds.gift_nifty.change_pct + "%" : "--"})`
+                : null,
+              ev: extFeeds.gift_nifty.evidence_class || "UNKNOWN",
+            },
+            ...Object.values(extFeeds.macro).map((m) => ({
+              name: m.label || m.key,
+              status: m.status,
+              val: m.available && m.value != null ? `${fmtNum(m.value)} ${m.unit || ""}` : null,
+              ev: m.evidence_class || "UNKNOWN",
+            })),
+            {
+              name: "Event Calendar Adapter",
+              status: extFeeds.event_calendar?.status || "UNKNOWN",
+              val: extFeeds.event_calendar?.available ? `${extFeeds.event_calendar.total_events} event(s) · ${extFeeds.event_calendar.upcoming_24h_count} ±24h` : null,
+              ev: extFeeds.event_calendar?.evidence_class || "UNKNOWN",
+            },
+          ];
+          $("im-unknown-list").innerHTML = rows.map((r) => `
+            <div style="display:flex; justify-content:space-between; gap:8px; align-items:center;">
+              <span class="mono">${esc(r.name)}</span>
+              <span style="display:flex; gap:6px; align-items:center;">
+                ${r.val ? `<strong class="mono">${esc(r.val)}</strong>` : ""}
+                <span class="ev-tag ev-${r.ev === "OBSERVED" ? "OBSERVED" : "UNKNOWN"}">${esc(r.status)}</span>
+              </span>
+            </div>
+          `).join("");
+        } else {
+          $("im-unknown-list").innerHTML = (cm.unknown_feeds || []).map((f) => `
+            <div style="display:flex; justify-content:space-between;"><span class="mono">${esc(f)}</span><span class="ev-tag ev-UNKNOWN">UNKNOWN (Unentitled)</span></div>
+          `).join("");
+        }
       }
 
       // Page 03: Market Structure
@@ -3854,7 +3923,7 @@
               <tr>
                 <td>
                   <strong>${esc(r.scenario_id)}</strong> · ${esc(r.name)}
-                  <div style="font-size:10.5px; color:var(--text-secondary);">Conf: ${esc((r.confirmations || []).join(", ") || "None")}${r.missing_optional_evidence?.length ? ` · Opt Miss: ${esc(r.missing_optional_evidence.join(", "))}` : ""}${r.contradictions?.length ? ` · Contra: ${esc(r.contradictions.join(", "))}` : ""}</div>
+                  <div style="font-size:10.5px; color:var(--text-secondary);">Conf: ${esc((r.confirmations || []).join(", ") || "None")}${r.threshold_profile_id ? ` · Prof: ${esc(r.threshold_profile_id)}` : ""}${r.risk_reward_ratio != null ? ` · R:R ${r.risk_reward_ratio}:1` : ""}${r.missing_optional_evidence?.length ? ` · Opt Miss: ${esc(r.missing_optional_evidence.join(", "))}` : ""}${r.contradictions?.length ? ` · Contra: ${esc(r.contradictions.join(", "))}` : ""}</div>
                 </td>
                 <td class="${biasClass(r.direction)}">${esc(r.direction)}</td>
                 <td class="${biasClass(r.status)}">${esc(r.status)}</td>
@@ -3869,10 +3938,31 @@
               ...(ad.warnings || []).slice(0, 12).map((w) => `<div class="tag-warn"><strong>${esc(w.scenario_id)} · WARNING</strong>: ${esc(w.exact_reason)}</div>`),
             ];
             $("scen-adaptive-blockers-list").innerHTML = blockerRows.join("") || '<div class="tag-bull">No conflicts, blockers, or data warnings active.</div>';
+            const gov = ad.governance || null;
+            if (gov) {
+              const ss = gov.score_separation || {};
+              const di = gov.data_integrity || {};
+              const cg = gov.conflict_governance || {};
+              const cal = gov.calibration_contract || {};
+              const sepClean = Boolean(ss.evidence_score_isolated_from_calibration && ss.ranking_score_distinct_from_evidence && ss.calibrated_probability_guarded_below_min_samples && (!ss.violations || ss.violations.length === 0));
+              $("scen-gov-status").textContent = `${gov.governance_version || "1.0"} · ${sepClean ? "SEPARATION CLEAN" : "VIOLATION"} · ${di.live_freshness_state || "--"}`;
+              $("scen-gov-status").className = `panel-meta mono ${sepClean ? "tag-bull" : "tag-bear"}`;
+              $("scen-governance-box").innerHTML = `
+                Posture: <strong>${esc(di.live_freshness_state || "--")}</strong> (Contract: ${esc(di.overall_contract_status || "--")}) ·
+                Threshold Profiles: <strong>${gov.threshold_governance?.scenario_profiles_count ?? "--"}</strong> (Selection: ${esc(gov.replay_contract?.selection_split_policy || "VALIDATION_ONLY")}) ·
+                Conflict Mode: <strong>${esc(cg.resolution_mode || "--")}</strong> (Universal Gate: ${cg.universal_sequential_gate_disabled ? "OFF" : "ON"}) ·
+                Calibration Isolation: <strong>${esc(cal.calibration_isolation_mode || "--")}</strong> (Min n=${cal.min_required_samples ?? 10})
+              `;
+            } else {
+              $("scen-gov-status").textContent = "--";
+              $("scen-governance-box").textContent = "Governance telemetry unavailable.";
+            }
           } else {
             $("scen-adaptive-header").innerHTML = "";
             $("scen-adaptive-ranked-body").innerHTML = "";
             $("scen-adaptive-blockers-list").innerHTML = "";
+            $("scen-gov-status").textContent = "--";
+            $("scen-governance-box").textContent = "Awaiting adaptive decision evaluation.";
           }
           const wf = state.calibrationResult || sc.threshold_calibration || null;
           if (wf && wf.profile) {
@@ -4078,9 +4168,32 @@
                 <td class="${biasClass(r.calibration_status)}">${esc(r.calibration_status)}</td>
               </tr>
             `).join("") || '<tr><td colspan="5" class="tag-muted">No regime slices evaluated yet.</td></tr>';
+            const cc = ar.causal_checks || null;
+            if (cc) {
+              $("strat-audit-list").innerHTML += `<div style="display:flex; justify-content:space-between;"><span>HTF Causal Filter &amp; Split Bars</span><strong class="mono">Future HTF filtered: ${fmtInt(cc.htf_future_filtered_count || 0)} · Splits: ${cc.train_val_test_splits?.train_bars ?? 0}/${cc.train_val_test_splits?.validation_bars ?? 0}/${cc.train_val_test_splits?.test_bars ?? 0}</strong></div>`;
+            }
             const warns = ar.regime_warnings || [];
             $("rep-regime-warn-count").textContent = `${warns.length} Warning(s)`;
             $("rep-regime-warnings").innerHTML = warns.map((w) => `<div class="tag-warn" style="font-size:11px;">${esc(w)}</div>`).join("") || '<div class="tag-bull" style="font-size:11px;">No per-regime warnings raised.</div>';
+            $("rep-sensitivity-body").innerHTML = (ar.sensitivity_matrix || []).map((s) => `
+              <tr>
+                <td><strong>${esc(s.label)}</strong></td>
+                <td class="num-cell mono">${fmtNum(s.spread_points)} / ${fmtNum(s.slippage_points)} / ${fmtNum(s.fee_points_roundtrip)}</td>
+                <td class="num-cell mono">${fmtInt(s.latency_bars)}b</td>
+                <td class="num-cell mono">${fmtInt(s.trades)}</td>
+                <td class="num-cell mono">${s.win_rate_pct != null ? `${s.win_rate_pct}%` : "--"}</td>
+                <td class="num-cell mono ${s.expectancy_pts >= 0 ? "tag-bull" : "tag-bear"}">${fmtNum(s.expectancy_pts)} / ${fmtNum(s.max_drawdown_pts)}</td>
+              </tr>
+            `).join("") || '<tr><td colspan="6" class="tag-muted">Run replay to view cost sensitivity matrix.</td></tr>';
+            $("rep-benchmark-body").innerHTML = (ar.benchmark_comparison || []).map((b) => `
+              <tr>
+                <td><strong>${esc(b.label)}</strong></td>
+                <td class="num-cell mono">${fmtInt(b.bars_span)}b</td>
+                <td class="num-cell mono">${fmtNum(b.gross_points)}</td>
+                <td class="num-cell mono">${fmtNum(b.net_points)} / ${fmtNum(b.max_drawdown_pts)}</td>
+                <td class="num-cell mono ${b.excess_strategy_net_points > 0 ? "tag-bull" : b.excess_strategy_net_points < 0 ? "tag-bear" : "tag-muted"}">${b.excess_strategy_net_points != null ? `${b.excess_strategy_net_points >= 0 ? "+" : ""}${fmtNum(b.excess_strategy_net_points)} pts` : "--"}</td>
+              </tr>
+            `).join("") || '<tr><td colspan="5" class="tag-muted">Run replay to compare against passive baselines.</td></tr>';
           }
         }
         if (evalRes) {

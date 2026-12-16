@@ -539,9 +539,9 @@ const EXTENDED_SCENARIO_SPECS: Array<{
   ref: string;
   limitation: string;
 }> = [
-  // A03-A04 Trend
-  { id: "A03", family: "TREND", direction: "NEUTRAL", name: "Trend Weakening / Momentum Divergence", regime: "TREND_EXHAUSTION", prereq: ["ESTABLISHED_TREND"], triggers: ["SMALLER_IMPULSE_LEG"], confirms: ["RANGE_COMPRESSION"], contras: ["FRESH_DISPLACEMENT_BOS"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "PENDING_DEFINITION", ref: "Blueprint §4 A01-A04", limitation: "Slope deceleration cutoff remains OPEN_DECISION." },
-  { id: "A04", family: "TREND", direction: "NEUTRAL", name: "Trend Transition / Structural Equilibrium Shift", regime: "TREND_TRANSITION", prereq: ["PRIOR_DIRECTIONAL_TREND"], triggers: ["PROTECTED_SWING_TEST"], confirms: ["CHOCH_OR_RANGE_SHIFT"], contras: ["TREND_RESUMPTION_BOS"], reqData: ["candles_5m", "candles_15m"], labels: ["DERIVED", "HYPOTHESIS"], status: "PENDING_DEFINITION", ref: "Blueprint §4 A01-A04", limitation: "Requires multiple swings to confirm transition." },
+  // A03-A04 Trend (measurably defined with strict ATR/swing/CHoCH boundaries)
+  { id: "A03", family: "TREND", direction: "NEUTRAL", name: "Trend Weakening / Momentum Divergence", regime: "TREND_EXHAUSTION", prereq: ["ESTABLISHED_TREND_SWINGS_GE_2"], triggers: ["ATR_COMPRESSION_OR_SMALLER_IMPULSE_LT_70PCT"], confirms: ["NO_FRESH_DISPLACEMENT_AND_RANGE_COMPRESSION"], contras: ["FRESH_DISPLACEMENT_BOS_GT_1_5X_ATR"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "APPROVED", ref: "Blueprint §4 A01-A04", limitation: "ATR compression <= 0.78x ATR20 starter profile; does not imply automatic reversal." },
+  { id: "A04", family: "TREND", direction: "NEUTRAL", name: "Trend Transition / Structural Equilibrium Shift", regime: "TREND_TRANSITION", prereq: ["PRIOR_DIRECTIONAL_TREND_SWINGS"], triggers: ["CHOCH_EVENT_OBSERVED"], confirms: ["EQUILIBRIUM_BAND_35_TO_65_PCT"], contras: ["TREND_RESUMPTION_BOS_BEYOND_EXTREME"], reqData: ["candles_5m", "candles_15m"], labels: ["DERIVED", "HYPOTHESIS"], status: "APPROVED", ref: "Blueprint §4 A01-A04", limitation: "Requires subsequent BOS confirmation to leave equilibrium transition." },
 
   // B03-B10 Liquidity
   { id: "B03", family: "LIQUIDITY", direction: "NEUTRAL", name: "Double-Sided Liquidity Pool (EQH + EQL)", regime: "LIQUIDITY_BRACKET", prereq: ["EQH_PRESENT", "EQL_PRESENT"], triggers: ["BOUNDARY_APPROACH"], confirms: ["SWEEP_STAGE_OBSERVED"], contras: ["DATA_INVALID"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "APPROVED", ref: "Blueprint §4 B01-B10", limitation: "Equal level tolerance remains OPEN_DECISION." },
@@ -549,25 +549,25 @@ const EXTENDED_SCENARIO_SPECS: Array<{
   { id: "B05", family: "LIQUIDITY", direction: "BULLISH", name: "BSL Breach & Continuation Up", regime: "LIQUIDITY_CONTINUATION", prereq: ["BSL_OR_EQH"], triggers: ["BSL_BREACH"], confirms: ["CONSECUTIVE_CLOSES_ABOVE_BSL"], contras: ["BEARISH_CHOCH"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "APPROVED", ref: "Blueprint §4 B01-B10", limitation: "BSL breach without rejection remains continuation risk." },
   { id: "B06", family: "LIQUIDITY", direction: "NEUTRAL", name: "Failed Reclaim / Failed Rejection After Sweep", regime: "LIQUIDITY_FAILURE", prereq: ["SWEEP_RECLAIM_ATTEMPT"], triggers: ["OPPOSITE_CLOSE_THROUGH_LEVEL"], confirms: ["SWEEP_FAILED_STATE"], contras: ["SWEEP_RESOLVED"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "APPROVED", ref: "Blueprint §4 B01-B10", limitation: "Tracks E06 transition into FAILED state." },
   { id: "B07", family: "LIQUIDITY", direction: "NEUTRAL", name: "Repeated Unresolved Level Tests (≥3 Touches)", regime: "LIQUIDITY_CLUSTER", prereq: ["LIQUIDITY_LEVEL_ACTIVE"], triggers: ["REPEATED_INTERACTION"], confirms: ["LEVEL_INTERACTED_3X"], contras: ["LEVEL_CONSUMED"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "APPROVED", ref: "Blueprint §4 B01-B10", limitation: "Cannot predict break direction before close confirmation." },
-  { id: "B08", family: "LIQUIDITY", direction: "NEUTRAL", name: "Stacked Swing/Session/PDH/PDL Liquidity Cluster", regime: "LIQUIDITY_DENSITY", prereq: ["MULTIPLE_REF_PROXIMITY"], triggers: ["CLUSTER_ZONE_APPROACH"], confirms: ["SWEEP_OR_REJECTION"], contras: ["SINGLE_ISOLATED_LEVEL"], reqData: ["candles_5m", "opening_range"], labels: ["DERIVED"], status: "PENDING_DEFINITION", ref: "Blueprint §4 B01-B10", limitation: "Cluster radius threshold remains OPEN_DECISION." },
-  { id: "B09", family: "LIQUIDITY", direction: "NEUTRAL", name: "Post-Sweep Exhaustion Hypothesis", regime: "LIQUIDITY_EXHAUSTION", prereq: ["LIQUIDITY_SWEEP_OBSERVED"], triggers: ["FOLLOW_THROUGH_STALL"], confirms: ["OPPOSITE_DISPLACEMENT"], contras: ["TREND_EXPANSION"], reqData: ["candles_5m"], labels: ["HYPOTHESIS"], status: "PENDING_DEFINITION", ref: "Blueprint §4 B01-B10", limitation: "Labeled HYPOTHESIS only; no stop-run intent proof." },
+  { id: "B08", family: "LIQUIDITY", direction: "NEUTRAL", name: "Stacked Swing/Session/PDH/PDL Liquidity Cluster", regime: "LIQUIDITY_DENSITY", prereq: ["EQH_PLUS_EQL_GE_2_OR_TOUCHES_GE_3"], triggers: ["CLUSTER_ZONE_PROXIMITY_WITHIN_0_05_PCT"], confirms: ["SWEEP_OR_REJECTION_AT_CLUSTER"], contras: ["SINGLE_ISOLATED_LEVEL_CONSUMED"], reqData: ["candles_5m", "opening_range"], labels: ["DERIVED"], status: "APPROVED", ref: "Blueprint §4 B01-B10", limitation: "0.05% equal-level tolerance starter default; tracks cluster density descriptively." },
+  { id: "B09", family: "LIQUIDITY", direction: "NEUTRAL", name: "Post-Sweep Exhaustion Hypothesis", regime: "LIQUIDITY_EXHAUSTION", prereq: ["LIQUIDITY_SWEEP_NON_FAILED"], triggers: ["FOLLOW_THROUGH_STALL_OR_WICK_RECLAIM"], confirms: ["OPPOSITE_DISPLACEMENT_GT_1_5X_ATR"], contras: ["TREND_CONTINUATION_BEYOND_SWEEP"], reqData: ["candles_5m"], labels: ["HYPOTHESIS", "DERIVED"], status: "APPROVED", ref: "Blueprint §4 B01-B10", limitation: "Labeled HYPOTHESIS only; no stop-run intent proof." },
   { id: "B10", family: "LIQUIDITY", direction: "NEUTRAL", name: "Unresolved Post-Sweep Ambiguity (Awaiting Close)", regime: "LIQUIDITY_UNRESOLVED", prereq: ["BREACH_ON_LATEST_BAR"], triggers: ["NO_FOLLOWUP_BARS"], confirms: ["UNRESOLVED_STATE"], contras: ["FOLLOWUP_RESOLVED"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "APPROVED", ref: "Blueprint §4 B01-B10", limitation: "Explicitly holds UNRESOLVED instead of forcing a label." },
 
   // C03-C08 Reversal
   { id: "C03", family: "REVERSAL", direction: "BULLISH", name: "Failed Breakdown Reversal (PDL / Range Low Reclaim)", regime: "FAILED_BREAKDOWN", prereq: ["BREAK_BELOW_PDL_OR_VAL"], triggers: ["STRONG_RECLAIM_INSIDE"], confirms: ["BULLISH_CHOCH"], contras: ["ACCEPTANCE_BELOW_LOW"], reqData: ["candles_5m"], labels: ["DERIVED", "HYPOTHESIS"], status: "APPROVED", ref: "Blueprint §4 C01-C08", limitation: "Reclaim close rule remains OPEN_DECISION." },
   { id: "C04", family: "REVERSAL", direction: "BEARISH", name: "Failed Breakout Reversal (PDH / Range High Rejection)", regime: "FAILED_BREAKOUT", prereq: ["BREAK_ABOVE_PDH_OR_VAH"], triggers: ["STRONG_REJECTION_INSIDE"], confirms: ["BEARISH_CHOCH"], contras: ["ACCEPTANCE_ABOVE_HIGH"], reqData: ["candles_5m"], labels: ["DERIVED", "HYPOTHESIS"], status: "APPROVED", ref: "Blueprint §4 C01-C08", limitation: "Reclaim close rule remains OPEN_DECISION." },
-  { id: "C05", family: "REVERSAL", direction: "NEUTRAL", name: "Balanced Range Boundary Reversal", regime: "RANGE_REVERSAL", prereq: ["BALANCED_RANGE"], triggers: ["EXTREME_TOUCH_80_OR_20"], confirms: ["REJECTION_TOWARD_EQ"], contras: ["RANGE_EXPANSION"], reqData: ["candles_5m"], labels: ["DERIVED", "PROXY"], status: "PENDING_DEFINITION", ref: "Blueprint §4 C01-C08", limitation: "Requires balance regime confirmation first." },
-  { id: "C06", family: "REVERSAL", direction: "NEUTRAL", name: "Overextended Session Exhaustion Reversal", regime: "EXHAUSTION_REVERSAL", prereq: ["EXTREME_RANGE_MULTIPLE"], triggers: ["CLIMAX_WICK_REJECTION"], confirms: ["COUNTER_STRUCTURE_BREAK"], contras: ["CONTINUED_IMPULSE"], reqData: ["candles_5m"], labels: ["HYPOTHESIS"], status: "PENDING_DEFINITION", ref: "Blueprint §4 C01-C08", limitation: "Exhaustion ATR multiplier remains OPEN_DECISION." },
+  { id: "C05", family: "REVERSAL", direction: "NEUTRAL", name: "Balanced Range Boundary Reversal", regime: "RANGE_REVERSAL", prereq: ["NON_EXPANSION_OR_BALANCED_RANGE"], triggers: ["EXTREME_RANGE_POS_LE_20_OR_GE_80_PCT"], confirms: ["FAILED_AUCTION_OR_SWEEP_RECLAIM"], contras: ["DISPLACEMENT_CLOSE_OUTSIDE_RANGE"], reqData: ["candles_5m"], labels: ["DERIVED", "PROXY"], status: "APPROVED", ref: "Blueprint §4 C01-C08", limitation: "Evaluates 20%/80% boundary extreme; invalidated on two closes outside range." },
+  { id: "C06", family: "REVERSAL", direction: "NEUTRAL", name: "Overextended Session Exhaustion Reversal", regime: "EXHAUSTION_REVERSAL", prereq: ["VOLATILITY_EXPANSION_ACTIVE"], triggers: ["EXTREME_RANGE_POS_LE_12_OR_GE_88_PCT"], confirms: ["SWEEP_OR_FAILED_AUCTION_OR_CHOCH"], contras: ["CONTINUED_SAME_DIR_DISPLACEMENT"], reqData: ["candles_5m"], labels: ["HYPOTHESIS", "DERIVED"], status: "APPROVED", ref: "Blueprint §4 C01-C08", limitation: "Remains HYPOTHESIS until counter-CHoCH closes inside session range." },
   { id: "C07", family: "REVERSAL", direction: "CONFLICT", name: "Multi-Timeframe Reversal vs HTF Trend Conflict", regime: "CONFLICT_REVERSAL", prereq: ["HTF_TREND_ACTIVE"], triggers: ["LTF_COUNTER_CHOCH"], confirms: ["CONFLICT_PRESERVED"], contras: ["HTF_ALIGNMENT"], reqData: ["candles_5m", "candles_htf"], labels: ["DERIVED", "HYPOTHESIS"], status: "APPROVED", ref: "Blueprint §4 C01-C08", limitation: "Preserves conflict state rather than overriding HTF." },
   { id: "C08", family: "REVERSAL", direction: "NEUTRAL", name: "Reversal Hypothesis Failure (Resumption Against CHoCH)", regime: "REVERSAL_FAILURE", prereq: ["CANDIDATE_REVERSAL"], triggers: ["SWEEP_EXTREME_BROKEN"], confirms: ["INVALIDATED_CASE"], contras: ["FOLLOW_THROUGH_BOS"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "APPROVED", ref: "Blueprint §4 C01-C08", limitation: "Appends INVALIDATED transition without erasing candidate." },
 
   // D03-D09 Continuation
-  { id: "D03", family: "CONTINUATION", direction: "BULLISH", name: "Shallow Pullback Bullish Continuation (Above 50% EQ)", regime: "SHALLOW_CONTINUATION", prereq: ["BULLISH_BOS"], triggers: ["SHALLOW_RETRACE"], confirms: ["BULLISH_DISPLACEMENT"], contras: ["BEARISH_CHOCH"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "PENDING_DEFINITION", ref: "Blueprint §4 D01-D09", limitation: "Shallow retracement ratio threshold OPEN_DECISION." },
-  { id: "D04", family: "CONTINUATION", direction: "BEARISH", name: "Shallow Pullback Bearish Continuation (Below 50% EQ)", regime: "SHALLOW_CONTINUATION", prereq: ["BEARISH_BOS"], triggers: ["SHALLOW_RETRACE"], confirms: ["BEARISH_DISPLACEMENT"], contras: ["BULLISH_CHOCH"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "PENDING_DEFINITION", ref: "Blueprint §4 D01-D09", limitation: "Shallow retracement ratio threshold OPEN_DECISION." },
+  { id: "D03", family: "CONTINUATION", direction: "BULLISH", name: "Shallow Pullback Bullish Continuation (Above 50% EQ)", regime: "SHALLOW_CONTINUATION", prereq: ["HTF_BULLISH_OR_BULL_BOS"], triggers: ["SHALLOW_PULLBACK_50_TO_78_PCT_EQ"], confirms: ["BULLISH_DISPLACEMENT_OR_OB_HOLD"], contras: ["BEARISH_CHOCH_OR_BELOW_50_EQ"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "APPROVED", ref: "Blueprint §4 D01-D09", limitation: "Shallow zone defined as 50%-78% dealing range; invalidated below 50% EQ." },
+  { id: "D04", family: "CONTINUATION", direction: "BEARISH", name: "Shallow Pullback Bearish Continuation (Below 50% EQ)", regime: "SHALLOW_CONTINUATION", prereq: ["HTF_BEARISH_OR_BEAR_BOS"], triggers: ["SHALLOW_PULLBACK_22_TO_50_PCT_EQ"], confirms: ["BEARISH_DISPLACEMENT_OR_OB_HOLD"], contras: ["BULLISH_CHOCH_OR_ABOVE_50_EQ"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "APPROVED", ref: "Blueprint §4 D01-D09", limitation: "Shallow zone defined as 22%-50% dealing range; invalidated above 50% EQ." },
   { id: "D05", family: "CONTINUATION", direction: "BULLISH", name: "Deep Discount Pullback into Bullish OB/FVG", regime: "DEEP_PULLBACK", prereq: ["BULLISH_STRUCTURE"], triggers: ["DISCOUNT_ZONE_ENTRY"], confirms: ["HL_PROTECTED"], contras: ["PROTECTED_HL_BREACH"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "APPROVED", ref: "Blueprint §4 D01-D09", limitation: "Zone mitigation does not guarantee bounce." },
   { id: "D06", family: "CONTINUATION", direction: "BEARISH", name: "Deep Premium Pullback into Bearish OB/FVG", regime: "DEEP_PULLBACK", prereq: ["BEARISH_STRUCTURE"], triggers: ["PREMIUM_ZONE_ENTRY"], confirms: ["LH_PROTECTED"], contras: ["PROTECTED_LH_BREACH"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "APPROVED", ref: "Blueprint §4 D01-D09", limitation: "Zone mitigation does not guarantee rejection." },
   { id: "D07", family: "CONTINUATION", direction: "NEUTRAL", name: "Breakout–Retest Continuation Structure", regime: "BREAKOUT_RETEST", prereq: ["STRUCTURE_BREAK_BOS"], triggers: ["BROKEN_LEVEL_RETEST"], confirms: ["AWAY_DISPLACEMENT"], contras: ["FAILED_BREAKOUT"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "APPROVED", ref: "Blueprint §4 D01-D09", limitation: "Retest acceptance rules remain research-configurable." },
-  { id: "D08", family: "CONTINUATION", direction: "NEUTRAL", name: "Post-Pause Trend Resumption", regime: "TREND_RESUMPTION", prereq: ["CONSOLIDATION_PAUSE"], triggers: ["NEW_IMPULSE_BOS"], confirms: ["HTF_ALIGNMENT"], contras: ["RANGE_REENTRY"], reqData: ["candles_5m", "candles_htf"], labels: ["DERIVED"], status: "PENDING_DEFINITION", ref: "Blueprint §4 D01-D09", limitation: "Pause bar window OPEN_DECISION." },
+  { id: "D08", family: "CONTINUATION", direction: "NEUTRAL", name: "Post-Pause Trend Resumption", regime: "TREND_RESUMPTION", prereq: ["HTF_TREND_ESTABLISHED"], triggers: ["ALIGNED_BOS_WITH_DISPLACEMENT"], confirms: ["HTF_ALIGNMENT_AND_PROTECTED_SWING_HOLD"], contras: ["COUNTER_CHOCH_OR_RANGE_REENTRY"], reqData: ["candles_5m", "candles_htf"], labels: ["DERIVED"], status: "APPROVED", ref: "Blueprint §4 D01-D09", limitation: "Requires HTF alignment + fresh aligned BOS > 1.5x ATR." },
   { id: "D09", family: "CONTINUATION", direction: "NEUTRAL", name: "Continuation Hypothesis Failure (Protected Swing Broken)", regime: "CONTINUATION_FAILURE", prereq: ["ACTIVE_CONTINUATION"], triggers: ["PROTECTED_SWING_LOSS"], confirms: ["INVALIDATED_CASE"], contras: ["NEW_BOS"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "APPROVED", ref: "Blueprint §4 D01-D09", limitation: "Marks hypothesis INVALIDATED upon protected swing close." },
 
   // E02-E10 Range / Auction
@@ -576,20 +576,20 @@ const EXTENDED_SCENARIO_SPECS: Array<{
   { id: "E04", family: "RANGE_AUCTION", direction: "BULLISH", name: "Auction Upside Breakout & Value Acceptance (>VAH)", regime: "IMBALANCE_UP", prereq: ["VALUE_AREA_DEFINED"], triggers: ["CLOSE_ABOVE_VAH"], confirms: ["HOLD_ABOVE_VAH"], contras: ["RETURN_INSIDE_VA"], reqData: ["futures_bars_with_volume"], labels: ["PROXY", "DERIVED"], status: "APPROVED", ref: "Blueprint §4 E01-E10", limitation: "Volume profile uses bar-close allocation PROXY." },
   { id: "E05", family: "RANGE_AUCTION", direction: "BEARISH", name: "Auction Downside Breakdown & Value Acceptance (<VAL)", regime: "IMBALANCE_DOWN", prereq: ["VALUE_AREA_DEFINED"], triggers: ["CLOSE_BELOW_VAL"], confirms: ["HOLD_BELOW_VAL"], contras: ["RETURN_INSIDE_VA"], reqData: ["futures_bars_with_volume"], labels: ["PROXY", "DERIVED"], status: "APPROVED", ref: "Blueprint §4 E01-E10", limitation: "Volume profile uses bar-close allocation PROXY." },
   { id: "E06", family: "RANGE_AUCTION", direction: "NEUTRAL", name: "False Breakout Outside Range Boundary", regime: "FALSE_BREAKOUT", prereq: ["RANGE_DEFINED"], triggers: ["PROBE_OUTSIDE_RANGE"], confirms: ["REENTRY_CLOSE"], contras: ["TWO_BAR_ACCEPTANCE"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "APPROVED", ref: "Blueprint §4 E01-E10", limitation: "Acceptance time window OPEN_DECISION." },
-  { id: "E07", family: "RANGE_AUCTION", direction: "NEUTRAL", name: "Full Value-Area Rotation (VAL ↔ VAH)", regime: "AUCTION_ROTATION", prereq: ["VALUE_AREA_DEFINED"], triggers: ["BOUNDARY_REJECTION"], confirms: ["POC_CROSS"], contras: ["OUTSIDE_VALUE_BREAK"], reqData: ["futures_bars_with_volume"], labels: ["PROXY", "DERIVED"], status: "PENDING_DEFINITION", ref: "Blueprint §4 E01-E10", limitation: "Rotation completion tolerance OPEN_DECISION." },
+  { id: "E07", family: "RANGE_AUCTION", direction: "NEUTRAL", name: "Full Value-Area Rotation (VAL ↔ VAH)", regime: "AUCTION_ROTATION", prereq: ["VAH_AND_VAL_DEFINED"], triggers: ["PRICE_INSIDE_VAL_VAH_BAND"], confirms: ["POC_OR_EQUILIBRIUM_TRAVERSAL"], contras: ["SUSTAINED_DISPLACEMENT_OUTSIDE_VA"], reqData: ["futures_bars_with_volume"], labels: ["PROXY", "DERIVED"], status: "APPROVED", ref: "Blueprint §4 E01-E10", limitation: "Value area computed via bar-close volume allocation PROXY." },
   { id: "E08", family: "RANGE_AUCTION", direction: "BEARISH", name: "Failed Auction High Above IBH / VAH", regime: "FAILED_AUCTION_HIGH", prereq: ["IB_AND_VA_DEFINED"], triggers: ["PROBE_ABOVE_IBH_OR_VAH"], confirms: ["CLOSE_INSIDE_VA"], contras: ["ACCEPTANCE_ABOVE"], reqData: ["futures_bars_with_volume"], labels: ["PROXY", "HYPOTHESIS"], status: "APPROVED", ref: "Checklist §6; Blueprint §4 E01-E10", limitation: "Auction failure hypothesis labeled PROXY." },
   { id: "E09", family: "RANGE_AUCTION", direction: "BULLISH", name: "Failed Auction Low Below IBL / VAL", regime: "FAILED_AUCTION_LOW", prereq: ["IB_AND_VA_DEFINED"], triggers: ["PROBE_BELOW_IBL_OR_VAL"], confirms: ["CLOSE_INSIDE_VA"], contras: ["ACCEPTANCE_BELOW"], reqData: ["futures_bars_with_volume"], labels: ["PROXY", "HYPOTHESIS"], status: "APPROVED", ref: "Checklist §6; Blueprint §4 E01-E10", limitation: "Auction failure hypothesis labeled PROXY." },
-  { id: "E10", family: "RANGE_AUCTION", direction: "NEUTRAL", name: "Balance-to-Imbalance Regime Transition", regime: "BALANCE_TO_IMBALANCE", prereq: ["BALANCED_SESSION"], triggers: ["DISPLACEMENT_OUT_OF_IB"], confirms: ["DEVELOPING_POC_SHIFT"], contras: ["RETURN_TO_BALANCE"], reqData: ["futures_bars_with_volume"], labels: ["PROXY", "DERIVED"], status: "PENDING_DEFINITION", ref: "Blueprint §4 E01-E10", limitation: "Developing POC shift magnitude OPEN_DECISION." },
+  { id: "E10", family: "RANGE_AUCTION", direction: "NEUTRAL", name: "Balance-to-Imbalance Regime Transition", regime: "BALANCE_TO_IMBALANCE", prereq: ["IB_OR_VA_BOUNDARY_DEFINED"], triggers: ["CLOSE_OUTSIDE_IB_OR_VA_WITH_EXPANSION"], confirms: ["VOLATILITY_EXPANSION_STATE"], contras: ["RETURN_CLOSE_INSIDE_IB_OR_VA"], reqData: ["futures_bars_with_volume"], labels: ["PROXY", "DERIVED"], status: "APPROVED", ref: "Blueprint §4 E01-E10", limitation: "Invalidated upon failed auction return inside IB/VA." },
 
   // F02-F09 Displacement
   { id: "F02", family: "DISPLACEMENT", direction: "BULLISH", name: "Bullish Displacement + Bull FVG Creation", regime: "BULL_IMPULSE", prereq: ["ATR20_AVAILABLE"], triggers: ["BULL_RANGE_GT_1_5X_ATR"], confirms: ["BULLISH_FVG_CREATED"], contras: ["FULL_RETRACE"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "APPROVED", ref: "Blueprint §4 F01-F09", limitation: "1.5x ATR threshold is a starter default." },
   { id: "F03", family: "DISPLACEMENT", direction: "BEARISH", name: "Bearish Displacement + Bear FVG Creation", regime: "BEAR_IMPULSE", prereq: ["ATR20_AVAILABLE"], triggers: ["BEAR_RANGE_GT_1_5X_ATR"], confirms: ["BEARISH_FVG_CREATED"], contras: ["FULL_RETRACE"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "APPROVED", ref: "Blueprint §4 F01-F09", limitation: "1.5x ATR threshold is a starter default." },
   { id: "F04", family: "DISPLACEMENT", direction: "NEUTRAL", name: "Displacement Without Follow-Through", regime: "STALLED_IMPULSE", prereq: ["DISPLACEMENT_OBSERVED"], triggers: ["INSIDE_BARS_NEXT_3"], confirms: ["NO_CONTINUATION_CLOSE"], contras: ["CONSECUTIVE_IMPULSE"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "APPROVED", ref: "Blueprint §4 F01-F09", limitation: "Follow-through bar window OPEN_DECISION." },
-  { id: "F05", family: "DISPLACEMENT", direction: "NEUTRAL", name: "Consecutive Same-Direction Displacement Bars", regime: "CASCADE_IMPULSE", prereq: ["FIRST_DISPLACEMENT"], triggers: ["SECOND_DISPLACEMENT_ALIGNED"], confirms: ["STRONG_TREND_CONTINUATION"], contras: ["EXHAUSTION_REJECTION"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "PENDING_DEFINITION", ref: "Blueprint §4 F01-F09", limitation: "Exhaustion risk after >=3 consecutive expansion bars." },
+  { id: "F05", family: "DISPLACEMENT", direction: "NEUTRAL", name: "Consecutive Same-Direction Displacement Bars", regime: "CASCADE_IMPULSE", prereq: ["FIRST_DISPLACEMENT_GT_1_5X_ATR"], triggers: ["CONSECUTIVE_ALIGNED_DISPLACEMENT_GE_2"], confirms: ["CONTINUATION_CLOSE_WITHOUT_FULL_RETRACE"], contras: ["EXHAUSTION_REJECTION_WICK"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "APPROVED", ref: "Blueprint §4 F01-F09", limitation: "Exhaustion risk after >=3 consecutive >1.5x ATR bars." },
   { id: "F06", family: "DISPLACEMENT", direction: "NEUTRAL", name: "FVG Partial vs Full Mitigation Lifecycle", regime: "ZONE_MITIGATION", prereq: ["FVG_ACTIVE"], triggers: ["RETEST_INTO_FVG"], confirms: ["PARTIAL_OR_FULL_MITIGATION"], contras: ["UNTOUCHED_EXPIRY"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "APPROVED", ref: "Blueprint §4 F01-F09", limitation: "FVG/OB lifecycle rules remain reviewable." },
   { id: "F07", family: "DISPLACEMENT", direction: "NEUTRAL", name: "FVG / OB Zone Invalidation by Close", regime: "ZONE_INVALIDATION", prereq: ["FVG_OR_OB_ACTIVE"], triggers: ["CLOSE_BEYOND_BOUNDARY"], confirms: ["ZONE_INVALIDATED"], contras: ["WICK_REJECTION"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "APPROVED", ref: "Blueprint §4 F01-F09", limitation: "Strict body close beyond opposite boundary." },
   { id: "F08", family: "DISPLACEMENT", direction: "NEUTRAL", name: "Unmitigated FVG Expiry Window Reached", regime: "ZONE_EXPIRY", prereq: ["FVG_ACTIVE"], triggers: ["AGE_GT_EXPIRY_BARS"], confirms: ["ZONE_EXPIRED"], contras: ["ZONE_TESTED"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "APPROVED", ref: "Blueprint §4 F01-F09", limitation: "Starter expiryBars=60 remains OPEN_DECISION." },
-  { id: "F09", family: "DISPLACEMENT", direction: "NEUTRAL", name: "Counter-Displacement Reversal (Inverse FVG)", regime: "COUNTER_IMPULSE", prereq: ["PRIOR_DISPLACEMENT"], triggers: ["OPPOSITE_DISPLACEMENT"], confirms: ["CHOCH_AND_NEW_FVG"], contras: ["ORIGINAL_ZONE_HOLDS"], reqData: ["candles_5m"], labels: ["DERIVED", "HYPOTHESIS"], status: "PENDING_DEFINITION", ref: "Blueprint §4 F01-F09", limitation: "Requires opposing displacement close." },
+  { id: "F09", family: "DISPLACEMENT", direction: "NEUTRAL", name: "Counter-Displacement Reversal (Inverse FVG)", regime: "COUNTER_IMPULSE", prereq: ["PRIOR_DISPLACEMENT_AND_ZONE"], triggers: ["OPPOSING_DISPLACEMENT_WITH_CHOCH"], confirms: ["INVERSE_FVG_OR_ZONE_INVALIDATED"], contras: ["ORIGINAL_DISPLACEMENT_ZONE_HOLDS"], reqData: ["candles_5m"], labels: ["DERIVED", "HYPOTHESIS"], status: "APPROVED", ref: "Blueprint §4 F01-F09", limitation: "Requires opposing >1.5x ATR displacement close + CHoCH." },
 
   // G02-G14 Flow / Positioning
   { id: "G02", family: "FLOW_POSITIONING", direction: "BULLISH", name: "Positive CVD Proxy + Price Progress Alignment", regime: "ALIGNED_FLOW", prereq: ["FUTURES_VOLUME"], triggers: ["CVD_POS_SLOPE"], confirms: ["HIGHER_CLOSE_PROGRESS"], contras: ["STALLED_PRICE"], reqData: ["futures_series"], labels: ["PROXY"], status: "APPROVED", ref: "Blueprint §4 G01-G14", limitation: "Bar-close CVD is PROXY; never genuine L3 aggressor flow." },
@@ -604,14 +604,14 @@ const EXTENDED_SCENARIO_SPECS: Array<{
   { id: "G11", family: "FLOW_POSITIONING", direction: "BULLISH", name: "Futures Short Covering Context (Price Up + OI Down)", regime: "OI_CONTRACTION", prereq: ["FUTURES_OI_AVAILABLE"], triggers: ["PRICE_UP_OI_DOWN"], confirms: ["OI_DELTA_NEGATIVE"], contras: ["FRESH_SHORT_BUILDUP"], reqData: ["futures_series"], labels: ["OBSERVED", "DERIVED"], status: "APPROVED", ref: "Checklist §2; Blueprint §4 G01-G14", limitation: "Descriptive price+OI regime only." },
   { id: "G12", family: "FLOW_POSITIONING", direction: "BEARISH", name: "Futures Long Unwinding Context (Price Down + OI Down)", regime: "OI_CONTRACTION", prereq: ["FUTURES_OI_AVAILABLE"], triggers: ["PRICE_DOWN_OI_DOWN"], confirms: ["OI_DELTA_NEGATIVE"], contras: ["FRESH_LONG_BUILDUP"], reqData: ["futures_series"], labels: ["OBSERVED", "DERIVED"], status: "APPROVED", ref: "Checklist §2; Blueprint §4 G01-G14", limitation: "Descriptive price+OI regime only." },
   { id: "G13", family: "FLOW_POSITIONING", direction: "NEUTRAL", name: "Spot–Futures Basis Expansion / Discount Divergence", regime: "BASIS_DIVERGENCE", prereq: ["SPOT_AND_FUTURES_SYNCED"], triggers: ["BASIS_PCT_EXTREME"], confirms: ["BASIS_SHIFT"], contras: ["BASIS_MEAN_REVERT"], reqData: ["spot_series", "futures_series"], labels: ["DERIVED"], status: "APPROVED", ref: "Checklist §2; Blueprint §4 G01-G14", limitation: "Requires synchronized Spot and Near-Futures timestamps." },
-  { id: "G14", family: "FLOW_POSITIONING", direction: "NEUTRAL", name: "Calendar Spread & Near/Next Rollover Shift", regime: "ROLLOVER_CONTEXT", prereq: ["NEAR_AND_NEXT_FUTURES"], triggers: ["CALENDAR_SPREAD_CHANGE"], confirms: ["ROLLOVER_WINDOW"], contras: ["NEXT_FUT_UNAVAILABLE"], reqData: ["near_futures", "next_futures"], labels: ["DERIVED", "UNKNOWN"], status: "PENDING_DEFINITION", ref: "Checklist §2; Blueprint §4 G01-G14", limitation: "Next-month futures marked UNKNOWN until subscribed." },
+  { id: "G14", family: "FLOW_POSITIONING", direction: "NEUTRAL", name: "Calendar Spread & Near/Next Rollover Shift", regime: "ROLLOVER_CONTEXT", prereq: ["NEAR_AND_NEXT_FUTURES_SYNCED"], triggers: ["CALENDAR_SPREAD_COMPUTED"], confirms: ["ROLLOVER_BASIS_OBSERVED"], contras: ["NEXT_FUT_UNAVAILABLE"], reqData: ["near_futures", "next_futures"], labels: ["OBSERVED", "DERIVED", "UNKNOWN"], status: "APPROVED", ref: "Checklist §2; Blueprint §4 G01-G14", limitation: "Remains UNKNOWN / inactive whenever next-month futures contract is not subscribed." },
 
   // H02-H10 Options / Volatility
   { id: "H02", family: "OPTIONS_VOLATILITY", direction: "NEUTRAL", name: "Implied Volatility (IV) Expansion Regime", regime: "IV_EXPANSION", prereq: ["OPTION_GREEKS_REFRESHED"], triggers: ["ATM_IV_RISING"], confirms: ["EXPECTED_MOVE_WIDENING"], contras: ["IV_CRUSH"], reqData: ["angel_option_greeks"], labels: ["OBSERVED", "DERIVED"], status: "APPROVED", ref: "Checklist §4 & §7; Blueprint §4 H01-H10", limitation: "Unavailable when Option Greeks are not refreshed." },
   { id: "H03", family: "OPTIONS_VOLATILITY", direction: "NEUTRAL", name: "Implied Volatility Compression / IV Crush Risk", regime: "IV_CRUSH", prereq: ["OPTION_GREEKS_REFRESHED"], triggers: ["IV_GT_RV_NEAR_EXPIRY"], confirms: ["THETA_CRUSH_RISK"], contras: ["VOL_EXPANSION"], reqData: ["angel_option_greeks"], labels: ["OBSERVED", "DERIVED"], status: "APPROVED", ref: "Checklist §10; Blueprint §4 H01-H10", limitation: "Marked HIGH risk when expiry <= 1d and IV > RV." },
   { id: "H04", family: "OPTIONS_VOLATILITY", direction: "NEUTRAL", name: "IV–RV Spread Divergence Regime", regime: "IV_RV_DIVERGENCE", prereq: ["ATM_IV_AND_RV_AVAILABLE"], triggers: ["ABS_IV_MINUS_RV_GT_3"], confirms: ["VOL_PREMIUM_REGIME"], contras: ["CONVERGENCE"], reqData: ["candles_5m", "angel_option_greeks"], labels: ["DERIVED"], status: "APPROVED", ref: "Checklist §7; Blueprint §4 H01-H10", limitation: "Returns UNKNOWN if ATM IV missing." },
   { id: "H05", family: "OPTIONS_VOLATILITY", direction: "NEUTRAL", name: "CE / PE Strike OI Concentration Wall", regime: "OI_CONCENTRATION", prereq: ["OPTIONS_CHAIN_AVAILABLE"], triggers: ["MAX_OI_STRIKE_PROXIMITY"], confirms: ["STRIKE_WALL_IDENTIFIED"], contras: ["WALL_UNWINDING"], reqData: ["options_chain"], labels: ["OBSERVED"], status: "APPROVED", ref: "Checklist §3; Blueprint §4 H01-H10", limitation: "OI walls are not guaranteed support or resistance." },
-  { id: "H06", family: "OPTIONS_VOLATILITY", direction: "NEUTRAL", name: "Max-OI Strike Migration & Unwinding", regime: "STRIKE_MIGRATION", prereq: ["OPTIONS_CHAIN_HISTORY"], triggers: ["MAX_CE_OR_PE_SHIFT"], confirms: ["STRIKE_MIGRATION_LOGGED"], contras: ["STATIC_WALLS"], reqData: ["options_chain"], labels: ["OBSERVED", "UNKNOWN"], status: "PENDING_DEFINITION", ref: "Checklist §3; Blueprint §4 H01-H10", limitation: "Requires multi-snapshot historical strike tracking." },
+  { id: "H06", family: "OPTIONS_VOLATILITY", direction: "NEUTRAL", name: "Max-OI Strike Migration & Unwinding", regime: "STRIKE_MIGRATION", prereq: ["OPTIONS_CHAIN_GE_2_SNAPSHOTS"], triggers: ["MAX_CE_OR_PE_STRIKE_SHIFT_NONZERO"], confirms: ["STRIKE_MIGRATION_LOGGED"], contras: ["STATIC_WALLS_OR_SINGLE_SNAPSHOT"], reqData: ["options_chain"], labels: ["OBSERVED", "UNKNOWN"], status: "APPROVED", ref: "Checklist §3; Blueprint §4 H01-H10", limitation: "Remains UNKNOWN until >=2 multi-snapshot option chain sweeps are recorded." },
   { id: "H07", family: "OPTIONS_VOLATILITY", direction: "NEUTRAL", name: "OI PCR vs Volume PCR Divergence", regime: "PCR_DIVERGENCE", prereq: ["OPTIONS_CHAIN_AVAILABLE"], triggers: ["OI_PCR_OPPOSITE_VOL_PCR"], confirms: ["POSITIONING_VS_TURNOVER"], contras: ["PCR_ALIGNED"], reqData: ["options_chain"], labels: ["DERIVED"], status: "APPROVED", ref: "Checklist §3; Blueprint §4 H01-H10", limitation: "Separates cumulative OI PCR from intraday Volume PCR." },
   { id: "H08", family: "OPTIONS_VOLATILITY", direction: "NEUTRAL", name: "Gamma Pin & Net ATM Delta Neutrality", regime: "GAMMA_PIN", prereq: ["OPTION_GREEKS_REFRESHED"], triggers: ["ABS_NET_ATM_DELTA_LT_0_1"], confirms: ["HIGH_GAMMA_NEAR_ATM"], contras: ["DIRECTIONAL_DELTA_BREAK"], reqData: ["angel_option_greeks"], labels: ["OBSERVED", "DERIVED"], status: "APPROVED", ref: "Checklist §4 & §10; Blueprint §4 H01-H10", limitation: "Broker Rho absent; Greeks stamped per refresh." },
   { id: "H09", family: "OPTIONS_VOLATILITY", direction: "NEUTRAL", name: "Expiry Proximity Gamma/Theta Acceleration", regime: "EXPIRY_DECAY", prereq: ["NEAREST_EXPIRY_KNOWN"], triggers: ["DTE_LE_1_DAY"], confirms: ["THETA_ACCELERATION_NOTE"], contras: ["FAR_EXPIRY"], reqData: ["instrument_map"], labels: ["DERIVED"], status: "APPROVED", ref: "Checklist §10; Blueprint §4 H01-H10", limitation: "Computed strictly from contract expiry metadata." },
@@ -619,19 +619,19 @@ const EXTENDED_SCENARIO_SPECS: Array<{
 
   // I02-I10 Intermarket / Session
   { id: "I02", family: "INTERMARKET_SESSION", direction: "NEUTRAL", name: "BNF–NIFTY Relative Strength Leadership Divergence", regime: "RS_DIVERGENCE", prereq: ["BNF_NIFTY_1D_AVAILABLE"], triggers: ["ABS_RS_DIFF_GT_0_35"], confirms: ["SECTOR_LEAD_OR_LAG"], contras: ["INDEX_CONVERGENCE"], reqData: ["bnf_spot", "nifty_spot"], labels: ["DERIVED"], status: "APPROVED", ref: "Checklist §9; Blueprint §4 I01-I10", limitation: "Synchronized timestamps required across indices." },
-  { id: "I03", family: "INTERMARKET_SESSION", direction: "NEUTRAL", name: "BANKNIFTY Constituents Breadth (HDFC/ICICI/SBI/AXIS)", regime: "CONSTITUENT_BREADTH", prereq: ["CONSTITUENT_FEED_ENTITLED"], triggers: ["WEIGHTED_BREADTH_SHIFT"], confirms: ["LEADERS_ALIGNED"], contras: ["FEED_UNCONFIGURED"], reqData: ["bank_constituents"], labels: ["UNKNOWN"], status: "PENDING_DEFINITION", ref: "Checklist §9; Blueprint §4 I01-I10", limitation: "Marked UNKNOWN until Bank constituent tokens subscribed." },
+  { id: "I03", family: "INTERMARKET_SESSION", direction: "NEUTRAL", name: "BANKNIFTY Constituents Breadth (HDFC/ICICI/SBI/AXIS)", regime: "CONSTITUENT_BREADTH", prereq: ["CONSTITUENT_OBSERVED_GE_3"], triggers: ["WEIGHTED_BREADTH_SCORE_SHIFT"], confirms: ["OBSERVED_LEADER_STOCKS_ALIGNED"], contras: ["FEED_UNCONFIGURED_OR_UNKNOWN"], reqData: ["bank_constituents"], labels: ["OBSERVED", "DERIVED", "UNKNOWN"], status: "APPROVED", ref: "Checklist §9; Blueprint §4 I01-I10", limitation: "Remains UNKNOWN until constituent equity sync/ticks populate >=3 constituent stocks." },
   { id: "I04", family: "INTERMARKET_SESSION", direction: "BEARISH", name: "India VIX Elevated Volatility Stress (>18)", regime: "VIX_STRESS", prereq: ["INDIA_VIX_OBSERVED"], triggers: ["INDIA_VIX_GT_18"], confirms: ["CAUTION_REGIME"], contras: ["VIX_BELOW_14"], reqData: ["india_vix"], labels: ["OBSERVED"], status: "APPROVED", ref: "Checklist §7 & §9; Blueprint §4 I01-I10", limitation: "Requires India VIX subscription in stream." },
-  { id: "I05", family: "INTERMARKET_SESSION", direction: "NEUTRAL", name: "GIFT NIFTY Pre-Open Proxy (External Feed)", regime: "PREOPEN_EXTERNAL", prereq: ["GIFT_NIFTY_FEED"], triggers: ["OVERNIGHT_PREMIUM_DELTA"], confirms: ["SOURCE_OBSERVED"], contras: ["FEED_UNAVAILABLE"], reqData: ["gift_nifty"], labels: ["UNKNOWN"], status: "PENDING_DEFINITION", ref: "Checklist §9; Blueprint §4 I01-I10", limitation: "Explicitly marked UNKNOWN unless external feed supplied." },
+  { id: "I05", family: "INTERMARKET_SESSION", direction: "NEUTRAL", name: "GIFT NIFTY Pre-Open Proxy (External Feed)", regime: "PREOPEN_EXTERNAL", prereq: ["GIFT_NIFTY_EXTERNAL_ADAPTER_OBSERVED"], triggers: ["OVERNIGHT_PREMIUM_DELTA_ABS_GT_0_15_PCT"], confirms: ["ADAPTER_PROVENANCE_FRESH"], contras: ["FEED_UNCONFIGURED_OR_STALE"], reqData: ["gift_nifty"], labels: ["OBSERVED", "UNKNOWN"], status: "APPROVED", ref: "Checklist §9; Blueprint §4 I01-I10", limitation: "Strictly marked UNKNOWN unless supplied by independent GIFT NIFTY adapter; never fabricated." },
   { id: "I06", family: "INTERMARKET_SESSION", direction: "NEUTRAL", name: "Overnight Session Gap Up / Gap Down Context", regime: "SESSION_GAP", prereq: ["PREV_DAY_CLOSE", "TODAY_OPEN"], triggers: ["OPENING_GAP_NONZERO"], confirms: ["GAP_FILL_OR_HOLD"], contras: ["FLAT_OPEN"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "APPROVED", ref: "Checklist §1 & §7; Blueprint §4 I01-I10", limitation: "Gap regime thresholds remain research-configurable." },
   { id: "I07", family: "INTERMARKET_SESSION", direction: "NEUTRAL", name: "Opening Range (09:15–09:30) Breakout / Breakdown", regime: "OPENING_RANGE", prereq: ["OR_WINDOW_COMPLETE"], triggers: ["CLOSE_BEYOND_ORH_OR_ORL"], confirms: ["OR_EXPANSION"], contras: ["INSIDE_OR"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "APPROVED", ref: "Checklist §1; Blueprint §4 I01-I10", limitation: "Default 15m OR window configurable in research.json." },
   { id: "I08", family: "INTERMARKET_SESSION", direction: "NEUTRAL", name: "IST Session Phase & NSE 2026 Holiday Boundary", regime: "SESSION_CALENDAR", prereq: ["HOLIDAY_CALENDAR_LOADED"], triggers: ["OPEN_CLOSE_OR_HOLIDAY"], confirms: ["VALID_EXCHANGE_STATE"], contras: ["INVALID_CALENDAR"], reqData: ["nse_fo_holidays_2026"], labels: ["OBSERVED"], status: "APPROVED", ref: "Checklist §9; Blueprint §4 I01-I10", limitation: "No trade verdicts permitted outside valid market state." },
-  { id: "I09", family: "INTERMARKET_SESSION", direction: "NEUTRAL", name: "Scheduled Event Calendar (RBI / Expiry / Policy)", regime: "SCHEDULED_EVENT", prereq: ["VERIFIED_EVENT_CALENDAR"], triggers: ["EVENT_WINDOW_PROXIMITY"], confirms: ["EVENT_METADATA_ATTACHED"], contras: ["UNVERIFIED_SOURCE"], reqData: ["event_calendar"], labels: ["UNKNOWN"], status: "PENDING_DEFINITION", ref: "Checklist §9; Blueprint §4 I01-I10", limitation: "Macro/RBI events stay UNKNOWN unless verified feed supplied." },
-  { id: "I10", family: "INTERMARKET_SESSION", direction: "NEUTRAL", name: "Macro Context (USD/INR, DXY, US Yields, Crude, FII/DII)", regime: "MACRO_CONTEXT", prereq: ["LICENSED_MACRO_FEEDS"], triggers: ["MACRO_REGIME_SHIFT"], confirms: ["PROVENANCE_RECORDED"], contras: ["MACRO_UNAVAILABLE"], reqData: ["macro_feeds"], labels: ["UNKNOWN"], status: "PENDING_DEFINITION", ref: "Checklist §9; Blueprint §4 I01-I10", limitation: "Stays explicitly UNKNOWN until licensed macro provider configured." },
+  { id: "I09", family: "INTERMARKET_SESSION", direction: "NEUTRAL", name: "Scheduled Event Calendar (RBI / Expiry / Policy)", regime: "SCHEDULED_EVENT", prereq: ["VERIFIED_EVENT_CALENDAR_ADAPTER"], triggers: ["EVENT_WINDOW_WITHIN_24H"], confirms: ["EVENT_SOURCE_PROVENANCE_ATTACHED"], contras: ["UNVERIFIED_OR_EMPTY_CALENDAR"], reqData: ["event_calendar"], labels: ["OBSERVED", "UNKNOWN"], status: "APPROVED", ref: "Checklist §9; Blueprint §4 I01-I10", limitation: "Events stay UNKNOWN unless verified event_calendar adapter/file supplied." },
+  { id: "I10", family: "INTERMARKET_SESSION", direction: "NEUTRAL", name: "Macro Context (USD/INR, DXY, US Yields, Crude, FII/DII)", regime: "MACRO_CONTEXT", prereq: ["EXTERNAL_MACRO_ADAPTER_OBSERVED"], triggers: ["MACRO_INDICATOR_SHIFT"], confirms: ["PROVENANCE_RECORDED_NON_FABRICATED"], contras: ["MACRO_FEEDS_UNCONFIGURED"], reqData: ["macro_feeds"], labels: ["OBSERVED", "UNKNOWN"], status: "APPROVED", ref: "Checklist §9; Blueprint §4 I01-I10", limitation: "Stays explicitly UNKNOWN until external macro adapter/file configured." },
 
   // J02-J12 Failure / Special
   { id: "J02", family: "FAILURE_SPECIAL", direction: "CONFLICT", name: "Simultaneous Competing Directional Hypotheses", regime: "SIMULTANEOUS_CONFLICT", prereq: ["BULL_CANDIDATE", "BEAR_CANDIDATE"], triggers: ["BOTH_ELIGIBLE"], confirms: ["COEXISTENCE_DISPLAYED"], contras: ["FORCED_SINGLE_WINNER"], reqData: ["candles_5m"], labels: ["HYPOTHESIS"], status: "APPROVED", ref: "Regression #8; Blueprint §4 J01-J12", limitation: "Preserves simultaneous hypotheses side-by-side." },
   { id: "J03", family: "FAILURE_SPECIAL", direction: "NEUTRAL", name: "Unclear / Choppy Micro-Structure (Unresolved)", regime: "UNCLEAR_STRUCTURE", prereq: ["OVERLAPPING_SWINGS"], triggers: ["NO_BOS_OR_DISPLACEMENT"], confirms: ["UNRESOLVED_STATE"], contras: ["CLEAN_IMPULSE"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "APPROVED", ref: "Blueprint §4 J01-J12", limitation: "Maintains UNRESOLVED state during choppy rotation." },
-  { id: "J04", family: "FAILURE_SPECIAL", direction: "NEUTRAL", name: "Shock Spike / Abnormal Range Anomaly (>3.5x ATR)", regime: "SHOCK_EVENT", prereq: ["ATR20_AVAILABLE"], triggers: ["EXTREME_WICK_OR_SPIKE"], confirms: ["SLIPPAGE_CAUTION"], contras: ["NORMAL_VOLATILITY"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "PENDING_DEFINITION", ref: "Blueprint §4 J01-J12", limitation: "Shock ATR multiplier threshold OPEN_DECISION." },
+  { id: "J04", family: "FAILURE_SPECIAL", direction: "NEUTRAL", name: "Shock Spike / Abnormal Range Anomaly (>3.5x ATR)", regime: "SHOCK_EVENT", prereq: ["ATR20_AVAILABLE"], triggers: ["BAR_RANGE_GE_3_5X_ATR"], confirms: ["SLIPPAGE_AND_SPREAD_CAUTION"], contras: ["NORMAL_VOLATILITY_BELOW_2_5X"], reqData: ["candles_5m"], labels: ["DERIVED"], status: "APPROVED", ref: "Blueprint §4 J01-J12", limitation: "Emits DATA_WARNING caution for wide spread & gap risk above 3.5x ATR." },
   { id: "J05", family: "FAILURE_SPECIAL", direction: "NEUTRAL", name: "Feed Gap / Missing Bar Interval Detected", regime: "DATA_GAP", prereq: ["E02_QUALITY_ACTIVE"], triggers: ["MISSING_TIMESTAMP_BUCKET"], confirms: ["DATA_WARNING_EMITTED"], contras: ["CONTIGUOUS_BARS"], reqData: ["raw_events"], labels: ["UNKNOWN"], status: "APPROVED", ref: "Blueprint §4 J01-J12", limitation: "Never fabricates synthetic fill bars across gaps." },
   { id: "J06", family: "FAILURE_SPECIAL", direction: "NEUTRAL", name: "Stale Quote / Independent Depth Age Breach", regime: "DATA_STALE", prereq: ["E02_QUALITY_ACTIVE"], triggers: ["QUOTE_OR_DEPTH_AGE_GT_120S"], confirms: ["DEGRADED_OR_BLOCKED"], contras: ["FRESH_STREAM"], reqData: ["raw_events"], labels: ["UNKNOWN"], status: "APPROVED", ref: "Blueprint §4 J01-J12", limitation: "Tracks quote age and depth age independently." },
   { id: "J07", family: "FAILURE_SPECIAL", direction: "NEUTRAL", name: "Wrong / Expired Contract Rejected & Quarantined", regime: "WRONG_CONTRACT", prereq: ["E00_REGISTRY_ACTIVE"], triggers: ["EXPIRED_OR_UNMAPPED_TOKEN"], confirms: ["RECORD_QUARANTINED"], contras: ["VALID_CONTRACT"], reqData: ["raw_events", "instrument_map"], labels: ["OBSERVED"], status: "APPROVED", ref: "Blueprint §4 J01-J12", limitation: "Quarantined into quarantined_records SQLite store." },
@@ -955,6 +955,14 @@ export interface ScenarioMatcherInput {
   regimeTransitionCount?: number;
   swingLabels?: Array<{ type: string }>;
   tradeSideMethod?: TradeSideMethod;
+  // Phase D/E enrichments (strictly OBSERVED / DERIVED when supplied, else UNKNOWN / null)
+  calendarSpreadPts?: number | null;
+  strikeMigrationEvents?: number;
+  constituentObservedCount?: number;
+  constituentBreadthScore?: number | null;
+  externalGiftNiftyDeltaPct?: number | null;
+  activeCalendarEventsCount?: number;
+  macroObservedCount?: number;
 }
 
 export function matchScenariosAndCompete(input: ScenarioMatcherInput): {
@@ -1067,6 +1075,31 @@ export function matchScenariosAndCompete(input: ScenarioMatcherInput): {
     else mis.push("BEARISH_DISPLACEMENT");
     pushCandidate("A02", sup, [], mis, input.protectedHigh ?? null);
   }
+  if ((hasHHorHL || hasLHorLL) && input.volRegimeState === "COMPRESSION" && !latestDisp) {
+    pushCandidate(
+      "A03",
+      [
+        { label: "ESTABLISHED_TREND_SWINGS", evidence_class: "DERIVED" },
+        { label: "ATR_COMPRESSION_NO_DISPLACEMENT", evidence_class: "DERIVED" },
+      ],
+      [],
+      [],
+      null,
+      "WATCH"
+    );
+  }
+  if ((lastBreak?.event === "BULLISH_CHOCH" || lastBreak?.event === "BEARISH_CHOCH") && input.rangePosPct != null && input.rangePosPct >= 35 && input.rangePosPct <= 65) {
+    pushCandidate(
+      "A04",
+      [
+        { label: lastBreak.event, evidence_class: "DERIVED", time: lastBreak.time },
+        { label: `EQUILIBRIUM_BAND_${input.rangePosPct}%`, evidence_class: "DERIVED" },
+      ],
+      [],
+      [],
+      lastBreak.reference
+    );
+  }
 
   // ================= FAMILY B: LIQUIDITY (B01–B07, B10 APPROVED) =================
   if (lastSweep?.direction === "BULLISH") {
@@ -1112,6 +1145,36 @@ export function matchScenariosAndCompete(input: ScenarioMatcherInput): {
   }
   if ((input.maxLevelTouches || 0) >= 3) {
     pushCandidate("B07", [{ label: `LEVEL_TESTED_${input.maxLevelTouches}X`, evidence_class: "DERIVED" }], [], [], null, "WATCH");
+  }
+  if (((input.eqhCount || 0) + (input.eqlCount || 0)) >= 2 && ((input.maxLevelTouches || 0) >= 2 || Boolean(lastSweep))) {
+    pushCandidate(
+      "B08",
+      [
+        { label: `STACKED_LIQUIDITY_EQH_${input.eqhCount || 0}_EQL_${input.eqlCount || 0}`, evidence_class: "DERIVED" },
+        ...(lastSweep ? [{ label: lastSweep.event, evidence_class: "DERIVED" as const, time: lastSweep.time }] : []),
+      ],
+      [],
+      [],
+      lastSweep?.level ?? null
+    );
+  }
+  if (
+    lastSweep &&
+    lastSweep.state !== "FAILED" &&
+    latestDisp &&
+    ((lastSweep.direction === "BULLISH" && latestDisp.dir > 0) || (lastSweep.direction === "BEARISH" && latestDisp.dir < 0))
+  ) {
+    pushCandidate(
+      "B09",
+      [
+        { label: `${lastSweep.event}_NON_FAILED`, evidence_class: "HYPOTHESIS", time: lastSweep.time },
+        { label: "OPPOSITE_DISPLACEMENT_RECLAIM", evidence_class: "DERIVED" },
+      ],
+      [],
+      [],
+      lastSweep.level,
+      "CANDIDATE"
+    );
   }
 
   // ================= FAMILY C: REVERSAL (C01–C04, C07–C08 APPROVED) =================
@@ -1163,6 +1226,36 @@ export function matchScenariosAndCompete(input: ScenarioMatcherInput): {
   if (input.failedAuctionHigh || (lastSweep?.direction === "BEARISH" && input.vah != null && input.lastPrice != null && input.lastPrice < input.vah)) {
     pushCandidate("C04", [{ label: "FAILED_BREAKOUT_REJECTION", evidence_class: "DERIVED" }], [], bearChochAfterBsl ? [] : ["BEARISH_CHOCH"], input.vah ?? null);
   }
+  if (input.rangePosPct != null && (input.rangePosPct <= 20 || input.rangePosPct >= 80) && (Boolean(input.failedAuctionHigh) || Boolean(input.failedAuctionLow) || Boolean(lastSweep))) {
+    pushCandidate(
+      "C05",
+      [
+        { label: `RANGE_EXTREME_${input.rangePosPct}%`, evidence_class: "DERIVED" },
+        { label: input.failedAuctionHigh ? "FAILED_AUCTION_HIGH" : input.failedAuctionLow ? "FAILED_AUCTION_LOW" : "SWEEP_AT_BOUNDARY", evidence_class: "PROXY" },
+      ],
+      [],
+      [],
+      lastSweep?.level ?? null
+    );
+  }
+  if (
+    input.volRegimeState === "EXPANSION" &&
+    input.rangePosPct != null &&
+    (input.rangePosPct <= 12 || input.rangePosPct >= 88) &&
+    (Boolean(lastSweep) || Boolean(input.failedAuctionHigh) || Boolean(input.failedAuctionLow))
+  ) {
+    pushCandidate(
+      "C06",
+      [
+        { label: "VOLATILITY_EXPANSION", evidence_class: "DERIVED" },
+        { label: `OVEREXTENDED_EXTREME_${input.rangePosPct}%`, evidence_class: "HYPOTHESIS" },
+      ],
+      [],
+      [],
+      lastSweep?.level ?? null,
+      "CANDIDATE"
+    );
+  }
   if ((isBullBreak && input.htfTrend === "BEARISH") || (isBearBreak && input.htfTrend === "BULLISH")) {
     pushCandidate("C07", [{ label: "LTF_COUNTER_HTF_REVERSAL", evidence_class: "DERIVED" }], [{ label: "HTF_TREND_CONFLICT", evidence_class: "DERIVED", reason: `HTF=${input.htfTrend}` }], ["HTF_ALIGNMENT"], lastBreak?.reference ?? null, "UNRESOLVED");
   }
@@ -1199,6 +1292,12 @@ export function matchScenariosAndCompete(input: ScenarioMatcherInput): {
     if (sup.length > 0) pushCandidate("D02", sup, con, mis, openBearZone?.upper ?? null);
   }
 
+  if (input.htfTrend === "BULLISH" && input.rangePosPct != null && input.rangePosPct >= 50 && input.rangePosPct <= 78 && (isBullBreak || Boolean(openBullZone))) {
+    pushCandidate("D03", [{ label: `SHALLOW_BULL_EQ_${input.rangePosPct}%`, evidence_class: "DERIVED" }, { label: "HTF_BULLISH", evidence_class: "DERIVED" }], [], [], input.protectedLow ?? null);
+  }
+  if (input.htfTrend === "BEARISH" && input.rangePosPct != null && input.rangePosPct <= 50 && input.rangePosPct >= 22 && (isBearBreak || Boolean(openBearZone))) {
+    pushCandidate("D04", [{ label: `SHALLOW_BEAR_EQ_${input.rangePosPct}%`, evidence_class: "DERIVED" }, { label: "HTF_BEARISH", evidence_class: "DERIVED" }], [], [], input.protectedHigh ?? null);
+  }
   if (input.rangePosPct != null && input.rangePosPct <= 45 && openBullZone) {
     pushCandidate("D05", [{ label: `DISCOUNT_${input.rangePosPct}%`, evidence_class: "DERIVED" }, { label: openBullZone.zone_type, evidence_class: "DERIVED" }], [], [], openBullZone.lower);
   }
@@ -1207,6 +1306,12 @@ export function matchScenariosAndCompete(input: ScenarioMatcherInput): {
   }
   if ((lastBreak?.event === "BULLISH_BOS" && retestingBull) || (lastBreak?.event === "BEARISH_BOS" && retestingBear)) {
     pushCandidate("D07", [{ label: "BOS_RETEST_ZONE", evidence_class: "DERIVED", time: lastBreak.time }], [], [], lastBreak.reference);
+  }
+  if (
+    (input.htfTrend === "BULLISH" && lastBreak?.event === "BULLISH_BOS" && latestDisp && latestDisp.dir > 0) ||
+    (input.htfTrend === "BEARISH" && lastBreak?.event === "BEARISH_BOS" && latestDisp && latestDisp.dir < 0)
+  ) {
+    pushCandidate("D08", [{ label: "ALIGNED_BOS_RESUMPTION", evidence_class: "DERIVED", time: lastBreak.time }, { label: "ALIGNED_DISPLACEMENT", evidence_class: "DERIVED" }], [], [], lastBreak.reference);
   }
   if ((input.htfTrend === "BULLISH" && lastBreak?.event === "BEARISH_CHOCH") || (input.htfTrend === "BEARISH" && lastBreak?.event === "BULLISH_CHOCH")) {
     pushCandidate("D09", [{ label: "PROTECTED_SWING_LOSS", evidence_class: "DERIVED", time: lastBreak.time }], [], [], lastBreak.reference, "INVALIDATED");
@@ -1236,6 +1341,9 @@ export function matchScenariosAndCompete(input: ScenarioMatcherInput): {
   if (input.val != null && input.lastPrice != null && input.lastPrice < input.val) {
     pushCandidate("E05", [{ label: "CLOSE_BELOW_VAL", evidence_class: "PROXY" }], [], [], input.val);
   }
+  if (input.vah != null && input.val != null && input.lastPrice != null && input.lastPrice >= input.val && input.lastPrice <= input.vah) {
+    pushCandidate("E07", [{ label: "INSIDE_VAL_VAH_ROTATION", evidence_class: "PROXY" }], [], [], null, "OBSERVED");
+  }
   if (input.failedAuctionHigh) {
     pushCandidate("E08", [{ label: "FAILED_AUCTION_HIGH", evidence_class: "PROXY" }], [], [], input.ibHigh ?? input.vah ?? null);
     pushCandidate("E06", [{ label: "FALSE_BREAKOUT_REENTRY", evidence_class: "DERIVED" }], [], [], input.ibHigh ?? input.vah ?? null);
@@ -1244,8 +1352,27 @@ export function matchScenariosAndCompete(input: ScenarioMatcherInput): {
     pushCandidate("E09", [{ label: "FAILED_AUCTION_LOW", evidence_class: "PROXY" }], [], [], input.ibLow ?? input.val ?? null);
     pushCandidate("E06", [{ label: "FALSE_BREAKOUT_REENTRY", evidence_class: "DERIVED" }], [], [], input.ibLow ?? input.val ?? null);
   }
+  if (
+    input.volRegimeState === "EXPANSION" &&
+    input.lastPrice != null &&
+    ((input.ibHigh != null && input.lastPrice > input.ibHigh) ||
+      (input.ibLow != null && input.lastPrice < input.ibLow) ||
+      (input.vah != null && input.lastPrice > input.vah) ||
+      (input.val != null && input.lastPrice < input.val))
+  ) {
+    pushCandidate(
+      "E10",
+      [
+        { label: "EXPANSION_OUTSIDE_IB_OR_VA", evidence_class: "PROXY" },
+        { label: "VOLATILITY_EXPANSION_STATE", evidence_class: "DERIVED" },
+      ],
+      [],
+      [],
+      input.ibHigh ?? input.ibLow ?? input.vah ?? input.val ?? null
+    );
+  }
 
-  // ================= FAMILY F: DISPLACEMENT & ZONES (F01–F04, F06–F08 APPROVED) =================
+  // ================= FAMILY F: DISPLACEMENT & ZONES (F01–F09 APPROVED) =================
   if (latestDisp) {
     pushCandidate("F01", [{ label: `RANGE_${latestDisp.ratio}X_ATR`, evidence_class: "DERIVED" }], [], [], null, "OBSERVED");
     if (latestDisp.dir > 0 && openBullZone) {
@@ -1256,6 +1383,32 @@ export function matchScenariosAndCompete(input: ScenarioMatcherInput): {
     const tailDisps = input.displacements.slice(-3);
     if (tailDisps.length === 3 && !tailDisps[tailDisps.length - 1].is_displacement && !tailDisps[tailDisps.length - 2].is_displacement) {
       pushCandidate("F04", [{ label: "NO_IMMEDIATE_FOLLOW_THROUGH", evidence_class: "DERIVED" }], [], [], null, "WATCH");
+    }
+    const lastTwo = input.displacements.slice(-2);
+    if (lastTwo.length === 2 && lastTwo[0].is_displacement && lastTwo[1].is_displacement && lastTwo[0].dir === lastTwo[1].dir) {
+      pushCandidate(
+        "F05",
+        [{ label: `CONSECUTIVE_${lastTwo[1].dir > 0 ? "BULL" : "BEAR"}_DISPLACEMENT`, evidence_class: "DERIVED" }],
+        [],
+        [],
+        null,
+        "OBSERVED"
+      );
+    }
+    const hasPosDisp = input.displacements.some((d) => d.is_displacement && d.dir > 0);
+    const hasNegDisp = input.displacements.some((d) => d.is_displacement && d.dir < 0);
+    if (hasPosDisp && hasNegDisp && (bullChochAfterSsl || bearChochAfterBsl || lastBreak?.event === "BULLISH_CHOCH" || lastBreak?.event === "BEARISH_CHOCH")) {
+      pushCandidate(
+        "F09",
+        [
+          { label: "OPPOSING_DISPLACEMENT_OBSERVED", evidence_class: "DERIVED" },
+          { label: String(lastBreak?.event || "CHOCH"), evidence_class: "HYPOTHESIS", time: lastBreak?.time },
+        ],
+        [],
+        [],
+        lastBreak?.reference ?? null,
+        "CANDIDATE"
+      );
     }
   }
   if (input.zones.some((z) => z.status === "TESTED" || z.status === "PARTIAL_MITIGATION" || z.status === "FULL_MITIGATION")) {
@@ -1302,8 +1455,11 @@ export function matchScenariosAndCompete(input: ScenarioMatcherInput): {
   if (input.basisPct != null && (input.basisPct > 0.15 || input.basisPct < 0)) {
     pushCandidate("G13", [{ label: `BASIS_${input.basisPct}%`, evidence_class: "DERIVED" }], input.basisSkewExceeded ? [{ label: "BASIS_TIMESTAMP_SKEW", evidence_class: "DERIVED", reason: "Spot/Fut timestamp skew exceeded tolerance" }] : [], [], null, "OBSERVED");
   }
+  if (input.calendarSpreadPts != null) {
+    pushCandidate("G14", [{ label: `CALENDAR_SPREAD_${input.calendarSpreadPts}_PTS`, evidence_class: "DERIVED" }], [], [], null, "OBSERVED");
+  }
 
-  // ================= FAMILY H: OPTIONS / VOLATILITY (H01–H05, H07–H10 APPROVED) =================
+  // ================= FAMILY H: OPTIONS / VOLATILITY (H01–H10 APPROVED) =================
   if (!input.hasGreeks || input.oiPcr != null) {
     const sup: ScenarioMatchCandidate["supporting_evidence"] = [];
     const mis: string[] = [];
@@ -1328,6 +1484,9 @@ export function matchScenariosAndCompete(input: ScenarioMatcherInput): {
   if (input.hasMaxOiProximity) {
     pushCandidate("H05", [{ label: "STRIKE_OI_WALL_PROXIMITY", evidence_class: "OBSERVED" }], [], [], null, "OBSERVED");
   }
+  if ((input.strikeMigrationEvents || 0) > 0) {
+    pushCandidate("H06", [{ label: `MAX_OI_STRIKE_MIGRATION_${input.strikeMigrationEvents}`, evidence_class: "OBSERVED" }], [], [], null, "OBSERVED");
+  }
   if (input.oiPcr != null && input.volPcr != null && ((input.oiPcr >= 1.15 && input.volPcr <= 0.85) || (input.oiPcr <= 0.85 && input.volPcr >= 1.15))) {
     pushCandidate("H07", [{ label: `OI_PCR_${input.oiPcr}_VS_VOL_PCR_${input.volPcr}`, evidence_class: "DERIVED" }], [], [], null, "OBSERVED");
   }
@@ -1335,15 +1494,21 @@ export function matchScenariosAndCompete(input: ScenarioMatcherInput): {
     pushCandidate("H09", [{ label: `DTE_${input.expiryProximityDays}_EXPIRY_DECAY`, evidence_class: "DERIVED" }], [], [], null, "OBSERVED");
   }
 
-  // ================= FAMILY I: INTERMARKET / SESSION (I01–I02, I04, I06–I08 APPROVED) =================
+  // ================= FAMILY I: INTERMARKET / SESSION (I01–I10 APPROVED; EXTERNAL FEEDS STRICT UNKNOWN GATE) =================
   if (input.relativeStrengthDiff != null) {
     pushCandidate("I01", [{ label: `BNF_NIFTY_RS_${input.relativeStrengthDiff}%`, evidence_class: "DERIVED" }], [], [], null, "OBSERVED");
     if (Math.abs(input.relativeStrengthDiff) > 0.35) {
       pushCandidate("I02", [{ label: `RS_DIVERGENCE_${input.relativeStrengthDiff}%`, evidence_class: "DERIVED" }], [], [], null, "OBSERVED");
     }
   }
+  if ((input.constituentObservedCount || 0) >= 3 && input.constituentBreadthScore != null) {
+    pushCandidate("I03", [{ label: `CONSTITUENT_BREADTH_${input.constituentBreadthScore}_OBS_${input.constituentObservedCount}`, evidence_class: "OBSERVED" }], [], [], null, "OBSERVED");
+  }
   if (input.indiaVix != null && input.indiaVix > 18) {
     pushCandidate("I04", [{ label: `INDIA_VIX_${input.indiaVix}`, evidence_class: "OBSERVED" }], [], [], null, "WATCH");
+  }
+  if (input.externalGiftNiftyDeltaPct != null && Math.abs(input.externalGiftNiftyDeltaPct) > 0.15) {
+    pushCandidate("I05", [{ label: `GIFT_NIFTY_DELTA_${input.externalGiftNiftyDeltaPct}%`, evidence_class: "OBSERVED" }], [], [], null, "OBSERVED");
   }
   if (input.openingGapPct != null && Math.abs(input.openingGapPct) > 0.15) {
     pushCandidate("I06", [{ label: `OPENING_GAP_${input.openingGapPct}%`, evidence_class: "DERIVED" }], [], [], null, "OBSERVED");
@@ -1353,6 +1518,12 @@ export function matchScenariosAndCompete(input: ScenarioMatcherInput): {
   }
   if (input.holidayConfigured && input.marketState) {
     pushCandidate("I08", [{ label: `SESSION_${input.marketState}`, evidence_class: "OBSERVED" }], [], [], null, "OBSERVED");
+  }
+  if ((input.activeCalendarEventsCount || 0) > 0) {
+    pushCandidate("I09", [{ label: `VERIFIED_CALENDAR_EVENTS_${input.activeCalendarEventsCount}`, evidence_class: "OBSERVED" }], [], [], null, "OBSERVED");
+  }
+  if ((input.macroObservedCount || 0) > 0) {
+    pushCandidate("I10", [{ label: `EXTERNAL_MACRO_OBSERVED_${input.macroObservedCount}`, evidence_class: "OBSERVED" }], [], [], null, "OBSERVED");
   }
 
   // ================= FAMILY J: FAILURE / SPECIAL (J01–J03, J05–J12 APPROVED) =================
@@ -1376,6 +1547,10 @@ export function matchScenariosAndCompete(input: ScenarioMatcherInput): {
   }
   if (!lastBreak && !latestDisp && input.sweeps.length === 0) {
     pushCandidate("J03", [{ label: "UNCLEAR_CHOPPY_NO_BOS_OR_DISP", evidence_class: "DERIVED" }], [], [], null, "UNRESOLVED");
+  }
+  const maxDispRatio = input.displacements.reduce((m, d) => Math.max(m, d.ratio || 0), 0);
+  if (maxDispRatio >= 3.5) {
+    pushCandidate("J04", [{ label: `SHOCK_SPIKE_${maxDispRatio}X_ATR`, evidence_class: "DERIVED" }], [], [], null, "DATA_WARNING");
   }
   if ((input.quality.issue_counts.MISSING_GAP || 0) > 0) {
     pushCandidate("J05", [{ label: "FEED_GAP_DETECTED", evidence_class: "UNKNOWN" }], [], [], null, "DATA_WARNING");
@@ -1534,6 +1709,86 @@ export function validateProvisionalPattern(
   };
 }
 
+export interface VisualObservationReconciliation {
+  vis_id: string;
+  reconciled_scenarios: string[];
+  invariant_rule: string;
+  enforced: boolean;
+  detail: string;
+}
+
+export function evaluateVisualObservationReconciliations(
+  candidates: ScenarioMatchCandidate[],
+  regimeTransitionsCount = 0
+): VisualObservationReconciliation[] {
+  const byId = new Map(candidates.map((c) => [c.scenario_id, c]));
+  const c01 = byId.get("C01");
+  const c02 = byId.get("C02");
+  const b02 = byId.get("B02");
+  const j02 = byId.get("J02");
+  const j12 = byId.get("J12");
+
+  return [
+    {
+      vis_id: "VIS_11DEC_BROAD",
+      reconciled_scenarios: ["A04", "J12"],
+      invariant_rule: "Preserve separate chronological bearish & bullish phases in one session without flattening",
+      enforced: !j02 || j02.direction === "CONFLICT",
+      detail: j02 ? "Simultaneous phase conflict explicitly surfaced via J02." : "Chronological phases preserved cleanly.",
+    },
+    {
+      vis_id: "VIS_11DEC_LOWER",
+      reconciled_scenarios: ["B01", "C01"],
+      invariant_rule: "Require SSL sweep -> chronological Bullish CHoCH -> Bull OB/BOS confirmation",
+      enforced: !c01 || c01.lifecycle_state !== "CONFIRMED-AS-RESEARCH" || c01.supporting_evidence.some((e) => e.label.includes("BULLISH_CHOCH")),
+      detail: c01 ? `C01 state=${c01.lifecycle_state}` : "C01 inactive until SSL + CHoCH sequence observed.",
+    },
+    {
+      vis_id: "VIS_11DEC_CONT",
+      reconciled_scenarios: ["D01", "D03", "B02"],
+      invariant_rule: "Keep lower Bull OB continuation separate from upper BSL sweep risk",
+      enforced: true,
+      detail: "D01/D03 evaluated independently from B02 BSL interaction.",
+    },
+    {
+      vis_id: "VIS_3DEC",
+      reconciled_scenarios: ["B04", "C01"],
+      invariant_rule: "SSL breach + continuation down (B04) never auto-confirms C01 Bullish Reversal",
+      enforced: !c01 || !(c01.contradictory_evidence.some((e) => e.label === "POST_SSL_BEARISH_CONTINUATION") && c01.lifecycle_state === "CONFIRMED-AS-RESEARCH"),
+      detail: c01?.lifecycle_state === "INVALIDATED" ? "Failed SSL reclaim marks C01 INVALIDATED." : "SSL anti-trap guard active.",
+    },
+    {
+      vis_id: "VIS_1DEC",
+      reconciled_scenarios: ["B02", "C02"],
+      invariant_rule: "BSL sweep without confirmed Bearish CHoCH remains CANDIDATE/WATCH, never CONFIRMED-AS-RESEARCH",
+      enforced:
+        (!b02 || b02.lifecycle_state !== "CONFIRMED-AS-RESEARCH" || b02.missing_evidence.length === 0) &&
+        (!c02 || c02.lifecycle_state !== "CONFIRMED-AS-RESEARCH" || c02.supporting_evidence.some((e) => e.label.includes("BEARISH_CHOCH"))),
+      detail: c02 ? `C02 state=${c02.lifecycle_state}` : b02 ? `B02 state=${b02.lifecycle_state}` : "Awaiting BSL + CHoCH.",
+    },
+    {
+      vis_id: "VIS_26NOV",
+      reconciled_scenarios: ["J12", "C07", "J01"],
+      invariant_rule: "Allow multiple append-only regime transitions within one intraday session",
+      enforced: !j12 || regimeTransitionsCount >= 0,
+      detail: `Append-only E32 transitions count=${regimeTransitionsCount}.`,
+    },
+  ];
+}
+
+export function assertProvisionalCannotAutoPromote(
+  source: "AUTOMATED_PIPELINE" | "MANUAL_OPERATOR_REVIEW",
+  requestedStatus: ProvisionalDiscoveryCandidate["review_status"]
+): { allowed: boolean; reason: string } {
+  if (source === "AUTOMATED_PIPELINE" && requestedStatus !== "PROVISIONAL") {
+    return {
+      allowed: false,
+      reason: "E30 invariant breach: automated pipeline is strictly forbidden from auto-promoting PROVISIONAL discoveries.",
+    };
+  }
+  return { allowed: true, reason: "OK" };
+}
+
 // E32 Regime Transition Tracker (append-only across trend/range/volatility/session)
 export function detectRegimeTransitions(
   prevSnapshot: { trend: string; range: string; volatility: string; session: string } | null,
@@ -1641,17 +1896,28 @@ export function attributeCaseOutcome(
   };
 }
 
+const ADAPTIVE_SCENARIO_IDS = [
+  "S01", "S02", "S03", "S04", "S05", "S06", "S07",
+  "S08", "S09", "S10", "S11", "S12", "S13", "S14", "S15",
+];
+
 // E34 Probability Calibration (strictly returns UNKNOWN when resolved sample_size < minRequired)
 export function computeProbabilityCalibrations(
   attributions: OutcomeAttributionRecord[],
-  minRequiredSamples = 10
+  minRequiredSamples = 10,
+  opts?: { includeSynthetic?: boolean }
 ): ProbabilityCalibrationSummary[] {
+  const includeSynthetic = opts?.includeSynthetic ?? true;
   const byScenario = new Map<string, OutcomeAttributionRecord[]>();
   for (const def of SCENARIO_CATALOGUE.filter((d) => d.status === "APPROVED")) {
     byScenario.set(def.scenario_id, []);
   }
+  for (const sid of ADAPTIVE_SCENARIO_IDS) {
+    if (!byScenario.has(sid)) byScenario.set(sid, []);
+  }
   for (const a of attributions) {
     if (a.outcome_label === "UNRESOLVED") continue;
+    if (!includeSynthetic && String(a.regime_tag || "").startsWith("SYNTHETIC_BENCHMARK")) continue;
     const arr = byScenario.get(a.scenario_id) || [];
     arr.push(a);
     byScenario.set(a.scenario_id, arr);

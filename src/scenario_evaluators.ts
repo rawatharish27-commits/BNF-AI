@@ -28,6 +28,7 @@ export interface ParallelScenarioInput {
   marketRegime: MarketRegimeState;
   evidenceModules: EvidenceModuleOutput[];
   thresholdProfile: ThresholdProfile;
+  scenarioThresholdProfiles?: Partial<Record<AdaptiveScenarioId, ThresholdProfile>>;
   calibrations?: Map<string, ProbabilityCalibrationSummary>;
   ibHigh?: number | null;
   ibLow?: number | null;
@@ -59,25 +60,18 @@ function mkBlocker(
 
 function resolveCalibration(
   calMap: Map<string, ProbabilityCalibrationSummary> | undefined,
-  linkedIds: string[]
+  scenarioId: AdaptiveScenarioId
 ): { prob: number | null; status: "CALIBRATED" | "UNKNOWN"; sampleSize: number } {
   if (!calMap) return { prob: null, status: "UNKNOWN", sampleSize: 0 };
-  let bestSample = 0;
-  let bestCal: ProbabilityCalibrationSummary | null = null;
-  for (const id of linkedIds) {
-    const c = calMap.get(id);
-    if (c && c.sample_size >= bestSample) {
-      bestSample = c.sample_size;
-      bestCal = c;
-    }
-  }
-  if (!bestCal || bestCal.sample_size < 10 || bestCal.probability_status !== "CALIBRATED") {
-    return { prob: null, status: "UNKNOWN", sampleSize: bestCal?.sample_size ?? 0 };
+  // Strictly resolve by the scenario's own isolated scenario_id (never borrow shared blueprint samples)
+  const c = calMap.get(scenarioId);
+  if (!c || c.sample_size < 10 || c.probability_status !== "CALIBRATED") {
+    return { prob: null, status: "UNKNOWN", sampleSize: c?.sample_size ?? 0 };
   }
   return {
-    prob: bestCal.empirical_frequency,
+    prob: c.empirical_frequency,
     status: "CALIBRATED",
-    sampleSize: bestCal.sample_size,
+    sampleSize: c.sample_size,
   };
 }
 
@@ -93,9 +87,11 @@ function statusFromScore(
   if (hardInvalidated) return "INVALIDATED";
   if (!prereqsMet) return "BLOCKED";
   if (score >= profile.min_confirm_score) {
-    return hasDataWarning ? "CONFIRMED_AS_RESEARCH" : "CONFIRMED_AS_RESEARCH";
+    return hasDataWarning ? "DATA_WARNING" : "CONFIRMED_AS_RESEARCH";
   }
-  if (score >= profile.min_candidate_score) return hasDataWarning && score < 52 ? "DATA_WARNING" : "CANDIDATE";
+  if (score >= profile.min_candidate_score) {
+    return hasDataWarning ? "DATA_WARNING" : "CANDIDATE";
+  }
   if (score >= profile.min_watch_score) return "WATCH";
   return "NO_VALID_SIGNAL";
 }
@@ -192,6 +188,7 @@ export function evaluateParallelScenarios(input: ParallelScenarioInput): Adaptiv
   const p3Val = p3.value as Record<string, unknown>;
   const p4Val = p4.value as Record<string, unknown>;
   const p5Val = p5.value as Record<string, unknown>;
+  const p6Val = p6.value as Record<string, unknown>;
 
   const latestBreak = p1Val.latest_break as { event?: string; reference?: number; time?: string } | null;
   const allBreaks = (Array.isArray(p1Val.all_breaks_recent) ? p1Val.all_breaks_recent : []) as Array<{ event?: string; reference?: number }>;
@@ -267,7 +264,8 @@ export function evaluateParallelScenarios(input: ParallelScenarioInput): Adaptiv
     extraBlockers?: ScopedBlockerEntry[];
     explanation: string;
   }) => {
-    const cal = resolveCalibration(calibrations, cfg.linked_blueprint_ids);
+    const scProfile = input.scenarioThresholdProfiles?.[cfg.scenario_id] ?? thresholdProfile;
+    const cal = resolveCalibration(calibrations, cfg.scenario_id);
     const warnings = makeWarningList(
       cfg.scenario_id,
       input.timeframe,
@@ -278,6 +276,23 @@ export function evaluateParallelScenarios(input: ParallelScenarioInput): Adaptiv
       liveStale,
       Boolean(cfg.needsFvg)
     );
+    const rrCandidate = typeof p6Val.rr_candidate === "number" ? p6Val.rr_candidate : null;
+    const rrDeficient = Boolean(
+      cfg.direction !== "NEUTRAL" && rrCandidate != null && rrCandidate < scProfile.rr_min
+    );
+    if (rrDeficient && rrCandidate != null) {
+      warnings.push(
+        mkBlocker(
+          cfg.scenario_id,
+          "EVIDENCE_WARNING",
+          `Candidate R:R ${rrCandidate} is below scenario threshold ${scProfile.rr_min}; confirmation capped until R:R clears minimum.`,
+          ["risk_reward_ratio"],
+          input.timeframe,
+          ts,
+          `Require R:R >= ${scProfile.rr_min}`
+        )
+      );
+    }
     const dataBlockers = buildGlobalIntegrityBlock(cfg.scenario_id);
     const prereqBlockers: ScopedBlockerEntry[] =
       !hardDataBlock && cfg.missing_prerequisites.length > 0
@@ -309,14 +324,18 @@ export function evaluateParallelScenarios(input: ParallelScenarioInput): Adaptiv
         ? 0
         : round2((evidenceScore * 0.65 + cfg.regime_compat * 0.25 + p6.score * 0.1) * reliabilityFactor + oosAdj);
 
-    const status = statusFromScore(
+    const hasLiveStaleWarning = warnings.some((w) => w.affected_data.includes("live_websocket_ticks"));
+    let status = statusFromScore(
       prereqsOk,
       cfg.hardInvalidated,
       hardDataBlock,
-      warnings.some((w) => w.affected_data.includes("live_websocket_ticks")),
+      hasLiveStaleWarning,
       evidenceScore,
-      thresholdProfile
+      scProfile
     );
+    if (rrDeficient && status === "CONFIRMED_AS_RESEARCH") {
+      status = "CANDIDATE";
+    }
 
     results.push({
       scenario_id: cfg.scenario_id,
@@ -342,6 +361,7 @@ export function evaluateParallelScenarios(input: ParallelScenarioInput): Adaptiv
       explanation: cfg.explanation,
       linked_blueprint_ids: cfg.linked_blueprint_ids,
       regime_compatibility_score: cfg.regime_compat,
+      threshold_profile_id: scProfile.profile_id,
     });
   };
 
@@ -926,7 +946,9 @@ export function evaluateParallelScenarios(input: ParallelScenarioInput): Adaptiv
   }
 
   // S15 NO_CLEAR_SCENARIO
-  const anyStrong = results.some((r) => r.status === "CONFIRMED_AS_RESEARCH" || r.status === "CANDIDATE");
+  const anyStrong = results.some(
+    (r) => r.status === "CONFIRMED_AS_RESEARCH" || r.status === "CANDIDATE" || r.status === "DATA_WARNING"
+  );
   results.push({
     scenario_id: "S15",
     name: "NO_CLEAR_SCENARIO",

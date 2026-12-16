@@ -32,12 +32,14 @@ import {
 import { getRecentLogs, logEvent } from "./logger.js";
 import { runChronologicalPaperSimulation } from "./paper_sim.js";
 import {
+  assertProvisionalCannotAutoPromote,
   attributeCaseOutcome,
   buildDefaultInbuiltConditionPack,
   buildEventRelationships,
   computeProbabilityCalibrations,
   detectRegimeTransitions,
   discoverProvisionalPatterns,
+  evaluateVisualObservationReconciliations,
   matchScenariosAndCompete,
   runComprehensiveScenarioMatrix,
   runNoLookaheadAudit,
@@ -45,6 +47,13 @@ import {
   validateProvisionalPattern,
   type ScenarioMatrixBatchResult,
 } from "./scenario_engine.js";
+import {
+  buildExternalFeedsSnapshot,
+  createEmptyExternalPayload,
+  sanitizeExternalIngestPayload,
+  type ExternalFeedsIngestPayload,
+  type ExternalFeedsSnapshot,
+} from "./external_feeds.js";
 import { assessScopedDataContract, safeFiniteNumber } from "./data_contract.js";
 import { detectAdaptiveMarketRegime } from "./regime_engine.js";
 import { runAdaptiveDecisionEngine } from "./decision_engine.js";
@@ -1005,6 +1014,17 @@ class MemoryStore {
   quarantinedRecords: QuarantinedRecord[] = [];
   barRevisions: BarRevisionEvent[] = [];
   alertsPaused = false;
+  externalFeedPayload: ExternalFeedsIngestPayload = createEmptyExternalPayload();
+  greeksHistoryBySym: Record<
+    string,
+    Array<{
+      updated_at: string;
+      atm_strike: number | null;
+      atm_iv: number | null;
+      max_ce_strike: number | null;
+      max_pe_strike: number | null;
+    }>
+  > = {};
   private lastObjectState = new Map<string, string>();
   private historicalScenariosSynced = new Set<string>();
   private dataMutationVersion = 0;
@@ -1170,6 +1190,14 @@ class MemoryStore {
     const savedIvHist = db.getKv<Record<string, number[]>>("iv_history_by_sym");
     if (savedIvHist && typeof savedIvHist === "object") {
       this.ivHistoryBySym = savedIvHist;
+    }
+    const savedGreeksHist = db.getKv<typeof this.greeksHistoryBySym>("greeks_history_by_sym");
+    if (savedGreeksHist && typeof savedGreeksHist === "object") {
+      this.greeksHistoryBySym = savedGreeksHist;
+    }
+    const savedExternalFeeds = db.getKv<ExternalFeedsIngestPayload>("external_feeds_payload");
+    if (savedExternalFeeds && typeof savedExternalFeeds === "object") {
+      this.externalFeedPayload = sanitizeExternalIngestPayload(savedExternalFeeds);
     }
     const savedPrevChain = db.getKv<
       Record<
@@ -3585,6 +3613,29 @@ class MemoryStore {
         };
       }
       db.setKv("prev_option_chain_by_sym", serializedChains);
+      const gkSnapHist = this.greeksHistoryBySym[underlying] || [];
+      const gkTs =
+        typeof this.greeksSnapshot?.updated_at === "string"
+          ? this.greeksSnapshot.updated_at
+          : new Date().toISOString();
+      const prevEntry = gkSnapHist[gkSnapHist.length - 1];
+      if (
+        !prevEntry ||
+        prevEntry.atm_iv !== atmIv ||
+        prevEntry.max_ce_strike !== maxCeStrikeVal ||
+        prevEntry.max_pe_strike !== maxPeStrikeVal
+      ) {
+        gkSnapHist.push({
+          updated_at: gkTs,
+          atm_strike: atmStrike,
+          atm_iv: atmIv,
+          max_ce_strike: maxCeStrikeVal,
+          max_pe_strike: maxPeStrikeVal,
+        });
+        if (gkSnapHist.length > 120) gkSnapHist.shift();
+        this.greeksHistoryBySym[underlying] = gkSnapHist;
+        db.setKv("greeks_history_by_sym", this.greeksHistoryBySym);
+      }
     }
     const expectedMoveDaily = spotLtp && atmIv ? round2(spotLtp * (atmIv / 100) * Math.sqrt(1 / 252)) : null;
     const expectedMovePct = spotLtp && expectedMoveDaily ? round2((expectedMoveDaily / spotLtp) * 100) : null;
@@ -4266,13 +4317,23 @@ class MemoryStore {
         expected_move_pct: expectedMovePct,
         gap_range_expansion: gapRangeExpansion,
       },
-      cross_market: {
-        banknifty_day_pct: bnfDayRet,
-        nifty_day_pct: ntyDayRet,
-        relative_strength_diff: rsDiff,
-        constituent_breadth: constituentBreadth,
-        unknown_feeds: ["GIFT_NIFTY", "USDINR", "DXY", "US_YIELDS", "CRUDE_OIL", "FII_DII", "BROKER_RHO"],
-      },
+      cross_market: (() => {
+        const extFeeds = this.getExternalFeedsStatus();
+        const dynUnknowns: string[] = [];
+        if (!extFeeds.gift_nifty.available) dynUnknowns.push("GIFT_NIFTY");
+        for (const [mk, mv] of Object.entries(extFeeds.macro)) {
+          if (!mv.available) dynUnknowns.push(mk);
+        }
+        dynUnknowns.push("BROKER_RHO");
+        return {
+          banknifty_day_pct: bnfDayRet,
+          nifty_day_pct: ntyDayRet,
+          relative_strength_diff: rsDiff,
+          constituent_breadth: constituentBreadth,
+          external_feeds: extFeeds,
+          unknown_feeds: dynUnknowns,
+        };
+      })(),
       chart_biases: {
         smc_structure: smcBias,
         dealing_range: rangeBias,
@@ -4983,7 +5044,7 @@ class MemoryStore {
     // E27-E34 Scenario Intelligence Integration into Decision & Setup Validation
     const dbAttribs = db.loadOutcomeAttributions(600);
     const calMap = new Map(
-      computeProbabilityCalibrations(dbAttribs, 10).map((c) => [c.scenario_id, c])
+      computeProbabilityCalibrations(dbAttribs, 10, { includeSynthetic: false }).map((c) => [c.scenario_id, c])
     );
     const cvdSeries = analytics5m.futures_flow.vwap_series;
     const cvdSlope =
@@ -5156,6 +5217,7 @@ class MemoryStore {
       modeTag: analytics5m.freshness.mode_tag as "LIVE" | "HISTORICAL" | "UNKNOWN",
       calibrations: calMap,
       slippagePoints: this.riskSettings.slippage_per_unit ?? 2,
+      rrCandidate: rewardRatio,
       marketRegimeOverride: analytics5m.market_regime,
     });
 
@@ -5226,7 +5288,7 @@ class MemoryStore {
     const mtfRows = this.evaluateMtfMatrix(underlying, an.primary_asset);
     const dbAttribs = db.loadOutcomeAttributions(600);
     const calMap = new Map(
-      computeProbabilityCalibrations(dbAttribs, 10).map((c) => [c.scenario_id, c])
+      computeProbabilityCalibrations(dbAttribs, 10, { includeSynthetic: false }).map((c) => [c.scenario_id, c])
     );
     const cvdSeries = an.futures_flow.vwap_series;
     const cvdSlope =
@@ -5683,6 +5745,14 @@ class MemoryStore {
 
     this.syncScenariosFromHistoryAndLive(underlying, tf);
 
+    const extFeeds = this.getExternalFeedsStatus();
+    const constituentSnapshot = this.getConstituentStocksReport();
+    const strikeMigEvents =
+      (an.options.strike_migration.ce_shift_pts != null && an.options.strike_migration.ce_shift_pts !== 0 ? 1 : 0) +
+      (an.options.strike_migration.pe_shift_pts != null && an.options.strike_migration.pe_shift_pts !== 0 ? 1 : 0);
+    const obsConstituents = constituentSnapshot.stocks.filter((s) => s.status === "OBSERVED").length;
+    const macroObsCount = Object.values(extFeeds.macro).filter((m) => m.available).length;
+
     const matched = matchScenariosAndCompete({
       underlying,
       timeframe: tf,
@@ -5741,6 +5811,16 @@ class MemoryStore {
       eqlCount: liquidityLevels.filter((l) => l.liquidity_type === "EQL").length,
       maxLevelTouches: liquidityLevels.reduce((m, l) => Math.max(m, l.touches || 0), 0),
       tradeSideMethod: an.futures_flow.trade_side_method,
+      calendarSpreadPts: an.calendar_spread,
+      strikeMigrationEvents: strikeMigEvents,
+      constituentObservedCount: obsConstituents,
+      constituentBreadthScore:
+        underlying === "NIFTY"
+          ? constituentSnapshot.weighted_nifty_score_pct
+          : constituentSnapshot.weighted_bnf_score_pct,
+      externalGiftNiftyDeltaPct: extFeeds.gift_nifty.available ? extFeeds.gift_nifty.change_pct : null,
+      activeCalendarEventsCount: extFeeds.event_calendar.upcoming_24h_count,
+      macroObservedCount: macroObsCount,
     });
 
     for (const c of matched.candidates.slice(0, 12)) {
@@ -5819,7 +5899,15 @@ class MemoryStore {
       { id: "OD-11", decision: "Outcome horizon", status: "STARTER_PROFILE", resolution: "12-bar evaluation horizon requires per-scenario sensitivity study" },
       { id: "OD-12", decision: "Fill/cost model", status: "DOCUMENTED", resolution: "20 INR/lot commission + slippage + spread + bar-open gaps modeled" },
       { id: "OD-13", decision: "Retention/resource budget", status: "MONITORED", resolution: "SQLite bounded retention + bnf-ops compact/benchmark" },
-      { id: "OD-14", decision: "Calendar/macro sources", status: "UNKNOWN_EXTERNAL", resolution: "GIFT NIFTY, USD/INR, DXY, US Yields, Crude, Constituents, FII/DII marked UNKNOWN" },
+      {
+        id: "OD-14",
+        decision: "Calendar/macro sources",
+        status: extFeeds.summary_status === "OBSERVED" ? "OBSERVED_EXTERNAL" : extFeeds.summary_status === "PARTIAL_OBSERVED" ? "PARTIAL_EXTERNAL" : "UNKNOWN_EXTERNAL",
+        resolution:
+          extFeeds.observed_count > 0 || obsConstituents > 0
+            ? `External feed adapters active (${extFeeds.observed_count}/7 external streams observed, ${obsConstituents} constituents observed); remaining unconfigured feeds stay UNKNOWN`
+            : "Adapters ready (/external-feeds); unconfigured GIFT NIFTY, USD/INR, DXY, US Yields, Crude, FII/DII & Calendar stay UNKNOWN until supplied",
+      },
     ];
 
     // Original P1-P5 Implementation Priorities (strictly distinguished from Strategy P1-P6)
@@ -5828,7 +5916,15 @@ class MemoryStore {
       { priority: "P2", title: "OI + Greeks + IV", status: an.futures_flow.oi != null || hasGreeks ? "ACTIVE" : "PARTIAL", reason: "Futures OI context + Angel One observed Option Greeks." },
       { priority: "P3", title: "Market Structure + Liquidity", status: an.structure.swings.length ? "ACTIVE" : "AWAITING_DATA", reason: "EQH/EQL, Sweeps, HH/HL/LH/LL, BOS/CHoCH, protected swings, FVG/OB separation & Auction." },
       { priority: "P4", title: "Order Flow + Footprint + Delta", status: an.futures_flow.depth ? "PROXY_ACTIVE" : "DISABLED_MISSING_DEPTH", reason: "CVD/footprint labeled PROXY; Mode 3 depth labeled OBSERVED; missing depth disables stacked imbalance." },
-      { priority: "P5", title: "Intermarket + Volatility + Risk", status: an.india_vix != null || an.cross_market.relative_strength_diff != null ? "PARTIAL" : "AWAITING_DATA", reason: "BNF-NIFTY RS, VIX & volatility expansion/compression active; GIFT NIFTY/USDINR/FII marked UNKNOWN." },
+      {
+        priority: "P5",
+        title: "Intermarket + Volatility + Risk",
+        status: an.india_vix != null || an.cross_market.relative_strength_diff != null ? "PARTIAL" : "AWAITING_DATA",
+        reason:
+          extFeeds.observed_count > 0
+            ? `BNF-NIFTY RS, VIX & volatility active; ${extFeeds.observed_count}/7 external adapters OBSERVED (${extFeeds.unknown_count} UNKNOWN).`
+            : "BNF-NIFTY RS, VIX & volatility expansion/compression active; unconfigured GIFT NIFTY/Macro/FII stay UNKNOWN.",
+      },
     ];
 
     const tfSecMap: Record<TimeframeKey, number> = {
@@ -5860,7 +5956,6 @@ class MemoryStore {
       }),
     ];
 
-    const constituentSnapshot = this.getConstituentStocksReport();
     const capabilityMatrix = buildCapabilityMatrix({
       spotCount: liveData.coverage.SPOT?.contracts || (spotBars.length ? 1 : 0),
       futCount: liveData.coverage.FUTURES?.contracts || (futBars.length ? 1 : 0),
@@ -5946,6 +6041,8 @@ class MemoryStore {
       ob_lifecycles: separatedZoneLifecycles.ob_zones.slice(-8),
       scenario_catalogue_count: SCENARIO_CATALOGUE.length,
       scenario_catalogue: SCENARIO_CATALOGUE,
+      visual_reconciliations: evaluateVisualObservationReconciliations(matched.candidates, this.regimeTransitions.length),
+      external_feeds: extFeeds,
       scenario_summary: scenarioDbSummary,
       saved_cases_count: scenarioDbSummary.total_cases,
       confirmed_cases_count: scenarioDbSummary.confirmed_count,
@@ -5966,11 +6063,11 @@ class MemoryStore {
       open_decisions: openDecisions,
       engine_contracts: ALL_ENGINE_CONTRACTS,
       evidence_taxonomy: {
-        OBSERVED: "Direct source field (Spot LTP, Futures Price/OI, Mode 3 Depth, Angel Greeks)",
+        OBSERVED: "Direct source field (Spot LTP, Futures Price/OI, Mode 3 Depth, Angel Greeks, Observed External Feeds)",
         DERIVED: "Deterministic mathematical output (Swings, CHoCH, ATR, RV, Basis, Outcomes)",
         PROXY: "Approximation when L3 tick aggressor is unavailable (Bar-close CVD & Volume Profile)",
         HYPOTHESIS: "Competing research interpretation (4 Families, Scenario Candidates)",
-        UNKNOWN: "Missing/unentitled data (GIFT NIFTY, FII/DII, Rho, small-sample IV%/probability)",
+        UNKNOWN: "Missing/unentitled data (Unconfigured GIFT NIFTY/Macro/Calendar, Rho, small-sample IV%/probability)",
       },
     };
     this.scenarioIntelCache.set(`${underlying}:${tf}`, {
@@ -6967,11 +7064,44 @@ class MemoryStore {
     return this.engineReport;
   }
 
+  getExternalFeedsStatus(): ExternalFeedsSnapshot {
+    const cfg = loadConfig();
+    return buildExternalFeedsSnapshot({
+      rootDir: ROOT,
+      config: cfg,
+      inMemoryPayload: this.externalFeedPayload,
+    });
+  }
+
+  ingestExternalFeeds(rawPayload: unknown): ExternalFeedsSnapshot {
+    const sanitized = sanitizeExternalIngestPayload(rawPayload);
+    this.externalFeedPayload = {
+      gift_nifty: sanitized.gift_nifty ?? this.externalFeedPayload.gift_nifty ?? null,
+      macro:
+        sanitized.macro || this.externalFeedPayload.macro
+          ? { ...(this.externalFeedPayload.macro || {}), ...(sanitized.macro || {}) }
+          : null,
+      event_calendar: sanitized.event_calendar ?? this.externalFeedPayload.event_calendar ?? null,
+    };
+    db.setKv("external_feeds_payload", this.externalFeedPayload);
+    this.invalidateEngineCaches(false);
+    return this.getExternalFeedsStatus();
+  }
+
+  clearExternalFeeds(): ExternalFeedsSnapshot {
+    this.externalFeedPayload = createEmptyExternalPayload();
+    db.setKv("external_feeds_payload", this.externalFeedPayload);
+    this.invalidateEngineCaches(false);
+    return this.getExternalFeedsStatus();
+  }
+
   reviewProvisionalDiscovery(
     candidateId: string,
     reviewStatus: ProvisionalReviewStatus,
     note?: string
   ): ProvisionalDiscoveryCandidate | null {
+    const guard = assertProvisionalCannotAutoPromote("MANUAL_OPERATOR_REVIEW", reviewStatus);
+    if (!guard.allowed) return null;
     const updated = db.updateProvisionalReviewStatus(candidateId, reviewStatus, note);
     if (!updated) return null;
     const idx = this.provisionalPatterns.findIndex((p) => p.candidate_id === candidateId);

@@ -1133,6 +1133,7 @@ export interface AdaptiveScenarioEvaluation {
   explanation: string;
   linked_blueprint_ids: string[];
   regime_compatibility_score: number;
+  threshold_profile_id?: string;
 }
 
 export type MarketSessionPhase = "PRE_OPEN" | "OPENING_RANGE" | "MID_SESSION" | "CLOSING_HOUR" | "CLOSED";
@@ -1188,9 +1189,124 @@ export interface AdaptiveSignalContract {
   engine_version: string;
   configuration_version: string;
   threshold_profile_id: string;
+  risk_reward_ratio?: number | null;
+  rr_min_threshold?: number;
   explanation: string;
   blockers: ScopedBlockerEntry[];
   warnings: ScopedBlockerEntry[];
+}
+
+export interface DataIntegrityGovernanceState {
+  instrument: string;
+  asset_class: string;
+  timeframe: TimeframeKey;
+  mode: "LIVE" | "HISTORICAL" | "UNKNOWN";
+  live_freshness_state: "LIVE_FRESH" | "LIVE_STALE" | "HISTORICAL_RESEARCH" | "UNKNOWN";
+  overall_contract_status: FieldQualityStatus;
+  hard_data_block: boolean;
+  global_block_reasons: string[];
+  optional_degraded_fields: string[];
+  instrument_isolated: true;
+}
+
+export interface EvidenceModuleGovernanceSpec {
+  id: EvidenceModuleId;
+  name: string;
+  universal_gate: false;
+  required_for_ohlc_integrity: boolean;
+  graceful_degradation_policy: string;
+  applicable_scenarios: AdaptiveScenarioId[];
+}
+
+export interface ScenarioGovernanceSpec {
+  scenario_id: AdaptiveScenarioId;
+  name: AdaptiveScenarioName;
+  category: AdaptiveScenarioEvaluation["category"];
+  required_modules: EvidenceModuleId[];
+  optional_modules: EvidenceModuleId[];
+  prerequisite_summary: string;
+  invalidation_policy: string;
+  expiry_policy: string;
+  calibration_key_policy: "SCENARIO_ISOLATED" | "LINKED_BLUEPRINT_LEGACY";
+  linked_blueprint_ids: string[];
+}
+
+export interface LifecycleGovernanceSpec {
+  status_precedence: AdaptiveDecisionStatus[];
+  requires_prerequisites_before_confirmation: true;
+  invalidated_blocks_ranking: true;
+  data_integrity_blocks_only_affected_instrument: true;
+  live_stale_separable_from_historical_research: true;
+}
+
+export interface ScoreSeparationAudit {
+  evidence_score_isolated_from_calibration: boolean;
+  ranking_score_distinct_from_evidence: boolean;
+  calibrated_probability_guarded_below_min_samples: boolean;
+  min_required_samples: number;
+  max_evidence_score_observed: number;
+  max_ranking_score_observed: number;
+  violations: string[];
+}
+
+export interface ConflictGovernanceState {
+  universal_sequential_gate_disabled: true;
+  competing_hypotheses_preserved: true;
+  conflict_detected: boolean;
+  conflict_delta_threshold: number;
+  bull_leader: { scenario_id: AdaptiveScenarioId; ranking_score: number; status: AdaptiveDecisionStatus } | null;
+  bear_leader: { scenario_id: AdaptiveScenarioId; ranking_score: number; status: AdaptiveDecisionStatus } | null;
+  resolution_mode: "PRESERVED_CONFLICT" | "SINGLE_LEADER" | "DATA_BLOCKED" | "ABSTAIN_S15";
+}
+
+export interface CalibrationGovernanceContract {
+  min_required_samples: number;
+  small_sample_status: "UNKNOWN";
+  small_sample_probability: null;
+  calibration_isolation_mode: "SCENARIO_ISOLATED" | "LINKED_BLUEPRINT_LEGACY";
+  calibrated_scenarios_count: number;
+  unknown_scenarios_count: number;
+}
+
+export interface ReplayEvaluationGovernanceContract {
+  causal_prefix_required: true;
+  htf_causality_required: true;
+  walk_forward_splits: ["TRAIN", "VALIDATION", "TEST"];
+  no_single_aggregate_masking: true;
+  selection_split_policy: "VALIDATION_ONLY";
+}
+
+export interface DecisionGovernanceReport {
+  governance_version: string;
+  data_integrity: DataIntegrityGovernanceState;
+  evidence_modules_policy: {
+    universal_gate_active: false;
+    modules: Array<{
+      id: EvidenceModuleId;
+      status: FieldQualityStatus;
+      direction: EvidenceModuleOutput["direction"];
+      score: number;
+      degraded: boolean;
+    }>;
+  };
+  scenario_independence: {
+    evaluated_count: number;
+    blocked_by_integrity: number;
+    blocked_by_prerequisites: number;
+    active_count: number;
+    invalidated_or_expired_count: number;
+    parallel_evaluation_enforced: true;
+  };
+  threshold_governance: {
+    base_profile_id: string;
+    scenario_profiles_count: number;
+    calibration_source: ThresholdProfile["calibration_source"];
+  };
+  conflict_governance: ConflictGovernanceState;
+  lifecycle_policy: LifecycleGovernanceSpec;
+  score_separation: ScoreSeparationAudit;
+  calibration_contract: CalibrationGovernanceContract;
+  replay_contract: ReplayEvaluationGovernanceContract;
 }
 
 export interface AdaptiveDecisionReport {
@@ -1223,6 +1339,7 @@ export interface AdaptiveDecisionReport {
   }>;
   data_contract: ScopedDataContract;
   explanation: string;
+  governance?: DecisionGovernanceReport;
 }
 
 export interface AdaptiveSplitMetrics {
@@ -1278,6 +1395,40 @@ export interface AdaptiveRegimeMetrics {
   test_expectancy_pts: number | null;
 }
 
+export interface ReplaySensitivityScenario {
+  profile_id: string;
+  label: string;
+  spread_points: number;
+  slippage_points: number;
+  fee_points_roundtrip: number;
+  latency_bars: number;
+  trades: number;
+  expectancy_pts: number;
+  max_drawdown_pts: number;
+  win_rate_pct: number | null;
+}
+
+export interface ReplayBenchmarkEntry {
+  benchmark_id: "BUY_AND_HOLD" | "SHORT_AND_HOLD" | "FLAT_CASH";
+  label: string;
+  bars_span: number;
+  gross_points: number;
+  net_points: number;
+  max_drawdown_pts: number;
+  strategy_total_net_points: number;
+  excess_strategy_net_points: number | null;
+}
+
+export interface ReplayCausalChecks {
+  bar_prefix_causal: true;
+  htf_future_filtered_count: number;
+  train_val_test_splits: {
+    train_bars: number;
+    validation_bars: number;
+    test_bars: number;
+  };
+}
+
 export interface AdaptiveReplayReport {
   generated_at: string;
   underlying: UnderlyingSymbol;
@@ -1304,6 +1455,9 @@ export interface AdaptiveReplayReport {
   per_regime_metrics: AdaptiveRegimeMetrics[];
   paper_simulation_oos: PaperSimulationReport;
   regime_warnings: string[];
+  sensitivity_matrix?: ReplaySensitivityScenario[];
+  benchmark_comparison?: ReplayBenchmarkEntry[];
+  causal_checks?: ReplayCausalChecks;
 }
 
 

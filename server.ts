@@ -41,6 +41,8 @@ import type {
 const app = express();
 app.set("trust proxy", true);
 app.use(express.json({ limit: "64kb" }));
+app.use(express.static(path.join(ROOT, "public")));
+app.use("/public", express.static(path.join(ROOT, "public")));
 
 const DASHBOARD_HTML_PATH = path.join(ROOT, "src", "dashboard.html");
 
@@ -50,7 +52,7 @@ function getDashboardHtml(): string {
 
 function requireDashboardRequest(req: Request, res: Response): boolean {
   const origin = req.headers.origin;
-  if (origin) {
+  if (origin && origin !== "null") {
     try {
       const parsed = new URL(origin);
       if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
@@ -65,7 +67,7 @@ function requireDashboardRequest(req: Request, res: Response): boolean {
   return true;
 }
 
-app.get("/", (_req, res) => {
+app.get(["/", "/index.html"], (_req, res) => {
   res.type("html").send(getDashboardHtml());
 });
 
@@ -475,6 +477,20 @@ app.get("/scenarios/fixtures", (req, res) => {
       description: f.description,
     })),
   });
+});
+
+app.get("/external-feeds", (_req, res) => {
+  res.json(store.getExternalFeedsStatus());
+});
+
+app.post("/external-feeds/ingest", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  res.json(store.ingestExternalFeeds(req.body));
+});
+
+app.post("/external-feeds/clear", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  res.json(store.clearExternalFeeds());
 });
 
 app.post("/scenarios/provisional/review", (req, res) => {

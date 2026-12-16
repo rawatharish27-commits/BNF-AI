@@ -40,8 +40,8 @@ Source-of-truth baseline:
 | E04–E10 | Price, Liquidity & Auction (P3) | ARCHITECTURE_DETAIL | `E04` Liquidity Refs (`EQH/EQL`, `BSL/SSL`, `PDH/PDL`, `OR`), `E05` Liquidity Depth, `E06` Sweep Research lifecycle, `E07` Market Structure (`BOS/CHoCH`), `E08` FVG/OB Lifecycle, `E09` Displacement, `E10` Auction Profile (`PROXY`) |
 | E11–E18 | Flow, Positioning & Context (P2/P4/P5) | ARCHITECTURE_DETAIL | `E11` Order Flow (method-labeled), `E12` Microstructure, `E13` Market Impact (descriptive only), `E14` Volatility/Regime, `E15` Futures Positioning, `E16` Options Context, `E17` Cross-Market, `E18` Session/Event |
 | E19–E26 | Behaviour, Families & Operations | ARCHITECTURE_DETAIL | `E19` Behaviour Hypotheses, `E20` Evidence Governance, `E21` 4 Research Families, `E22` Append-Only Lifecycle & Alerts, `E23` Candle Attribution, `E24` Read-Only API/UI, `E25` Deterministic Replay, `E26` SQLite Audit/Backup/Redacted Logs |
-| E27–E32 | Scenario Intelligence Extensions | PROPOSED_EXTENSION | `E27` Scenario Registry (10 families + 6 screenshot obs), `E28` Event Relationship Engine, `E29` Deterministic Matcher, `E30` Provisional Discovery, `E31` Scenario Competition, `E32` Regime Transitions |
-| E33–E36 | Outcome, Calibration & Audit Extensions | PROPOSED_EXTENSION | `E33` Append-Only Outcome Attribution, `E34` Probability Calibration (`UNKNOWN` if small sample), `E35` No-Lookahead Auditor, `E36` Scenario Dashboard & Paper Eval |
+| E27–E32 | Scenario Intelligence Extensions | IMPLEMENTED_EXTENSION | `E27` Scenario Registry (96 measurable IDs across 10 families + 6 `VIS_*` reconciliations), `E28` Event Relationship Engine, `E29` Deterministic Matcher, `E30` Provisional Discovery (never auto-promoted), `E31` Scenario Competition, `E32` Regime Transitions |
+| E33–E36 | Outcome, Calibration & Audit Extensions | IMPLEMENTED_EXTENSION | `E33` Append-Only Outcome Attribution (scenario-isolated), `E34` Probability Calibration (`UNKNOWN` if small sample), `E35` No-Lookahead Auditor (incl. HTF causal filtering), `E36` Scenario Dashboard & Paper Eval (sensitivity + benchmarks) |
 
 ---
 
