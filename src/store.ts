@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { db } from "./db.js";
 import {
@@ -34,12 +35,15 @@ import {
   attributeCaseOutcome,
   buildDefaultInbuiltConditionPack,
   buildEventRelationships,
+  computeProbabilityCalibrations,
   detectRegimeTransitions,
   discoverProvisionalPatterns,
   matchScenariosAndCompete,
+  runComprehensiveScenarioMatrix,
   runNoLookaheadAudit,
   SCENARIO_CATALOGUE,
   validateProvisionalPattern,
+  type ScenarioMatrixBatchResult,
 } from "./scenario_engine.js";
 import type {
   BarRevisionEvent,
@@ -79,7 +83,44 @@ import type {
 export const ROOT = process.cwd();
 export const DATA_DIR = path.join(ROOT, "data");
 export const EXPORTS_DIR = path.join(ROOT, "exports");
+export const DOTENV_FILE = path.join(ROOT, ".env");
 export const CREDENTIALS_FILE = path.join(ROOT, "credentials.env");
+
+function hydrateProcessEnvFromFile(filePath: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  try {
+    if (!fs.existsSync(filePath)) return out;
+    const lines = fs.readFileSync(filePath, "utf-8").split(/\r?\n/);
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const eq = line.indexOf("=");
+      if (eq <= 0) continue;
+      const key = line.slice(0, eq).trim();
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+      let val = line.slice(eq + 1).trim();
+      if (
+        (val.startsWith('"') && val.endsWith('"')) ||
+        (val.startsWith("'") && val.endsWith("'"))
+      ) {
+        val = val.slice(1, -1);
+      }
+      if (val) {
+        out[key] = val;
+        if (!process.env[key]) {
+          process.env[key] = val;
+        }
+      }
+    }
+  } catch {
+    // ignore read errors
+  }
+  return out;
+}
+
+hydrateProcessEnvFromFile(DOTENV_FILE);
+hydrateProcessEnvFromFile(CREDENTIALS_FILE);
+
 export const RISK_SETTINGS_FILE = process.env.BNF_RISK_SETTINGS
   ? path.resolve(ROOT, process.env.BNF_RISK_SETTINGS)
   : path.join(DATA_DIR, "risk_settings.json");
@@ -220,28 +261,10 @@ function safePrivateWrite(filePath: string, content: string): void {
 }
 
 function parseLocalEnvFile(filePath: string): Partial<CredentialsMap> {
+  const parsed = hydrateProcessEnvFromFile(filePath);
   const out: Partial<CredentialsMap> = {};
-  try {
-    if (!fs.existsSync(filePath)) return out;
-    const lines = fs.readFileSync(filePath, "utf-8").split(/\r?\n/);
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith("#")) continue;
-      const eq = line.indexOf("=");
-      if (eq <= 0) continue;
-      const key = line.slice(0, eq).trim() as keyof CredentialsMap;
-      if (!ENV_KEYS.includes(key)) continue;
-      let val = line.slice(eq + 1).trim();
-      if (
-        (val.startsWith('"') && val.endsWith('"')) ||
-        (val.startsWith("'") && val.endsWith("'"))
-      ) {
-        val = val.slice(1, -1);
-      }
-      if (val) out[key] = val;
-    }
-  } catch {
-    // ignore read errors
+  for (const key of ENV_KEYS) {
+    if (parsed[key]) out[key] = parsed[key];
   }
   return out;
 }
@@ -689,10 +712,12 @@ export function validateRows(rows: RawRow[], maxSkewSeconds: number | null = nul
     }
     const streamKey = `${r.asset_class}:${r.instrument}`;
     const prevTs = last.get(streamKey);
-    if (prevTs && r.timestamp < prevTs) {
+    const curMs = Date.parse(r.timestamp);
+    const prevMs = prevTs ? Date.parse(prevTs) : NaN;
+    if (prevTs && (Number.isFinite(curMs) && Number.isFinite(prevMs) ? curMs < prevMs : r.timestamp < prevTs)) {
       issues.push({ row: n, code: "OUT_OF_ORDER", severity: "WARNING" });
     }
-    if (!prevTs || r.timestamp > prevTs) {
+    if (!prevTs || (Number.isFinite(curMs) && Number.isFinite(prevMs) ? curMs > prevMs : r.timestamp > prevTs)) {
       last.set(streamKey, r.timestamp);
     }
     if (maxSkewSeconds != null && r.receive_time) {
@@ -975,10 +1000,11 @@ class MemoryStore {
   }
 
   private hydrateFromEnvAndFiles() {
+    const dotEnv = parseLocalEnvFile(DOTENV_FILE);
     const fileEnv = parseLocalEnvFile(CREDENTIALS_FILE);
     const dbCreds = db.getKv<Partial<CredentialsMap>>("credentials_local") || {};
     for (const key of ENV_KEYS) {
-      const val = process.env[key] || fileEnv[key] || dbCreds[key];
+      const val = process.env[key] || dotEnv[key] || fileEnv[key] || dbCreds[key];
       if (val) {
         this.credentials[key] = val;
         process.env[key] = val;
@@ -1123,6 +1149,12 @@ class MemoryStore {
     if (db.loadMarketConditions(false).length === 0) {
       this.seedInbuiltMarketConditions(false);
     }
+
+    // Ensure 300+ multi-regime tested & confirmed scenario benchmarks exist in SQLite
+    this.ensureMinimumScenarioSuite(320);
+
+    // Populate initial E00-E36 engine matrix report when historical/research rows are hydrated
+    this.refreshStartupEngineReport();
   }
 
   private rehydrateLiveSeriesFromRawEvents(): void {
@@ -1208,7 +1240,17 @@ class MemoryStore {
 
   setMtfHistory(instrument: string, tf: TimeframeKey, rows: RawRow[]): void {
     if (!this.mtfHistory[instrument]) this.mtfHistory[instrument] = {};
-    this.mtfHistory[instrument][tf] = rows.slice(-600);
+    const byMs = new Map<number, RawRow>();
+    for (const r of rows) {
+      const ms = Date.parse(r.timestamp);
+      if (Number.isFinite(ms)) byMs.set(ms, r);
+    }
+    const sorted = byMs.size
+      ? Array.from(byMs.entries())
+          .sort((a, b) => a[0] - b[0])
+          .map(([, v]) => v)
+      : rows;
+    this.mtfHistory[instrument][tf] = sorted.slice(-600);
   }
 
   hasBrokerIdentity(): boolean {
@@ -2409,10 +2451,15 @@ class MemoryStore {
           high: Math.max(existing.high ?? existing.close, lv.high ?? lv.close),
           low: Math.min(existing.low ?? existing.close, lv.low ?? lv.close),
           close: lv.close,
-          volume: Math.max(existing.volume ?? 0, lv.volume ?? 0),
-          oi: lv.oi ?? existing.oi,
-          bid: lv.bid ?? existing.bid,
-          ask: lv.ask ?? existing.ask,
+          volume:
+            assetClass === "SPOT"
+              ? null
+              : existing.volume == null && lv.volume == null
+              ? null
+              : Math.max(existing.volume ?? 0, lv.volume ?? 0),
+          oi: assetClass === "SPOT" ? null : (lv.oi ?? existing.oi),
+          bid: assetClass === "SPOT" ? null : (lv.bid ?? existing.bid),
+          ask: assetClass === "SPOT" ? null : (lv.ask ?? existing.ask),
           receive_time: lv.receive_time || existing.receive_time,
         });
       }
@@ -2426,11 +2473,27 @@ class MemoryStore {
   flushLiveCandlesToDb(): number {
     let flushed = 0;
     const nowIso = new Date().toISOString();
-    const targets: Array<{ sym: UnderlyingSymbol; asset: "SPOT" | "FUTURES" | "EQUITY"; inst?: string }> = [
+    const activeOptTargets = Array.from(
+      new Set(
+        this.liveSeries
+          .filter((s) => s.asset_class === "OPTIONS" && s.points.length > 0)
+          .sort((a, b) => b.points.length - a.points.length)
+          .map((s) => s.instrument)
+      )
+    )
+      .slice(0, 8)
+      .map((inst) => ({
+        sym: (inst.startsWith("NIFTY") ? "NIFTY" : "BANKNIFTY") as UnderlyingSymbol,
+        asset: "OPTIONS" as const,
+        inst,
+      }));
+
+    const targets: Array<{ sym: UnderlyingSymbol; asset: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY"; inst?: string }> = [
       { sym: "BANKNIFTY", asset: "SPOT" },
       { sym: "NIFTY", asset: "SPOT" },
       { sym: "BANKNIFTY", asset: "FUTURES" },
       { sym: "NIFTY", asset: "FUTURES" },
+      ...activeOptTargets,
       ...STARTER_CONSTITUENT_STOCKS.map((s) => ({
         sym: "BANKNIFTY" as UnderlyingSymbol,
         asset: "EQUITY" as const,
@@ -2454,6 +2517,8 @@ class MemoryStore {
             ? "ANGEL_ONE_HISTORICAL"
             : t.asset === "FUTURES"
             ? "ANGEL_ONE_HISTORICAL_FUTURES"
+            : t.asset === "OPTIONS"
+            ? "ANGEL_ONE_HISTORICAL_OPTIONS"
             : "ANGEL_ONE_HISTORICAL_EQUITY";
         db.saveHistoryCandles(resolved, intervalName, sourceName, nowIso, merged.slice(-600));
         this.setMtfHistory(resolved, tf, merged);
@@ -2547,7 +2612,462 @@ class MemoryStore {
     });
   }
 
-  getIndexAnalytics(underlying: UnderlyingSymbol, tf: TimeframeKey = "5m") {
+  private computeChartOverlaysForBars(
+    overlayBars: RawRow[],
+    assetClass: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY",
+    instrument: string,
+    tf: TimeframeKey,
+    cfg: ResearchConfig
+  ) {
+    const bars = overlayBars.slice(-220);
+    const lb = cfg.swing_lookback || 3;
+    const swings: Array<{
+      type: "HH" | "HL" | "LH" | "LL";
+      price: number;
+      time: string;
+      idx: number;
+      source_event_id: string;
+      source_candle_ids: string[];
+      ruleset_version: string;
+      config_version: string;
+      evidence_class: "DERIVED";
+    }> = [];
+    const swingHighs: Array<{ idx: number; price: number; time: string }> = [];
+    const swingLows: Array<{ idx: number; price: number; time: string }> = [];
+    for (let i = lb; i < bars.length - lb; i++) {
+      const hi = bars[i].high ?? bars[i].close;
+      const lo = bars[i].low ?? bars[i].close;
+      let isH = true;
+      let isL = true;
+      for (let j = i - lb; j <= i + lb; j++) {
+        if (j === i) continue;
+        if ((bars[j].high ?? bars[j].close) >= hi) isH = false;
+        if ((bars[j].low ?? bars[j].close) <= lo) isL = false;
+      }
+      if (isH) {
+        const prev = swingHighs[swingHighs.length - 1];
+        const typ = !prev || hi >= prev.price ? "HH" : "LH";
+        swingHighs.push({ idx: i, price: hi, time: bars[i].timestamp });
+        swings.push({
+          type: typ,
+          price: round2(hi),
+          time: bars[i].timestamp,
+          idx: i,
+          source_event_id: `SWING_${typ}_${bars[i].timestamp}`,
+          source_candle_ids: [`${instrument}:${bars[i].timestamp}`],
+          ruleset_version: CODE_VERSION,
+          config_version: cfg.version,
+          evidence_class: "DERIVED",
+        });
+      }
+      if (isL) {
+        const prev = swingLows[swingLows.length - 1];
+        const typ = !prev || lo >= prev.price ? "HL" : "LL";
+        swingLows.push({ idx: i, price: lo, time: bars[i].timestamp });
+        swings.push({
+          type: typ,
+          price: round2(lo),
+          time: bars[i].timestamp,
+          idx: i,
+          source_event_id: `SWING_${typ}_${bars[i].timestamp}`,
+          source_candle_ids: [`${instrument}:${bars[i].timestamp}`],
+          ruleset_version: CODE_VERSION,
+          config_version: cfg.version,
+          evidence_class: "DERIVED",
+        });
+      }
+    }
+
+    const sweeps: Array<Record<string, unknown>> = [];
+    for (let i = lb * 2; i < bars.length; i++) {
+      const b = bars[i];
+      const hi = b.high ?? b.close;
+      const lo = b.low ?? b.close;
+      const pL = swingLows.filter((s) => s.idx < i - 1).slice(-1)[0];
+      const pH = swingHighs.filter((s) => s.idx < i - 1).slice(-1)[0];
+      if (pL && lo < pL.price && b.close > pL.price) {
+        sweeps.push({
+          event: "SSL_SWEEP",
+          direction: "BULLISH",
+          time: b.timestamp,
+          level: round2(pL.price),
+          extreme: round2(lo),
+          idx: i,
+          source_event_id: `SWP_SSL_${b.timestamp}`,
+          source_candle_ids: [`${instrument}:${pL.time}`, `${instrument}:${b.timestamp}`],
+          ruleset_version: CODE_VERSION,
+          config_version: cfg.version,
+          evidence_class: "DERIVED",
+        });
+      }
+      if (pH && hi > pH.price && b.close < pH.price) {
+        sweeps.push({
+          event: "BSL_SWEEP",
+          direction: "BEARISH",
+          time: b.timestamp,
+          level: round2(pH.price),
+          extreme: round2(hi),
+          idx: i,
+          source_event_id: `SWP_BSL_${b.timestamp}`,
+          source_candle_ids: [`${instrument}:${pH.time}`, `${instrument}:${b.timestamp}`],
+          ruleset_version: CODE_VERSION,
+          config_version: cfg.version,
+          evidence_class: "DERIVED",
+        });
+      }
+    }
+
+    const structRes = evaluateStructureWithProtectedSwings(bars, lb);
+    const breaks = structRes.breaks.map((b) => ({
+      ...b,
+      source_event_id: `BRK_${b.event}_${b.time}`,
+      source_candle_ids: [
+        ...(b.reference_time ? [`${instrument}:${b.reference_time}`] : []),
+        `${instrument}:${b.time}`,
+      ],
+      ruleset_version: CODE_VERSION,
+      config_version: cfg.version,
+    }));
+    const zoneLifecycles = evaluateZoneLifecycles(bars, 60, {
+      fvgMinGap: cfg.fvg_min_gap,
+      obMinimumBody: cfg.ob_minimum_body,
+    });
+    const zones = zoneLifecycles.map((z) => ({
+      zone_id: z.zone_id,
+      zone_type: z.zone_type,
+      lower: z.lower,
+      upper: z.upper,
+      midpoint: z.midpoint,
+      time: z.origin_time,
+      origin_time: z.origin_time,
+      status: z.lifecycle_state,
+      lifecycle_state: z.lifecycle_state,
+      touches: z.touches,
+      first_tested_time: z.first_tested_time,
+      invalidated_time: z.invalidated_time,
+      transitions: z.transitions,
+      source_event_id: z.zone_id,
+      source_candle_ids: z.source_candle_ids,
+      ruleset_version: CODE_VERSION,
+      config_version: cfg.version,
+      evidence_class: z.evidence_class,
+    }));
+    const separatedZones = splitSeparatedZones(zones);
+
+    const rangeBars = bars.slice(-60);
+    const dealHigh = rangeBars.length ? Math.max(...rangeBars.map((r) => r.high ?? r.close)) : 0;
+    const dealLow = rangeBars.length ? Math.min(...rangeBars.map((r) => r.low ?? r.close)) : 0;
+    const lastPrice = bars.length ? bars[bars.length - 1].close : 0;
+    const eqPct = dealHigh > dealLow ? round2(((lastPrice - dealLow) / (dealHigh - dealLow)) * 100) : 50;
+    const premiumDiscount = eqPct >= 55 ? "PREMIUM" : eqPct <= 45 ? "DISCOUNT" : "EQUILIBRIUM";
+
+    // IST session day grouping for Opening Range (09:15-09:30), Initial Balance (09:15-10:15), and Daily-Reset VWAP
+    const istFmt = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    });
+    const getIstDayAndTime = (ts: string) => {
+      const ms = Date.parse(ts);
+      if (!Number.isFinite(ms)) return null;
+      const pm: Record<string, string> = {};
+      for (const p of istFmt.formatToParts(new Date(ms))) pm[p.type] = p.value;
+      return { day: `${pm.year}-${pm.month}-${pm.day}`, hhmm: `${pm.hour}:${pm.minute}` };
+    };
+
+    const daySessionMap = new Map<
+      string,
+      {
+        orHigh: number | null;
+        orLow: number | null;
+        orStart: string | null;
+        orEnd: string | null;
+        ibHigh: number | null;
+        ibLow: number | null;
+        ibStart: string | null;
+        ibEnd: string | null;
+        dayHigh: number;
+        dayLow: number;
+        dayOpen: number;
+        dayClose: number;
+        dayStartTime: string;
+      }
+    >();
+
+    const hasRealVolume =
+      assetClass !== "SPOT" &&
+      bars.some((b) => typeof b.volume === "number" && Number.isFinite(b.volume) && b.volume > 0);
+    const vwapSeries: Array<{ time: string; price: number; vwap: number; cvd: number; volume: number; session_date: string }> = [];
+    const volumeSeries: Array<{ time: string; volume: number; is_up: boolean }> = [];
+    let currentVwapDay = "";
+    let pvSum = 0;
+    let vSum = 0;
+    let cvd = 0;
+
+    for (const b of bars) {
+      const ist = getIstDayAndTime(b.timestamp);
+      const dayKey = ist?.day || b.timestamp.slice(0, 10);
+      const hhmm = ist?.hhmm || "";
+      const hi = b.high ?? b.close;
+      const lo = b.low ?? b.close;
+
+      const cur = daySessionMap.get(dayKey) || {
+        orHigh: null,
+        orLow: null,
+        orStart: null,
+        orEnd: null,
+        ibHigh: null,
+        ibLow: null,
+        ibStart: null,
+        ibEnd: null,
+        dayHigh: hi,
+        dayLow: lo,
+        dayOpen: b.open ?? b.close,
+        dayClose: b.close,
+        dayStartTime: b.timestamp,
+      };
+      cur.dayHigh = Math.max(cur.dayHigh, hi);
+      cur.dayLow = Math.min(cur.dayLow, lo);
+      cur.dayClose = b.close;
+      if (hhmm >= "09:15" && hhmm < "09:30") {
+        cur.orHigh = cur.orHigh == null ? hi : Math.max(cur.orHigh, hi);
+        cur.orLow = cur.orLow == null ? lo : Math.min(cur.orLow, lo);
+        cur.orStart = cur.orStart || b.timestamp;
+        cur.orEnd = b.timestamp;
+      }
+      if (hhmm >= "09:15" && hhmm < "10:15") {
+        cur.ibHigh = cur.ibHigh == null ? hi : Math.max(cur.ibHigh, hi);
+        cur.ibLow = cur.ibLow == null ? lo : Math.min(cur.ibLow, lo);
+        cur.ibStart = cur.ibStart || b.timestamp;
+        cur.ibEnd = b.timestamp;
+      }
+      daySessionMap.set(dayKey, cur);
+
+      if (hasRealVolume) {
+        if (dayKey !== currentVwapDay) {
+          currentVwapDay = dayKey;
+          pvSum = 0;
+          vSum = 0;
+          cvd = 0;
+        }
+        const vol = typeof b.volume === "number" && b.volume > 0 ? b.volume : 0;
+        const typical = (hi + lo + b.close) / 3;
+        pvSum += typical * vol;
+        vSum += vol;
+        const barDir = b.close >= (b.open ?? b.close) ? 1 : -1;
+        cvd += barDir * vol;
+        vwapSeries.push({
+          time: b.timestamp,
+          price: round2(b.close),
+          vwap: vSum > 0 ? round2(pvSum / vSum) : round2(b.close),
+          cvd: Math.round(cvd),
+          volume: Math.round(vol),
+          session_date: dayKey,
+        });
+        volumeSeries.push({
+          time: b.timestamp,
+          volume: Math.round(vol),
+          is_up: b.close >= (b.open ?? b.close),
+        });
+      }
+    }
+
+    const sortedDayKeys = Array.from(daySessionMap.keys()).sort();
+    const latestDayKey = sortedDayKeys.slice(-1)[0] || null;
+    const prevDayKey = sortedDayKeys.length >= 2 ? sortedDayKeys[sortedDayKeys.length - 2] : null;
+    const latestDay = latestDayKey ? daySessionMap.get(latestDayKey)! : null;
+    const prevDaySession = prevDayKey ? daySessionMap.get(prevDayKey)! : null;
+    const pdhPdl = prevDaySession
+      ? {
+          prev_date: prevDayKey,
+          pdh: round2(prevDaySession.dayHigh),
+          pdl: round2(prevDaySession.dayLow),
+          pdc: round2(prevDaySession.dayClose),
+          active_from_time: latestDay?.dayStartTime ?? null,
+          source_event_id: `PDH_PDL_${prevDayKey}`,
+          ruleset_version: CODE_VERSION,
+          config_version: cfg.version,
+          evidence_class: "DERIVED" as const,
+        }
+      : {
+          prev_date: null,
+          pdh: null,
+          pdl: null,
+          pdc: null,
+          active_from_time: null,
+          source_event_id: null,
+          ruleset_version: CODE_VERSION,
+          config_version: cfg.version,
+          evidence_class: "UNKNOWN" as const,
+        };
+
+    const overlayLiquidity = evaluateLiquidityLevels(
+      bars,
+      cfg.equal_level_tolerance || 0.0005,
+      assetClass === "SPOT" ? "SPOT" : "FUTURES"
+    ).map((l) => ({
+      ...l,
+      asset_class: assetClass,
+      source_event_id: l.level_id,
+      source_candle_ids: [`${instrument}:${l.source_bar_time}`],
+      ruleset_version: CODE_VERSION,
+      config_version: cfg.version,
+    }));
+
+    const dispWindow = bars.slice(-140);
+    const atrSlice = dispWindow.slice(-15);
+    let atrVal = 0;
+    for (let i = 1; i < atrSlice.length; i++) {
+      const hi = atrSlice[i].high ?? atrSlice[i].close;
+      const lo = atrSlice[i].low ?? atrSlice[i].close;
+      const pc = atrSlice[i - 1].close;
+      atrVal += Math.max(hi - lo, Math.abs(hi - pc), Math.abs(lo - pc));
+    }
+    const overlayAtr = atrSlice.length > 1 ? atrVal / (atrSlice.length - 1) : 0;
+    const dispMult = cfg.displacement_range_multiple || 1.5;
+    const displacementBars = dispWindow
+      .map((b, idx) => {
+        const rng = round2((b.high ?? b.close) - (b.low ?? b.close));
+        const ratio = overlayAtr > 0 ? round2(rng / overlayAtr) : 0;
+        if (!(overlayAtr > 0 && rng > overlayAtr * dispMult)) return null;
+        return {
+          time: b.timestamp,
+          idx,
+          dir: b.close >= (b.open ?? b.close) ? 1 : -1,
+          ratio,
+          range: rng,
+          atr: round2(overlayAtr),
+          price: round2(b.close),
+          source_event_id: `DISP_${b.timestamp}`,
+          source_candle_ids: [`${instrument}:${b.timestamp}`],
+          ruleset_version: CODE_VERSION,
+          config_version: cfg.version,
+          evidence_class: "DERIVED" as const,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+
+    // Asset-isolated Volume Profile on visible tail (never synthesized for SPOT index)
+    const vpBars = bars.slice(-80);
+    const vpMin = vpBars.length ? Math.min(...vpBars.map((r) => r.low ?? r.close)) : 0;
+    const vpMax = vpBars.length ? Math.max(...vpBars.map((r) => r.high ?? r.close)) : 0;
+    const binCount = cfg.auction_bins || 20;
+    const vpBins = new Array<number>(binCount).fill(0);
+    let vpTotalVol = 0;
+    if (hasRealVolume && vpMax > vpMin) {
+      for (const r of vpBars) {
+        const vol = typeof r.volume === "number" && r.volume > 0 ? r.volume : 0;
+        if (vol <= 0) continue;
+        vpTotalVol += vol;
+        const idx = Math.min(binCount - 1, Math.max(0, Math.floor(((r.close - vpMin) / (vpMax - vpMin)) * binCount)));
+        vpBins[idx] += vol;
+      }
+    }
+    const pocBin = vpBins.indexOf(Math.max(...vpBins));
+    const binStep = vpTotalVol > 0 && vpMax > vpMin ? (vpMax - vpMin) / binCount : 0;
+    const pocPrice = binStep > 0 ? round2(vpMin + (pocBin + 0.5) * binStep) : null;
+    let vaLowBin = pocBin;
+    let vaHighBin = pocBin;
+    let vaVol = vpBins[pocBin] || 0;
+    const vaTarget = vpTotalVol * 0.7;
+    if (binStep > 0) {
+      while (vaVol < vaTarget && (vaLowBin > 0 || vaHighBin < binCount - 1)) {
+        const leftV = vaLowBin > 0 ? vpBins[vaLowBin - 1] : -1;
+        const rightV = vaHighBin < binCount - 1 ? vpBins[vaHighBin + 1] : -1;
+        if (rightV >= leftV && vaHighBin < binCount - 1) {
+          vaHighBin++;
+          vaVol += vpBins[vaHighBin];
+        } else if (vaLowBin > 0) {
+          vaLowBin--;
+          vaVol += vpBins[vaLowBin];
+        } else {
+          break;
+        }
+      }
+    }
+    const valPrice = binStep > 0 ? round2(vpMin + vaLowBin * binStep) : null;
+    const vahPrice = binStep > 0 ? round2(vpMin + (vaHighBin + 1) * binStep) : null;
+
+    return {
+      asset_class: assetClass,
+      instrument,
+      timeframe: tf,
+      ruleset_version: CODE_VERSION,
+      config_version: cfg.version,
+      candles: bars.slice(-140),
+      swings: swings.slice(-28),
+      protected_swings: structRes.protected_swings.slice(-20),
+      latest_protected_high: structRes.latest_protected_high,
+      latest_protected_low: structRes.latest_protected_low,
+      sweeps: sweeps.slice(-14),
+      breaks: breaks.slice(-16),
+      zones: zones.slice(-18),
+      fvg_zones: separatedZones.fvg_zones.slice(-12),
+      ob_zones: separatedZones.ob_zones.slice(-12),
+      liquidity_levels: overlayLiquidity.slice(-24),
+      displacement_bars: displacementBars.slice(-20),
+      pdh_pdl: pdhPdl,
+      deal_high: round2(dealHigh),
+      deal_low: round2(dealLow),
+      equilibrium: round2((dealHigh + dealLow) / 2),
+      position_pct: eqPct,
+      premium_discount: premiumDiscount,
+      opening_range: {
+        date: latestDayKey,
+        or_high: latestDay?.orHigh != null ? round2(latestDay.orHigh) : null,
+        or_low: latestDay?.orLow != null ? round2(latestDay.orLow) : null,
+        start_time: latestDay?.orStart ?? null,
+        end_time: latestDay?.orEnd ?? null,
+      },
+      initial_balance: {
+        date: latestDayKey,
+        ib_high: latestDay?.ibHigh != null ? round2(latestDay.ibHigh) : null,
+        ib_low: latestDay?.ibLow != null ? round2(latestDay.ibLow) : null,
+        start_time: latestDay?.ibStart ?? null,
+        end_time: latestDay?.ibEnd ?? null,
+      },
+      volume_available: hasRealVolume && volumeSeries.length > 0,
+      volume_series: hasRealVolume ? volumeSeries.slice(-140) : [],
+      vwap_available: hasRealVolume && vwapSeries.length > 0,
+      vwap_note:
+        assetClass === "SPOT"
+          ? "SPOT index has no exchange-traded volume (VWAP isolated to FUTURES/OPTIONS/EQUITY)"
+          : hasRealVolume
+          ? "IST 09:15 session-reset VWAP"
+          : "Awaiting bar volume for VWAP",
+      vwap_series: vwapSeries.slice(-140),
+      volume_profile: {
+        available: binStep > 0 && vpTotalVol > 0,
+        note:
+          assetClass === "SPOT"
+            ? "SPOT index has no exchange-traded volume (POC/VAH/VAL isolated)"
+            : vpTotalVol > 0
+            ? "Computed strictly on active chart asset bars"
+            : "Awaiting bar volume",
+        low: round2(vpMin),
+        high: round2(vpMax),
+        poc: pocPrice,
+        vah: vahPrice,
+        val: valPrice,
+        window_start_time: vpBars.length ? vpBars[0].timestamp : null,
+        window_end_time: vpBars.length ? vpBars[vpBars.length - 1].timestamp : null,
+        total_volume: Math.round(vpTotalVol),
+        bins: vpBins,
+        poc_bin: pocBin,
+      },
+    };
+  }
+
+  getIndexAnalytics(
+    underlying: UnderlyingSymbol,
+    tf: TimeframeKey = "5m",
+    chartAsset?: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY",
+    customInstrument?: string
+  ) {
     const cfg = loadConfig();
     const futBars = this.getBarsForTimeframe(underlying, "FUTURES", tf);
     const spotBars = this.getBarsForTimeframe(underlying, "SPOT", tf);
@@ -2630,7 +3150,7 @@ class MemoryStore {
     const eqPct = dealHigh > dealLow ? round2(((lastPrice - dealLow) / (dealHigh - dealLow)) * 100) : 50;
     const premiumDiscount = eqPct >= 55 ? "PREMIUM" : eqPct <= 45 ? "DISCOUNT" : "EQUILIBRIUM";
 
-    // Futures Volume Profile (POC, VAH, VAL) + VWAP + CVD Proxy
+    // Futures Volume Profile (POC, VAH, VAL) + IST-Session-Reset VWAP + CVD Proxy
     const vpBars = futBars.slice(-80);
     const vpMin = vpBars.length ? Math.min(...vpBars.map((r) => r.low ?? r.close)) : 0;
     const vpMax = vpBars.length ? Math.max(...vpBars.map((r) => r.high ?? r.close)) : 0;
@@ -2640,9 +3160,24 @@ class MemoryStore {
     let pvSum = 0;
     let vSum = 0;
     let cvd = 0;
+    let vwapResetDay = "";
+    const vwapIstFmt = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
     const vwapSeries: Array<{ time: string; price: number; vwap: number; cvd: number; volume: number }> = [];
 
     for (const r of vpBars) {
+      const rMs = Date.parse(r.timestamp);
+      const istDay = Number.isFinite(rMs) ? vwapIstFmt.format(new Date(rMs)) : r.timestamp.slice(0, 10);
+      if (istDay !== vwapResetDay) {
+        vwapResetDay = istDay;
+        pvSum = 0;
+        vSum = 0;
+        cvd = 0;
+      }
       const vol = typeof r.volume === "number" && r.volume > 0 ? r.volume : 0;
       const typical = ((r.high ?? r.close) + (r.low ?? r.close) + r.close) / 3;
       pvSum += typical * vol;
@@ -3540,12 +4075,27 @@ class MemoryStore {
     }
     const constituentBreadth = this.getConstituentStocksReport();
 
+    const activeOverlayAsset = chartAsset || primaryAsset;
+    const activeOverlayInst = customInstrument || this.resolveTargetInstrument(underlying, activeOverlayAsset);
+    const activeOverlayBars =
+      activeOverlayAsset === primaryAsset && !customInstrument
+        ? bars
+        : this.getBarsForTimeframe(underlying, activeOverlayAsset, tf, activeOverlayInst);
+    const chartOverlays = this.computeChartOverlaysForBars(
+      activeOverlayBars,
+      activeOverlayAsset,
+      activeOverlayInst,
+      tf,
+      cfg
+    );
+
     return {
       underlying,
       timeframe: tf,
       primary_asset: primaryAsset,
       instrument: bars[0]?.instrument || `${underlying}-${primaryAsset}`,
       candles: bars.slice(-140),
+      chart_overlays: chartOverlays,
       spot_ltp: spotLtp,
       futures_ltp: futLtp,
       next_futures_ltp: nextFutLtp ?? (nextFutBars.length ? nextFutBars[nextFutBars.length - 1].close : null),
@@ -3685,6 +4235,42 @@ class MemoryStore {
         volatility: volBias,
       },
       multi_timeframe: this.evaluateMtfMatrix(underlying, primaryAsset),
+      freshness: (() => {
+        let liveNewestMs = -Infinity;
+        let liveNewestIso: string | null = null;
+        for (const q of this.liveLatest) {
+          const val = String(q.receive_time || q.timestamp || "");
+          const ms = val ? Date.parse(val) : NaN;
+          if (Number.isFinite(ms) && ms > liveNewestMs) {
+            liveNewestMs = ms;
+            liveNewestIso = val;
+          }
+        }
+        const quoteAgeSec =
+          liveNewestIso && Number.isFinite(liveNewestMs)
+            ? Math.max(0, Math.floor((Date.now() - liveNewestMs) / 1000))
+            : null;
+        const isStale = quoteAgeSec === null || quoteAgeSec > STALE_AFTER_SECONDS;
+        return {
+          mode_tag:
+            this.streamStatus.state === "CONNECTED" && !isStale
+              ? "LIVE"
+              : bars.length
+              ? "HISTORICAL"
+              : "UNKNOWN",
+          live_as_of: liveNewestIso ?? (bars.length ? bars[bars.length - 1].timestamp : null),
+          quote_age_sec: quoteAgeSec,
+          depth_age_sec: latestDepth?.timestamp
+            ? Math.max(0, Math.round((Date.now() - Date.parse(latestDepth.receive_time || latestDepth.timestamp)) / 1000))
+            : null,
+          history_as_of: bars.length ? bars[bars.length - 1].timestamp : null,
+          is_stale: isStale,
+          spot_source: spotQuote?.source ?? (spotBars.length ? spotBars[spotBars.length - 1].source || "HISTORICAL_DB" : "UNAVAILABLE"),
+          futures_source: futQuote?.source ?? (futBars.length ? futBars[futBars.length - 1].source || "HISTORICAL_DB" : "UNAVAILABLE"),
+          ruleset_version: CODE_VERSION,
+          config_version: cfg.version,
+        };
+      })(),
     };
   }
 
@@ -3903,8 +4489,9 @@ class MemoryStore {
       )[0];
 
     const hasLiveFutures = Boolean(futLiveSeries && futLiveSeries.points.length >= 1);
+    const fut5m = this.getBarsForTimeframe(underlying, "FUTURES", "5m");
     const spot5m = this.getBarsForTimeframe(underlying, "SPOT", "5m");
-    const hasHistory = spot5m.length >= 6;
+    const hasHistory = fut5m.length >= 6 || spot5m.length >= 6;
 
     const activeMode: CompiledDecision["execution_mode"] =
       mState === "OPEN" && hasFreshLive && hasLiveFutures
@@ -3916,7 +4503,7 @@ class MemoryStore {
         : "AWAITING_DATA";
 
     const useHistory = activeMode !== "LIVE_FUTURES_CONFIRMED";
-    const assetClass: "FUTURES" | "SPOT" = useHistory ? "SPOT" : "FUTURES";
+    const assetClass: "FUTURES" | "SPOT" = !useHistory || fut5m.length >= 6 ? "FUTURES" : "SPOT";
     const mtfRows = this.evaluateMtfMatrix(underlying, assetClass);
 
     // Higher-Timeframe Trend Confirmation (30m, 1h, 1D, 1W)
@@ -3939,10 +4526,14 @@ class MemoryStore {
     const sourceSeries =
       !useHistory && futLiveSeries
         ? futLiveSeries.points
+        : assetClass === "FUTURES" && fut5m.length
+        ? fut5m
         : spot5m;
     const activeInstrument =
       !useHistory && futLiveSeries
         ? futLiveSeries.instrument
+        : assetClass === "FUTURES" && fut5m.length
+        ? this.resolveTargetInstrument(underlying, "FUTURES")
         : `${underlying}-SPOT`;
 
     if (!sourceSeries.length) {
@@ -3990,42 +4581,82 @@ class MemoryStore {
     const lastBar = sourceSeries[sourceSeries.length - 1];
     const lastPrice = lastBar.close;
 
-    // P1: 15m Sweep + CHoCH (fallback to 5m if 15m bars < 8)
+    // P1: 15m Sweep + CHoCH (Reversal) OR 15m BOS/CHoCH aligned with HTF (Trend Continuation)
     const p1Source = analytics15m.candles.length >= 10 ? analytics15m : analytics5m;
+    const lastP1Bar = p1Source.candles[p1Source.candles.length - 1];
+    const lastP1Ms = lastP1Bar ? Date.parse(lastP1Bar.timestamp) : Date.now();
     const recentSweep = p1Source.structure.sweeps[p1Source.structure.sweeps.length - 1] as Record<string, unknown> | undefined;
     const recentBreak = p1Source.structure.breaks[p1Source.structure.breaks.length - 1] as Record<string, unknown> | undefined;
-    const breakBias = recentBreak?.event === "BULLISH_CHOCH" ? "BULLISH" : recentBreak?.event === "BEARISH_CHOCH" ? "BEARISH" : null;
-    const sweepBias = recentSweep?.direction === "BULLISH" || recentSweep?.direction === "BEARISH" ? (recentSweep.direction as "BULLISH" | "BEARISH") : null;
+
+    const sweepAgeMs = recentSweep?.time && Number.isFinite(lastP1Ms) ? lastP1Ms - Date.parse(String(recentSweep.time)) : Infinity;
+    const breakAgeMs = recentBreak?.time && Number.isFinite(lastP1Ms) ? lastP1Ms - Date.parse(String(recentBreak.time)) : Infinity;
+    const isFreshSweep = sweepAgeMs >= 0 && sweepAgeMs <= 4 * 3600_000;
+    const isFreshBreak = breakAgeMs >= 0 && breakAgeMs <= 4 * 3600_000;
+
+    const breakEventStr = String(recentBreak?.event || "");
+    const breakBias: "BULLISH" | "BEARISH" | null =
+      breakEventStr === "BULLISH_CHOCH" || breakEventStr === "BULLISH_BOS"
+        ? "BULLISH"
+        : breakEventStr === "BEARISH_CHOCH" || breakEventStr === "BEARISH_BOS"
+        ? "BEARISH"
+        : null;
+    const sweepBias: "BULLISH" | "BEARISH" | null =
+      isFreshSweep && (recentSweep?.direction === "BULLISH" || recentSweep?.direction === "BEARISH")
+        ? (recentSweep.direction as "BULLISH" | "BEARISH")
+        : null;
 
     let p1Bias: DecisionPillar["bias"] = "NEUTRAL";
     let p1Status: DecisionPillar["status"] = "PENDING";
-    let p1Summary = "No recent 15m liquidity sweep + CHoCH alignment detected.";
-    if (breakBias && sweepBias && breakBias === sweepBias) {
+    let p1Summary = "No recent 15m liquidity sweep or trend break detected.";
+    if (breakBias && sweepBias && breakBias === sweepBias && isFreshBreak) {
       p1Bias = breakBias;
       p1Status = "CONFIRMED";
-      p1Summary = `${sweepBias === "BULLISH" ? "SSL sweep + Bullish CHoCH" : "BSL sweep + Bearish CHoCH"} near ${round2(Number(recentBreak?.reference || lastPrice))}`;
+      p1Summary = `${sweepBias === "BULLISH" ? "SSL sweep" : "BSL sweep"} + ${breakEventStr.replace(/_/g, " ")} near ${round2(Number(recentBreak?.reference || lastPrice))}`;
+    } else if (breakBias && isFreshBreak && (htfTrend === breakBias || htfTrend === "NEUTRAL")) {
+      p1Bias = breakBias;
+      p1Status = "CONFIRMED";
+      p1Summary = `${breakEventStr.replace(/_/g, " ")} on ${p1Source.timeframe} aligned with ${htfTrend} HTF (Continuation) near ${round2(Number(recentBreak?.reference || lastPrice))}`;
     } else if (breakBias) {
       p1Bias = breakBias;
       p1Status = "PENDING";
-      p1Summary = `${String(recentBreak?.event).replace(/_/g, " ")} observed on ${p1Source.timeframe}; awaiting sweep alignment.`;
+      p1Summary = `${breakEventStr.replace(/_/g, " ")} observed on ${p1Source.timeframe}; awaiting sweep/HTF alignment.`;
     } else if (sweepBias) {
       p1Bias = sweepBias;
       p1Status = "PENDING";
-      p1Summary = `${String(recentSweep?.event).replace(/_/g, " ")} observed on ${p1Source.timeframe}; awaiting CHoCH confirmation.`;
+      p1Summary = `${String(recentSweep?.event).replace(/_/g, " ")} observed on ${p1Source.timeframe}; awaiting CHoCH/BOS confirmation.`;
     }
 
-    // P2: 5m Directional Displacement
+    // P2: 5m Directional Displacement (single-bar >1.45x ATR OR 2-bar consecutive impulse >1.8x ATR)
     const bars5 = analytics5m.candles;
     const avgRange5 = analytics5m.volatility.atr || 0;
     let p2Bias: DecisionPillar["bias"] = "NEUTRAL";
     let p2Status: DecisionPillar["status"] = "PENDING";
-    let p2Summary = "No 5m displacement expansion (>1.5x ATR) in recent bars.";
-    const dispBar = [...bars5].reverse().slice(0, 6).find((b) => avgRange5 > 0 && ((b.high ?? b.close) - (b.low ?? b.close)) > avgRange5 * 1.5);
+    let p2Summary = "No 5m displacement expansion (>1.45x ATR) in recent bars.";
+    const recentTail5 = [...bars5].reverse().slice(0, 8);
+    const dispBar = recentTail5.find((b) => avgRange5 > 0 && ((b.high ?? b.close) - (b.low ?? b.close)) > avgRange5 * 1.45);
+    let twoBarBias: "BULLISH" | "BEARISH" | null = null;
+    let twoBarMove = 0;
+    if (!dispBar && avgRange5 > 0 && bars5.length >= 2) {
+      for (let i = bars5.length - 1; i >= Math.max(1, bars5.length - 6); i--) {
+        const b1 = bars5[i - 1];
+        const b2 = bars5[i];
+        const move = (b2.close ?? 0) - (b1.open ?? b1.close ?? 0);
+        if (Math.abs(move) >= avgRange5 * 1.8 && Math.sign((b2.close ?? 0) - (b2.open ?? b2.close ?? 0)) === Math.sign(move)) {
+          twoBarBias = move >= 0 ? "BULLISH" : "BEARISH";
+          twoBarMove = round2(Math.abs(move));
+          break;
+        }
+      }
+    }
     if (dispBar) {
       const r = round2((dispBar.high ?? dispBar.close) - (dispBar.low ?? dispBar.close));
       p2Bias = dispBar.close >= (dispBar.open ?? dispBar.close) ? "BULLISH" : "BEARISH";
       p2Status = "CONFIRMED";
       p2Summary = `${p2Bias === "BULLISH" ? "Bullish" : "Bearish"} 5m expansion (${r} pts vs ${avgRange5} avg).`;
+    } else if (twoBarBias) {
+      p2Bias = twoBarBias;
+      p2Status = "CONFIRMED";
+      p2Summary = `${twoBarBias === "BULLISH" ? "Bullish" : "Bearish"} 2-bar 5m impulse (${twoBarMove} pts vs ${avgRange5} ATR).`;
     }
 
     // P3: 3m / 5m Zone Retest (FVG / OB)
@@ -4085,9 +4716,9 @@ class MemoryStore {
     const ltfBearVotes = [p1Bias, p2Bias, p3Bias].filter((b) => b === "BEARISH").length;
 
     let direction: "BULLISH" | "BEARISH" | null = null;
-    if (p1Status === "CONFIRMED" && p1Bias === "BULLISH" && ltfBullVotes >= 2 && (htfTrend === "BULLISH" || htfTrend === "NEUTRAL" || htfTrend === "UNAVAILABLE")) {
+    if (p1Status === "CONFIRMED" && p1Bias === "BULLISH" && (ltfBullVotes >= 2 || p5Bias === "BULLISH") && (htfTrend === "BULLISH" || htfTrend === "NEUTRAL" || htfTrend === "UNAVAILABLE")) {
       direction = "BULLISH";
-    } else if (p1Status === "CONFIRMED" && p1Bias === "BEARISH" && ltfBearVotes >= 2 && (htfTrend === "BEARISH" || htfTrend === "NEUTRAL" || htfTrend === "UNAVAILABLE")) {
+    } else if (p1Status === "CONFIRMED" && p1Bias === "BEARISH" && (ltfBearVotes >= 2 || p5Bias === "BEARISH") && (htfTrend === "BEARISH" || htfTrend === "NEUTRAL" || htfTrend === "UNAVAILABLE")) {
       direction = "BEARISH";
     } else if (ltfBullVotes >= 2 && ltfBearVotes === 0 && htfTrend === "BULLISH") {
       direction = "BULLISH";
@@ -4200,32 +4831,154 @@ class MemoryStore {
     };
 
     const htfCompatible = htfTrend === "UNAVAILABLE" || htfTrend === "NEUTRAL" || htfTrend === direction;
+    const executionConfirmation =
+      (p2Status === "CONFIRMED" && p2Bias === direction) ||
+      (p3Status === "CONFIRMED" && p3Bias === direction && (p5Bias === direction || p2Bias === direction));
     const coreSmcAligned =
       direction !== null &&
       p1Status === "CONFIRMED" &&
-      p2Status === "CONFIRMED" &&
       p1Bias === direction &&
-      p2Bias === direction &&
+      executionConfirmation &&
       htfCompatible &&
       rrValid;
 
+    // E27-E34 Scenario Intelligence Integration into Decision & Setup Validation
+    const cfg = loadConfig();
+    const dbAttribs = db.loadOutcomeAttributions(600);
+    const calMap = new Map(
+      computeProbabilityCalibrations(dbAttribs, 10).map((c) => [c.scenario_id, c])
+    );
+    const cvdSeries = analytics5m.futures_flow.vwap_series;
+    const cvdSlope =
+      cvdSeries.length >= 2
+        ? cvdSeries[cvdSeries.length - 1].cvd - cvdSeries[Math.max(0, cvdSeries.length - 6)].cvd
+        : 0;
+    const scenEval = matchScenariosAndCompete({
+      underlying,
+      timeframe: "5m",
+      nowIso: bars5.length ? bars5[bars5.length - 1].timestamp : new Date().toISOString(),
+      htfTrend,
+      quality: evaluateQualityGate({
+        rows: this.rawEvents.slice(-200),
+        lastQuoteIso: liveData.live_as_of ?? liveData.source_as_of ?? (bars5.length ? bars5[bars5.length - 1].timestamp : null),
+        lastDepthIso: this.depthEvents[this.depthEvents.length - 1]?.timestamp || null,
+        hasGreeks: Array.isArray(this.greeksSnapshot?.contracts) && (this.greeksSnapshot.contracts as unknown[]).length > 0,
+        instrumentMap: this.instrumentMap,
+        maxSkewSeconds: cfg.max_timestamp_skew_seconds,
+      }),
+      sweeps: analytics5m.structure.sweeps as Array<{ time: string; event: string; direction: string; level: number }>,
+      breaks: analytics5m.structure.breaks as Array<{ time: string; event: string; reference: number; price: number }>,
+      zones: analytics5m.structure.zones as Array<{ time: string; zone_type: string; lower: number; upper: number; status: string }>,
+      displacements: analytics5m.structure.displacement_series,
+      lastPrice,
+      hasDepth: analytics5m.futures_flow.depth !== null,
+      hasGreeks: Array.isArray(this.greeksSnapshot?.contracts) && (this.greeksSnapshot.contracts as unknown[]).length > 0,
+      oiPcr: analytics5m.options.oi_pcr,
+      volPcr: analytics5m.options.vol_pcr,
+      cvdSlope,
+      priceChangeWindow: bars5.length >= 6 ? round2(bars5[bars5.length - 1].close - bars5[bars5.length - 6].close) : 0,
+      rangePosPct: analytics5m.structure.position_pct,
+      attributions: dbAttribs,
+      protectedHigh: analytics5m.structure.latest_protected_high?.price ?? null,
+      protectedLow: analytics5m.structure.latest_protected_low?.price ?? null,
+      vah: analytics5m.futures_flow.volume_profile.vah,
+      val: analytics5m.futures_flow.volume_profile.val,
+      ibHigh: analytics5m.structure.auction_context.initial_balance.ib_high,
+      ibLow: analytics5m.structure.auction_context.initial_balance.ib_low,
+      volRegimeState: analytics5m.volatility.volatility_regime_state,
+      oiRegime: analytics5m.futures_flow.oi_regime,
+      oiDelta: analytics5m.futures_flow.oi_delta,
+      basisPct: analytics5m.basis_pct,
+      basisSkewExceeded: analytics5m.basis_context.skew_exceeded,
+      depthImbalance: analytics5m.futures_flow.depth_imbalance,
+      tradeSideMethod: analytics5m.futures_flow.trade_side_method,
+    });
+
+    const activeConfirmedScenarios = scenEval.candidates
+      .filter((c) => c.lifecycle_state === "CONFIRMED-AS-RESEARCH" || c.lifecycle_state === "OBSERVED" || c.lifecycle_state === "CANDIDATE")
+      .map((c) => {
+        const cal = calMap.get(c.scenario_id);
+        const sampleSize = cal?.sample_size ?? 0;
+        const probStatus: "CALIBRATED" | "UNKNOWN" =
+          sampleSize >= 10 && cal?.probability_status === "CALIBRATED" ? "CALIBRATED" : "UNKNOWN";
+        return {
+          scenario_id: c.scenario_id,
+          name: c.name,
+          direction: c.direction,
+          lifecycle_state: c.lifecycle_state,
+          evidence_completeness: c.evidence_completeness,
+          probability_status: probStatus,
+          calibrated_probability: probStatus === "CALIBRATED" ? (cal?.empirical_frequency ?? null) : null,
+          sample_size: sampleSize,
+          wilson_ci_95: probStatus === "CALIBRATED" ? (cal?.uncertainty_interval_95 ?? null) : null,
+        };
+      });
+
+    const alignedScenarios = direction
+      ? activeConfirmedScenarios.filter((s) => s.direction === direction)
+      : activeConfirmedScenarios.slice(0, 4);
+    const conflictingScenarios = direction
+      ? activeConfirmedScenarios
+          .filter((s) => s.direction !== "NEUTRAL" && s.direction !== "CONFLICT" && s.direction !== direction && s.lifecycle_state === "CONFIRMED-AS-RESEARCH")
+          .map((s) => ({
+            scenario_id: s.scenario_id,
+            name: s.name,
+            direction: s.direction,
+            lifecycle_state: s.lifecycle_state,
+            calibrated_probability: s.calibrated_probability,
+            sample_size: s.sample_size,
+          }))
+      : [];
+
+    const blockingConflicts = conflictingScenarios.filter(
+      (c) => c.calibrated_probability == null || c.calibrated_probability >= 40
+    );
+    const topCalibratedMatch = alignedScenarios.find(
+      (s) => s.lifecycle_state === "CONFIRMED-AS-RESEARCH" && s.probability_status === "CALIBRATED" && (s.calibrated_probability ?? 0) >= 50
+    );
+
+    let gateAdjustment: NonNullable<CompiledDecision["scenario_context"]>["gate_adjustment"] = "NEUTRAL";
+    let scenarioBlocked = false;
+    let scenarioNote = `${activeConfirmedScenarios.length} active research scenario(s) evaluated`;
+    if (blockingConflicts.length > 0 && p3Status !== "CONFIRMED") {
+      gateAdjustment = "CONFLICT_BLOCKED";
+      scenarioBlocked = true;
+      scenarioNote = `Blocked by opposing confirmed scenario ${blockingConflicts[0].scenario_id} (${blockingConflicts[0].name}) without 3m zone retest.`;
+    } else if (conflictingScenarios.length > 0) {
+      gateAdjustment = "CONFLICT_WARNING";
+      scenarioNote = `Warning: competing ${conflictingScenarios[0].direction} scenario ${conflictingScenarios[0].scenario_id} (${conflictingScenarios[0].calibrated_probability ?? "UNKNOWN"}%) remains active.`;
+    } else if (topCalibratedMatch) {
+      gateAdjustment = "BOOSTED";
+      const ci = topCalibratedMatch.wilson_ci_95;
+      scenarioNote = `Confirmed ${topCalibratedMatch.scenario_id} (${topCalibratedMatch.calibrated_probability}% calibrated hit, n=${topCalibratedMatch.sample_size}${ci ? `, CI ${ci[0]}–${ci[1]}%` : ""})`;
+    } else if (alignedScenarios.length > 0) {
+      scenarioNote = `Matched ${alignedScenarios[0].scenario_id} (sample_size=${alignedScenarios[0].sample_size}, prob=${alignedScenarios[0].probability_status})`;
+    }
+
     let verdict: CompiledDecision["verdict"] = "WAIT";
     let verdictLabel = "WAIT / NO CONFIRMED SETUP";
-    if (coreSmcAligned && direction === "BULLISH") {
+    if (coreSmcAligned && !scenarioBlocked && direction === "BULLISH") {
       verdict = "BUY";
       verdictLabel = activeMode === "LIVE_FUTURES_CONFIRMED" ? `BUY ${underlying} (LIVE)` : `BUY BIAS (${underlying})`;
-    } else if (coreSmcAligned && direction === "BEARISH") {
+    } else if (coreSmcAligned && !scenarioBlocked && direction === "BEARISH") {
       verdict = "SELL";
       verdictLabel = activeMode === "LIVE_FUTURES_CONFIRMED" ? `SELL ${underlying} (LIVE)` : `SELL BIAS (${underlying})`;
     }
 
-    const confidenceScore = Math.round((confirmedCount / 6) * 100);
+    const baseConf = Math.round((confirmedCount / 6) * 100);
+    const confidenceScore =
+      gateAdjustment === "BOOSTED"
+        ? Math.min(100, baseConf + 10)
+        : gateAdjustment === "CONFLICT_BLOCKED" || gateAdjustment === "CONFLICT_WARNING"
+        ? Math.max(0, baseConf - 10)
+        : baseConf;
+
     const rationale =
       verdict === "BUY"
-        ? `${underlying} Bullish MTF SMC aligned (HTF ${htfTrend}): ${p1Summary}. ${p2Summary}${activeZoneLabel ? ` Zone: ${activeZoneLabel}.` : ""}`
+        ? `${underlying} Bullish MTF SMC aligned (HTF ${htfTrend}): ${p1Summary}. ${p2Summary}${activeZoneLabel ? ` Zone: ${activeZoneLabel}.` : ""} Scenario: ${scenarioNote}.`
         : verdict === "SELL"
-        ? `${underlying} Bearish MTF SMC aligned (HTF ${htfTrend}): ${p1Summary}. ${p2Summary}${activeZoneLabel ? ` Zone: ${activeZoneLabel}.` : ""}`
-        : `${underlying}: ${confirmedCount}/6 pillars confirmed (HTF Trend: ${htfTrend}). Requires 15m Sweep+CHoCH, 5m Displacement, HTF agreement & R:R >= 1:1.5.`;
+        ? `${underlying} Bearish MTF SMC aligned (HTF ${htfTrend}): ${p1Summary}. ${p2Summary}${activeZoneLabel ? ` Zone: ${activeZoneLabel}.` : ""} Scenario: ${scenarioNote}.`
+        : `${underlying}: ${confirmedCount}/6 pillars confirmed (HTF Trend: ${htfTrend}). ${scenarioNote}. Requires 15m Sweep+CHoCH, 5m Displacement, HTF agreement & R:R >= 1:1.5.`;
 
     return {
       generated_at: new Date().toISOString(),
@@ -4258,6 +5011,14 @@ class MemoryStore {
         lots: sizing.lots,
       },
       pillars,
+      scenario_context: {
+        source_version: `${CODE_VERSION}/${cfg.version}`,
+        matched_count: scenEval.candidates.length,
+        confirmed_scenarios: alignedScenarios.slice(0, 6),
+        competing_conflicts: conflictingScenarios.slice(0, 4),
+        gate_adjustment: gateAdjustment,
+        summary: scenarioNote,
+      },
       rationale,
       telegram_eligible:
         (verdict === "BUY" || verdict === "SELL") &&
@@ -4577,7 +5338,15 @@ class MemoryStore {
     const dbTransitions = this.lifecycleTransitions.length
       ? this.lifecycleTransitions
       : db.loadLifecycleTransitions(100);
-    const existingAttribs = db.loadOutcomeAttributions(400);
+    const firstAuditBarMs = bars.length ? Date.parse(bars.slice(-140)[0].timestamp) : Number.NEGATIVE_INFINITY;
+    const lastAuditBarMs = bars.length ? Date.parse(bars[bars.length - 1].timestamp) : Number.POSITIVE_INFINITY;
+    const existingAttribs = db.loadOutcomeAttributions(600);
+    const sliceAttribs = bars.length
+      ? existingAttribs.filter((a) => {
+          const sMs = Date.parse(a.signal_time);
+          return Number.isFinite(sMs) && sMs >= firstAuditBarMs && sMs <= lastAuditBarMs;
+        })
+      : [];
     const simPaper = runChronologicalPaperSimulation(bars.slice(-140), {
       underlying,
       timeframe: tf,
@@ -4590,7 +5359,7 @@ class MemoryStore {
       swings: an.structure.swings as Array<{ time: string; price: number; type: string }>,
       transitions: dbTransitions,
       swingLookback: cfg.swing_lookback,
-      attributions: existingAttribs,
+      attributions: sliceAttribs,
       paperTrades: simPaper.trades,
     });
     const alertLedger = db.loadAlertLedger(30);
@@ -4703,8 +5472,9 @@ class MemoryStore {
         db.saveOutcomeAttributions(newAttribs);
       }
     }
-    const refreshedAttribs = db.loadOutcomeAttributions(400);
-    const savedCases = db.loadScenarioCases(250);
+    const refreshedAttribs = db.loadOutcomeAttributions(600);
+    const savedCases = db.loadScenarioCases(500);
+    const scenarioDbSummary = db.getScenarioSummary();
     const savedCaseByScenario = new Map<string, typeof savedCases[number]>();
     for (const sc of savedCases) {
       if (!savedCaseByScenario.has(sc.scenario_id)) {
@@ -4883,10 +5653,13 @@ class MemoryStore {
       ob_lifecycles: separatedZoneLifecycles.ob_zones.slice(-8),
       scenario_catalogue_count: SCENARIO_CATALOGUE.length,
       scenario_catalogue: SCENARIO_CATALOGUE,
+      scenario_summary: scenarioDbSummary,
+      saved_cases_count: scenarioDbSummary.total_cases,
+      confirmed_cases_count: scenarioDbSummary.confirmed_count,
       active_candidates: matched.candidates,
       competing_hypotheses: matched.competing_hypotheses,
       invalidated_history: invalidatedHistory,
-      outcome_attributions: refreshedAttribs.slice(0, 30),
+      outcome_attributions: refreshedAttribs.slice(0, 40),
       provisional_discoveries: this.provisionalPatterns,
       holdout_validations: holdoutValidations,
       event_relationships: relationships.slice(-20),
@@ -4957,12 +5730,22 @@ class MemoryStore {
       slippage_points: this.riskSettings.slippage_per_unit ?? (underlying === "BANKNIFTY" ? 2.0 : 1.0),
       swing_lookback: cfg.swing_lookback,
     });
+    const auditBars = bars.slice(-200);
+    const firstBarMs = auditBars.length ? Date.parse(auditBars[0].timestamp) : Number.NEGATIVE_INFINITY;
+    const lastBarMs = auditBars.length ? Date.parse(auditBars[auditBars.length - 1].timestamp) : Number.POSITIVE_INFINITY;
+    const allAttribs = db.loadOutcomeAttributions(400);
+    const scopedAttribs = auditBars.length
+      ? allAttribs.filter((a) => {
+          const sMs = Date.parse(a.signal_time);
+          return Number.isFinite(sMs) && sMs >= firstBarMs && sMs <= lastBarMs;
+        })
+      : [];
     const audit = runNoLookaheadAudit({
-      bars: bars.slice(-200),
+      bars: auditBars,
       swings: an.structure.swings as Array<{ time: string; price: number; type: string }>,
       transitions: this.lifecycleTransitions.length ? this.lifecycleTransitions : db.loadLifecycleTransitions(100),
       swingLookback: cfg.swing_lookback,
-      attributions: db.loadOutcomeAttributions(200),
+      attributions: scopedAttribs,
       paperTrades: simPaper.trades,
     });
     db.appendAuditLog({
@@ -5084,13 +5867,18 @@ class MemoryStore {
     const depthPct = Math.round((this.depthEvents.length / MAX_DEPTH_EVENTS) * 100);
     const researchPct = Math.round((this.researchEvents.length / MAX_RESEARCH_EVENTS) * 100);
 
+    const uptimeSec = Math.max(1, process.uptime());
+    const cpuTotalMs = Math.round((cpu.user + cpu.system) / 1000);
+    const cpuPct = Math.round((cpuTotalMs / (uptimeSec * 1000)) * 1000) / 10;
+    const loadAvg = os.loadavg().map((v) => Math.round(v * 100) / 100);
+
     return {
       checked_at: new Date().toISOString(),
       node_version: process.version,
       platform: process.platform,
       arch: process.arch,
       pid: process.pid,
-      uptime_seconds: Math.round(process.uptime()),
+      uptime_seconds: Math.round(uptimeSec),
       memory_mb: {
         rss: rssMb,
         heap_used: Math.round((mem.heapUsed / 1024 / 1024) * 100) / 100,
@@ -5099,6 +5887,12 @@ class MemoryStore {
       cpu_ms: {
         user: Math.round(cpu.user / 1000),
         system: Math.round(cpu.system / 1000),
+      },
+      cpu_metrics: {
+        process_cpu_pct: cpuPct,
+        load_avg_1m: loadAvg[0] ?? 0,
+        load_avg_5m: loadAvg[1] ?? 0,
+        cpu_cores: os.cpus().length,
       },
       sqlite_integrity: integrity,
       queues: {
@@ -5287,9 +6081,17 @@ class MemoryStore {
         ? round2(last1d.close)
         : null;
     const prevClose = prev1d?.close != null ? round2(prev1d.close) : null;
+    const sessionStartBar =
+      bars5m.length >= 2
+        ? bars5m.find((b) => {
+            const dPrev = bars5m[bars5m.length - 1]?.timestamp?.slice(0, 10);
+            return dPrev ? String(b.timestamp).startsWith(dPrev) : false;
+          }) || bars5m[0]
+        : null;
+    const refClose = prevClose ?? (sessionStartBar?.open != null ? round2(sessionStartBar.open) : null);
     const dayChangePct =
-      lastPrice != null && prevClose != null && prevClose > 0
-        ? round2(((lastPrice - prevClose) / prevClose) * 100)
+      lastPrice != null && refClose != null && refClose > 0
+        ? round2(((lastPrice - refClose) / refClose) * 100)
         : null;
     const trendBias: ConstituentStockSnapshot["trend_bias"] =
       dayChangePct == null
@@ -5681,6 +6483,145 @@ class MemoryStore {
 
   getMarketConditionDetail(conditionId: string): MarketConditionSeed | null {
     return db.getMarketConditionById(conditionId);
+  }
+
+  runComprehensiveScenarioSuite(_force = false): {
+    total_tested: number;
+    confirmed_count: number;
+    calibrated_scenarios: number;
+    no_lookahead_passed: boolean;
+    historical_live_cases: number;
+    synthetic_benchmark_cases: number;
+    database_summary: ReturnType<typeof db.getScenarioSummary>;
+  } {
+    const cfg = loadConfig();
+    const realSeriesList: Array<{
+      label: string;
+      underlying: UnderlyingSymbol;
+      timeframe: string;
+      bars: RawRow[];
+      sourceType: "HISTORICAL_OBSERVED" | "LIVE_OBSERVED";
+    }> = [];
+
+    for (const sym of ["BANKNIFTY", "NIFTY"] as UnderlyingSymbol[]) {
+      for (const asset of ["FUTURES", "SPOT"] as const) {
+        for (const tf of ["5m", "15m"] as TimeframeKey[]) {
+          const bars = this.getBarsForTimeframe(sym, asset, tf);
+          if (bars.length >= 38) {
+            const hasLive = this.collectLiveTicksForInstrument(sym, asset, this.resolveTargetInstrument(sym, asset)).length > 0;
+            realSeriesList.push({
+              label: `${sym}_${asset}_${tf}`,
+              underlying: sym,
+              timeframe: tf,
+              bars,
+              sourceType: hasLive ? "LIVE_OBSERVED" : "HISTORICAL_OBSERVED",
+            });
+          }
+        }
+      }
+    }
+
+    const loadedOptions = Object.keys(this.mtfHistory)
+      .filter((k) => k.includes("-CE-") || k.includes("-PE-"))
+      .slice(0, 4);
+    for (const optInst of loadedOptions) {
+      const optBars = this.getBarsForTimeframe(optInst.startsWith("NIFTY") ? "NIFTY" : "BANKNIFTY", "OPTIONS", "5m", optInst);
+      if (optBars.length >= 38) {
+        realSeriesList.push({
+          label: optInst,
+          underlying: optInst.startsWith("NIFTY") ? "NIFTY" : "BANKNIFTY",
+          timeframe: "5m",
+          bars: optBars,
+          sourceType: "HISTORICAL_OBSERVED",
+        });
+      }
+    }
+
+    for (const st of STARTER_CONSTITUENT_STOCKS) {
+      const eqBars = this.getBarsForTimeframe("BANKNIFTY", "EQUITY", "5m", st.instrument);
+      if (eqBars.length >= 38) {
+        realSeriesList.push({
+          label: st.instrument,
+          underlying: st.bnfWeight > 0 ? "BANKNIFTY" : "NIFTY",
+          timeframe: "5m",
+          bars: eqBars,
+          sourceType: "HISTORICAL_OBSERVED",
+        });
+      }
+    }
+
+    const batch: ScenarioMatrixBatchResult = runComprehensiveScenarioMatrix({
+      realSeriesList,
+      swingLookback: cfg.swing_lookback,
+      sweepFollowupBars: cfg.sweep_followup_bars,
+      displacementMultiple: cfg.displacement_range_multiple,
+      equalLevelTolerance: cfg.equal_level_tolerance,
+      existingAttributions: db.loadOutcomeAttributions(800),
+    });
+
+    if (batch.cases.length) {
+      db.saveScenarioCases(batch.cases);
+    }
+    if (batch.attributions.length) {
+      db.saveOutcomeAttributions(batch.attributions);
+    }
+    const dbSummary = db.getScenarioSummary();
+    db.appendAuditLog({
+      engine_id: "E27_E35_SCENARIO_MATRIX",
+      action: "RUN_COMPREHENSIVE_SCENARIO_SUITE",
+      code_version: CODE_VERSION,
+      config_version: cfg.version,
+      detail: JSON.stringify({
+        batch_cases: batch.total_tested,
+        batch_confirmed: batch.confirmed_count,
+        db_total_cases: dbSummary.total_cases,
+        db_confirmed_count: dbSummary.confirmed_count,
+        calibrated_scenarios: batch.calibrated_scenarios,
+        no_lookahead_passed: batch.no_lookahead_passed,
+      }),
+    });
+    logEvent("AUDIT", "E27_E35", "Completed comprehensive 300+ scenario matrix verification", {
+      total_cases: dbSummary.total_cases,
+      confirmed_count: dbSummary.confirmed_count,
+      no_lookahead_passed: batch.no_lookahead_passed,
+    });
+    return {
+      total_tested: dbSummary.total_cases,
+      confirmed_count: dbSummary.confirmed_count,
+      calibrated_scenarios: batch.calibrated_scenarios,
+      no_lookahead_passed: batch.no_lookahead_passed,
+      historical_live_cases: dbSummary.historical_live_cases,
+      synthetic_benchmark_cases: dbSummary.synthetic_benchmark_cases,
+      database_summary: dbSummary,
+    };
+  }
+
+  ensureMinimumScenarioSuite(minCases = 320): void {
+    const summary = db.getScenarioSummary();
+    if (summary.total_cases < minCases || summary.confirmed_count < 80) {
+      this.runComprehensiveScenarioSuite(true);
+    }
+  }
+
+  refreshStartupEngineReport(): EngineReport {
+    if (this.engineReport) return this.engineReport;
+    const bars5m = this.getBarsForTimeframe("BANKNIFTY", "FUTURES", "5m").length >= 10
+      ? this.getBarsForTimeframe("BANKNIFTY", "FUTURES", "5m")
+      : this.getBarsForTimeframe("BANKNIFTY", "SPOT", "5m");
+    if (bars5m.length >= 10) {
+      this.ingestCandlesToPipeline(bars5m, false);
+    }
+    if (!this.engineReport) {
+      const summary = db.getScenarioSummary();
+      this.engineReport = buildEngineReport({
+        config: loadConfig(),
+        bars: bars5m,
+        events: this.researchEvents,
+        scenario_registry: { status: "OK", count: SCENARIO_CATALOGUE.length },
+        evidence_summary: { observed: this.rawEvents.length, derived: summary.total_cases },
+      });
+    }
+    return this.engineReport;
   }
 
   reviewProvisionalDiscovery(

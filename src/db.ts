@@ -557,10 +557,12 @@ class ResearchDatabase {
       this.db.exec("BEGIN");
       try {
         for (const c of candles) {
+          const parsedMs = Date.parse(c.timestamp);
+          const normTs = Number.isFinite(parsedMs) ? new Date(parsedMs).toISOString() : c.timestamp;
           stmt.run(
             instrument,
             interval,
-            c.timestamp,
+            normTs,
             c.open ?? c.close,
             c.high ?? c.close,
             c.low ?? c.close,
@@ -620,19 +622,34 @@ class ResearchDatabase {
         : instUpper.endsWith("-EQ") || (!instUpper.endsWith("-SPOT") && instUpper !== "INDIA-VIX")
         ? "EQUITY"
         : "SPOT";
-      const candles: RawRow[] = rows.map((r) => ({
-        timestamp: String(r.timestamp),
-        instrument: String(r.instrument),
-        asset_class: assetClass,
-        underlying,
-        open: Number(r.open),
-        high: Number(r.high),
-        low: Number(r.low),
-        close: Number(r.close),
-        volume: r.volume != null ? Number(r.volume) : null,
-        source: r.source ? String(r.source) : "ANGEL_ONE_HISTORICAL",
-        evidence: "BROKER_HISTORICAL_CANDLE",
-      }));
+      const dedupeByEpoch = new Map<number, RawRow>();
+      const fallbackRows: RawRow[] = [];
+      for (const r of rows) {
+        const rawTs = String(r.timestamp);
+        const ms = Date.parse(rawTs);
+        const normTs = Number.isFinite(ms) ? new Date(ms).toISOString() : rawTs;
+        const candle: RawRow = {
+          timestamp: normTs,
+          instrument: String(r.instrument),
+          asset_class: assetClass,
+          underlying,
+          open: Number(r.open),
+          high: Number(r.high),
+          low: Number(r.low),
+          close: Number(r.close),
+          volume: r.volume != null ? Number(r.volume) : null,
+          source: r.source ? String(r.source) : "ANGEL_ONE_HISTORICAL",
+          evidence: "BROKER_HISTORICAL_CANDLE",
+        };
+        if (Number.isFinite(ms)) dedupeByEpoch.set(ms, candle);
+        else fallbackRows.push(candle);
+      }
+      const candles = [
+        ...Array.from(dedupeByEpoch.entries())
+          .sort((a, b) => a[0] - b[0])
+          .map(([, v]) => v),
+        ...fallbackRows,
+      ];
       return {
         instrument: meta?.instrument || candles[0].instrument,
         interval: meta?.interval || interval,
@@ -847,6 +864,15 @@ class ResearchDatabase {
     }
   }
 
+  deleteActiveSignal(signalId: string): void {
+    if (!this.db) return;
+    try {
+      this.db.prepare("DELETE FROM active_signals WHERE signal_id = ?").run(signalId);
+    } catch {
+      // ignore
+    }
+  }
+
   loadActiveSignals(): Array<Record<string, unknown>> {
     if (!this.db) return [];
     try {
@@ -1012,7 +1038,7 @@ class ResearchDatabase {
     }
   }
 
-  loadScenarioCases(limit = 300): ScenarioMatchCandidate[] {
+  loadScenarioCases(limit = 500): ScenarioMatchCandidate[] {
     if (!this.db) return [];
     try {
       const rows = this.db
@@ -1032,7 +1058,7 @@ class ResearchDatabase {
     }
   }
 
-  loadConfirmedScenarioCases(limit = 400): ScenarioMatchCandidate[] {
+  loadConfirmedScenarioCases(limit = 500): ScenarioMatchCandidate[] {
     if (!this.db) return [];
     try {
       const rows = this.db
@@ -1056,6 +1082,8 @@ class ResearchDatabase {
     total_cases: number;
     confirmed_count: number;
     total_attributions: number;
+    historical_live_cases: number;
+    synthetic_benchmark_cases: number;
     by_state: Record<string, number>;
     by_family: Record<string, { total: number; confirmed: number }>;
   } {
@@ -1064,8 +1092,18 @@ class ResearchDatabase {
     let total_cases = 0;
     let confirmed_count = 0;
     let total_attributions = 0;
+    let historical_live_cases = 0;
+    let synthetic_benchmark_cases = 0;
     if (!this.db) {
-      return { total_cases, confirmed_count, total_attributions, by_state, by_family };
+      return {
+        total_cases,
+        confirmed_count,
+        total_attributions,
+        historical_live_cases,
+        synthetic_benchmark_cases,
+        by_state,
+        by_family,
+      };
     }
     try {
       const stateRows = this.db
@@ -1090,6 +1128,11 @@ class ResearchDatabase {
           by_family[fam].confirmed += cnt;
         }
       }
+      const synthRow = this.db
+        .prepare("SELECT COUNT(*) AS cnt FROM scenario_cases WHERE payload_json LIKE '%SYNTHETIC_BENCHMARK%'")
+        .get() as { cnt?: number } | undefined;
+      synthetic_benchmark_cases = Number(synthRow?.cnt || 0);
+      historical_live_cases = Math.max(0, total_cases - synthetic_benchmark_cases);
       const attrRow = this.db
         .prepare("SELECT COUNT(*) AS cnt FROM outcome_attributions")
         .get() as { cnt?: number } | undefined;
@@ -1097,7 +1140,15 @@ class ResearchDatabase {
     } catch {
       // non-fatal
     }
-    return { total_cases, confirmed_count, total_attributions, by_state, by_family };
+    return {
+      total_cases,
+      confirmed_count,
+      total_attributions,
+      historical_live_cases,
+      synthetic_benchmark_cases,
+      by_state,
+      by_family,
+    };
   }
 
   saveOutcomeAttributions(records: OutcomeAttributionRecord[]): void {
@@ -1112,13 +1163,18 @@ class ResearchDatabase {
       this.db.exec("BEGIN");
       try {
         for (const a of records) {
+          const sMs = Date.parse(a.signal_time);
+          const rMs = Date.parse(a.resolved_at);
+          if (a.outcome_label !== "UNRESOLVED" && (!Number.isFinite(sMs) || !Number.isFinite(rMs) || rMs <= sMs)) {
+            continue;
+          }
           stmt.run(
             a.attribution_id,
             a.case_id,
             a.scenario_id,
-            a.signal_time,
+            Number.isFinite(sMs) ? new Date(sMs).toISOString() : a.signal_time,
             a.outcome_window_bars,
-            a.resolved_at,
+            Number.isFinite(rMs) ? new Date(rMs).toISOString() : a.resolved_at,
             a.max_favorable_excursion,
             a.max_adverse_excursion,
             a.forward_return_pts,
@@ -1146,20 +1202,32 @@ class ResearchDatabase {
       const rows = this.db
         .prepare("SELECT * FROM outcome_attributions ORDER BY resolved_at DESC LIMIT ?")
         .all(limit) as Array<Record<string, unknown>>;
-      return rows.map((r) => ({
-        attribution_id: String(r.attribution_id),
-        case_id: String(r.case_id),
-        scenario_id: String(r.scenario_id),
-        signal_time: String(r.signal_time),
-        outcome_window_bars: Number(r.outcome_window_bars),
-        resolved_at: String(r.resolved_at),
-        max_favorable_excursion: Number(r.max_favorable_excursion),
-        max_adverse_excursion: Number(r.max_adverse_excursion),
-        forward_return_pts: Number(r.forward_return_pts),
-        outcome_label: String(r.outcome_label) as OutcomeAttributionRecord["outcome_label"],
-        regime_tag: r.regime_tag ? String(r.regime_tag) : undefined,
-        evidence_class: "DERIVED",
-      }));
+      const out: OutcomeAttributionRecord[] = [];
+      for (const r of rows) {
+        const sigRaw = String(r.signal_time);
+        const resRaw = String(r.resolved_at);
+        const sMs = Date.parse(sigRaw);
+        const rMs = Date.parse(resRaw);
+        const lbl = String(r.outcome_label) as OutcomeAttributionRecord["outcome_label"];
+        if (lbl !== "UNRESOLVED" && Number.isFinite(sMs) && Number.isFinite(rMs) && rMs <= sMs) {
+          continue;
+        }
+        out.push({
+          attribution_id: String(r.attribution_id),
+          case_id: String(r.case_id),
+          scenario_id: String(r.scenario_id),
+          signal_time: Number.isFinite(sMs) ? new Date(sMs).toISOString() : sigRaw,
+          outcome_window_bars: Number(r.outcome_window_bars),
+          resolved_at: Number.isFinite(rMs) ? new Date(rMs).toISOString() : resRaw,
+          max_favorable_excursion: Number(r.max_favorable_excursion),
+          max_adverse_excursion: Number(r.max_adverse_excursion),
+          forward_return_pts: Number(r.forward_return_pts),
+          outcome_label: lbl,
+          regime_tag: r.regime_tag ? String(r.regime_tag) : undefined,
+          evidence_class: "DERIVED",
+        });
+      }
+      return out;
     } catch {
       return [];
     }

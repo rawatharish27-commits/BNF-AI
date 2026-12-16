@@ -42,6 +42,7 @@ import {
   attributeCaseOutcome,
   computeProbabilityCalibrations,
   runNoLookaheadAudit,
+  runComprehensiveScenarioMatrix,
 } from "../src/scenario_engine.js";
 import { runChronologicalPaperSimulation } from "../src/paper_sim.js";
 import { redactSecrets } from "../src/logger.js";
@@ -1543,6 +1544,7 @@ test("Layer 13: Intraday SL/target bounds, active lot sizing, trailing SL tracki
     assert.ok(invCand, "Expected at least one invalidated scenario candidate in conflicting state");
     assert.ok(invCand.evidence_completeness > 0, "Invalidated scenario completeness must reflect evaluated evidence (> 0)");
   } finally {
+    db.deleteActiveSignal("SIG-TRAIL-WIN");
     store.activeSignals = prevActiveSignals;
     store.liveLatest = prevLiveLatest;
     store.liveSeries = prevLiveSeries;
@@ -1552,6 +1554,289 @@ test("Layer 13: Intraday SL/target bounds, active lot sizing, trailing SL tracki
     else delete store.mtfHistory["HDFCBANK-EQ"];
   }
 });
+
+test("Layer 14: Asset-aligned chart overlays, 300+ tested & confirmed scenarios in SQLite, and E00-E36 engine matrix", () => {
+  const prevBnfSpot = store.mtfHistory["BANKNIFTY-SPOT"] ? { ...store.mtfHistory["BANKNIFTY-SPOT"] } : undefined;
+  const prevHdfc = store.mtfHistory["HDFCBANK-EQ"] ? { ...store.mtfHistory["HDFCBANK-EQ"] } : undefined;
+  const prevLiveSeries = [...store.liveSeries];
+  const prevRawEvents = [...store.rawEvents];
+  try {
+    store.liveSeries = [];
+    store.rawEvents = [];
+    // 1. SPOT chart_overlays must stay isolated from Futures volume/VWAP/POC while keeping SPOT swings/breaks aligned
+    const spotBars = makeBars(60, 52000, (i) => ({
+      open: 52000 + i * 8,
+      high: 52025 + i * 8 + (i % 7 === 0 ? 30 : 0),
+      low: 51980 + i * 8 - (i % 5 === 0 ? 25 : 0),
+      close: 52010 + i * 8,
+      volume: null,
+    }));
+    store.mtfHistory["BANKNIFTY-SPOT"] = { "5m": spotBars };
+    const anSpot = store.getIndexAnalytics("BANKNIFTY", "5m", "SPOT");
+    assert.equal(anSpot.chart_overlays.asset_class, "SPOT");
+    assert.equal(anSpot.chart_overlays.vwap_available, false);
+    assert.equal(anSpot.chart_overlays.volume_profile.available, false);
+    assert.equal(anSpot.chart_overlays.candles.length, 60);
+
+    // 2. EQUITY chart_overlays must align strictly to HDFCBANK-EQ price scale & volume profile (not BANKNIFTY 52,000!)
+    const eqBars = makeBars(60, 1720, (i) => ({
+      open: 1720 + Math.sin(i / 4) * 12,
+      high: 1728 + Math.sin(i / 4) * 12,
+      low: 1714 + Math.sin(i / 4) * 12,
+      close: 1724 + Math.sin(i / 4) * 12,
+      volume: 4200 + (i % 6) * 650,
+    }));
+    store.mtfHistory["HDFCBANK-EQ"] = { "5m": eqBars };
+    const anEq = store.getIndexAnalytics("BANKNIFTY", "5m", "EQUITY", "HDFCBANK-EQ");
+    assert.equal(anEq.chart_overlays.asset_class, "EQUITY");
+    assert.equal(anEq.chart_overlays.instrument, "HDFCBANK-EQ");
+    assert.equal(anEq.chart_overlays.vwap_available, true);
+    assert.equal(anEq.chart_overlays.volume_profile.available, true);
+    assert.ok((anEq.chart_overlays.volume_profile.poc ?? 0) > 1650 && (anEq.chart_overlays.volume_profile.poc ?? 0) < 1850);
+    if (anEq.chart_overlays.breaks.length > 0) {
+      assert.ok(anEq.chart_overlays.breaks[0].reference_time, "Breaks must expose reference_time for horizontal chart alignment");
+    }
+
+    // 3. Comprehensive 300+ scenario matrix verification & SQLite persistence
+    const matrix = runComprehensiveScenarioMatrix();
+    assert.ok(matrix.total_tested >= 300, `Expected >= 300 tested scenarios, got ${matrix.total_tested}`);
+    assert.ok(matrix.confirmed_count >= 100, `Expected >= 100 confirmed scenarios, got ${matrix.confirmed_count}`);
+    assert.equal(matrix.no_lookahead_passed, true);
+
+    const dbRes = store.runComprehensiveScenarioSuite(true);
+    assert.ok(dbRes.total_tested >= 300, `Expected SQLite total_tested >= 300, got ${dbRes.total_tested}`);
+    assert.ok(dbRes.confirmed_count >= 100, `Expected SQLite confirmed_count >= 100, got ${dbRes.confirmed_count}`);
+    assert.equal(dbRes.no_lookahead_passed, true);
+
+    const scenPayload = store.getScenarioIntelligence("BANKNIFTY", "5m");
+    assert.ok(scenPayload.scenario_summary.total_cases >= 300);
+    assert.equal(scenPayload.no_lookahead_audit.passed, true);
+
+    // 4. Startup E00-E36 report includes all 37 registered engines
+    const enginesRep = store.refreshStartupEngineReport();
+    assert.equal(enginesRep.engine_count, 37);
+  } finally {
+    store.liveSeries = prevLiveSeries;
+    store.rawEvents = prevRawEvents;
+    if (prevBnfSpot) store.mtfHistory["BANKNIFTY-SPOT"] = prevBnfSpot;
+    else delete store.mtfHistory["BANKNIFTY-SPOT"];
+    if (prevHdfc) store.mtfHistory["HDFCBANK-EQ"] = prevHdfc;
+    else delete store.mtfHistory["HDFCBANK-EQ"];
+  }
+});
+
+test("Layer 15: Scenario-to-Decision wiring, PDH/PDL & Traceable Chart Overlays, CPU Telemetry, and 15-Page Institutional Dashboard", () => {
+  const prevLiveSeries = [...store.liveSeries];
+  const prevRawEvents = [...store.rawEvents];
+  const prevBnfSpot = store.mtfHistory["BANKNIFTY-SPOT"]
+    ? { ...store.mtfHistory["BANKNIFTY-SPOT"] }
+    : undefined;
+  const prevHdfc = store.mtfHistory["HDFCBANK-EQ"]
+    ? { ...store.mtfHistory["HDFCBANK-EQ"] }
+    : undefined;
+
+  try {
+    // 1. Multi-day SPOT bars: verify SPOT stream isolation (no volume_series/vwap), PDH/PDL from prior IST day, and traceable source IDs
+    const day1Spot = makeBars(25, 51800, (i) => ({
+      timestamp: new Date(Date.parse("2026-12-09T04:00:00.000Z") + i * 5 * 60_000).toISOString(),
+      open: 51800 + i * 10,
+      high: 51835 + i * 10,
+      low: 51770 + i * 10,
+      close: 51820 + i * 10,
+      volume: null,
+    }));
+    const day2Spot = makeBars(45, 52100, (i) => ({
+      timestamp: new Date(Date.parse("2026-12-10T04:00:00.000Z") + i * 5 * 60_000).toISOString(),
+      open: 52100 + Math.sin(i / 3) * 45,
+      high: 52145 + Math.sin(i / 3) * 45,
+      low: 52055 + Math.sin(i / 3) * 45,
+      close: 52115 + Math.sin(i / 3) * 45,
+      volume: null,
+    }));
+    store.mtfHistory["BANKNIFTY-SPOT"] = { "5m": [...day1Spot, ...day2Spot] };
+    store.liveSeries = [];
+    store.rawEvents = [];
+
+    const spotAnalytics = store.getIndexAnalytics("BANKNIFTY", "5m", "SPOT");
+    const spotOv = spotAnalytics.chart_overlays as Record<string, any>;
+    assert.equal(spotOv.volume_available, false, "SPOT must never expose volume_available=true");
+    assert.deepEqual(spotOv.volume_series, [], "SPOT must never synthesize volume_series");
+    assert.equal(spotOv.vwap_available, false);
+    assert.ok(spotOv.ruleset_version && spotOv.config_version, "chart_overlays must expose ruleset_version & config_version");
+    assert.ok(spotOv.pdh_pdl && spotOv.pdh_pdl.pdh !== null && spotOv.pdh_pdl.pdl !== null, "Multi-day bars must populate PDH/PDL");
+    assert.equal(spotOv.pdh_pdl.prev_date, "2026-12-09");
+    assert.ok(Array.isArray(spotOv.liquidity_levels));
+    assert.ok(Array.isArray(spotOv.displacement_bars));
+    if (spotOv.swings.length > 0) {
+      assert.ok(spotOv.swings[0].source_event_id && Array.isArray(spotOv.swings[0].source_candle_ids), "Swings must carry provenance");
+    }
+    if (spotOv.liquidity_levels.length > 0) {
+      assert.ok(spotOv.liquidity_levels[0].source_event_id && spotOv.liquidity_levels[0].ruleset_version, "Liquidity levels must trace to event & ruleset");
+    }
+    assert.ok(spotAnalytics.freshness && typeof spotAnalytics.freshness.mode_tag === "string", "Freshness telemetry must be present");
+
+    // 2. Multi-day EQUITY bars: verify real volume_series & PDH/PDL isolated to HDFCBANK-EQ
+    const eqDay1 = makeBars(20, 1700, (i) => ({
+      timestamp: new Date(Date.parse("2026-12-09T04:00:00.000Z") + i * 5 * 60_000).toISOString(),
+      open: 1700 + i,
+      high: 1706 + i,
+      low: 1695 + i,
+      close: 1703 + i,
+      volume: 3500 + i * 100,
+    }));
+    const eqDay2 = makeBars(40, 1730, (i) => ({
+      timestamp: new Date(Date.parse("2026-12-10T04:00:00.000Z") + i * 5 * 60_000).toISOString(),
+      open: 1730 + Math.sin(i / 4) * 10,
+      high: 1738 + Math.sin(i / 4) * 10,
+      low: 1722 + Math.sin(i / 4) * 10,
+      close: 1734 + Math.sin(i / 4) * 10,
+      volume: 4200 + (i % 5) * 450,
+    }));
+    store.mtfHistory["HDFCBANK-EQ"] = { "5m": [...eqDay1, ...eqDay2] };
+    const eqAnalytics = store.getIndexAnalytics("BANKNIFTY", "5m", "EQUITY", "HDFCBANK-EQ");
+    const eqOv = eqAnalytics.chart_overlays as Record<string, any>;
+    assert.equal(eqOv.volume_available, true);
+    assert.ok(Array.isArray(eqOv.volume_series) && eqOv.volume_series.length > 0, "EQUITY must expose backend volume_series");
+    assert.ok(eqOv.pdh_pdl && eqOv.pdh_pdl.pdh !== null && eqOv.pdh_pdl.pdh < 1800, "EQUITY PDH must use HDFCBANK scale");
+
+    // 3. Decision-to-Scenario integration & insufficient-sample UNKNOWN enforcement
+    const decision = store.compileTradeDecision("BANKNIFTY");
+    assert.ok(decision.scenario_context, "compileTradeDecision must attach scenario_context");
+    assert.ok(typeof decision.scenario_context.source_version === "string");
+    assert.ok(["BOOSTED", "CONFLICT_WARNING", "CONFLICT_BLOCKED", "NEUTRAL"].includes(decision.scenario_context.gate_adjustment));
+    for (const sc of decision.scenario_context.confirmed_scenarios) {
+      if (sc.sample_size < 10) {
+        assert.equal(sc.probability_status, "UNKNOWN", `Scenario ${sc.scenario_id} with sample_size=${sc.sample_size} (<10) must report UNKNOWN probability`);
+        assert.equal(sc.calibrated_probability, null);
+      }
+    }
+
+    // 4. System resources include RSS memory & CPU telemetry
+    const sysRes = store.getSystemResources() as Record<string, any>;
+    assert.ok(sysRes.memory_mb && typeof sysRes.memory_mb.rss === "number");
+    assert.ok(sysRes.cpu_metrics && typeof sysRes.cpu_metrics.process_cpu_pct === "number");
+    assert.ok(typeof sysRes.cpu_metrics.load_avg_1m === "number");
+    assert.ok(typeof sysRes.cpu_metrics.cpu_cores === "number" && sysRes.cpu_metrics.cpu_cores >= 1);
+
+    // 5. Institutional 15-page dashboard HTML checks (theme, 15 routes, panel layout prefs, zero order execution)
+    const dashHtml = fs.readFileSync(path.join(process.cwd(), "src", "dashboard.html"), "utf8");
+    const requiredColors = ["#0B1018", "#151E2B", "#E8EDF5", "#18C58B", "#F05261", "#E8B84A", "#42A5F5"];
+    for (const hex of requiredColors) {
+      assert.ok(dashHtml.includes(hex), `Dashboard must use exact palette color ${hex}`);
+    }
+    const requiredTabs = [
+      "system-overview",
+      "overview", "monitor", "structure", "liquidity", "futures",
+      "options", "greeks", "orderflow", "auction", "scenarios",
+      "evidence", "replay", "paper", "health", "settings",
+    ];
+    for (const tab of requiredTabs) {
+      assert.ok(dashHtml.includes(`data-tab="${tab}"`), `Dashboard navigation missing page tab: ${tab}`);
+    }
+    assert.ok(dashHtml.includes("taxonomy-modal"), "Dashboard must expose Evidence Taxonomy modal definitions");
+    assert.ok(dashHtml.includes('data-open-tab="scenarios"') && dashHtml.includes("card-link"), "System Overview cards must drill down to dedicated pages");
+    assert.ok(dashHtml.includes("btn-reconnect-feed"), "Live feed banner must include reconnect trigger");
+    assert.ok(dashHtml.includes("bnf_ui_prefs_v1") && dashHtml.includes("pref-panel-toggle"), "Dashboard must include panel visibility/layout prefs");
+    assert.ok(dashHtml.includes("READ-ONLY"), "Dashboard must visibly enforce READ-ONLY label");
+    assert.ok(!/placeOrder|\/orders\b|modifyOrder|cancelOrder/i.test(dashHtml), "Dashboard must contain zero broker order-execution references");
+
+    // 6. Mixed IST (+05:30) and UTC (Z) ascending timestamps must not trigger false-positive OUT_OF_ORDER
+    const mixedTzQuality = evaluateQualityGate({
+      rows: [
+        { instrument: "BANKNIFTY-SPOT", asset_class: "SPOT", timestamp: "2026-12-16T14:25:00+05:30", close: 53000 },
+        { instrument: "BANKNIFTY-SPOT", asset_class: "SPOT", timestamp: "2026-12-16T08:56:00.000Z", close: 53005 },
+      ],
+      lastQuoteIso: new Date().toISOString(),
+      lastDepthIso: null,
+      hasGreeks: false,
+    });
+    assert.equal(
+      mixedTzQuality.issues.some((i) => i.code === "OUT_OF_ORDER"),
+      false,
+      "Mixed +05:30 and Z chronological timestamps must not produce false OUT_OF_ORDER"
+    );
+
+    // 7. Bearish Continuation (fresh 15m BEARISH_BOS + Bearish HTF + 5m bearish displacement) emits SELL
+    const futTarget = store.resolveTargetInstrument("BANKNIFTY", "FUTURES");
+    const prevFutHist = [...store.futuresHistoryCandles];
+    const prevFutMtf = store.mtfHistory[futTarget] ? { ...store.mtfHistory[futTarget] } : undefined;
+    try {
+      store.futuresHistoryCandles = [];
+      const tEnd = Date.now();
+      const bearTrendBars5m = makeBars(120, 64800, (i) => {
+        const wave = Math.sin(i / 3) * 40;
+        const base = 64800 - i * 16 + wave;
+        const isFlush = i >= 117;
+        const o = base;
+        const c = isFlush ? o - 95 : o - 12;
+        return {
+          instrument: futTarget,
+          asset_class: "FUTURES" as const,
+          timestamp: new Date(tEnd - (120 - i) * 5 * 60_000).toISOString(),
+          open: o,
+          high: Math.max(o, c) + 14,
+          low: Math.min(o, c) - 14,
+          close: c,
+          volume: 4500,
+        };
+      });
+      const bearTrend15m = makeBars(60, 65000, (i) => {
+        const drop = i < 42 ? i * 12 : i < 50 ? 42 * 12 - (i - 42) * 35 : 42 * 12 - 8 * 35 + (i - 50) * 60;
+        const o = 65000 - drop;
+        const c = i >= 50 ? o - 55 : i >= 42 ? o + 30 : o - 10;
+        return {
+          instrument: futTarget,
+          asset_class: "FUTURES" as const,
+          timestamp: new Date(tEnd - (60 - i) * 15 * 60_000).toISOString(),
+          open: o,
+          high: Math.max(o, c) + 18,
+          low: Math.min(o, c) - 18,
+          close: c,
+          volume: 12000,
+        };
+      });
+      const bearTrend1h = makeBars(40, 65600, (i) => ({
+        instrument: futTarget,
+        asset_class: "FUTURES" as const,
+        timestamp: new Date(tEnd - (40 - i) * 3600_000).toISOString(),
+        open: 65600 - i * 35,
+        high: 65620 - i * 35,
+        low: 65550 - i * 35,
+        close: 65565 - i * 35,
+        volume: 25000,
+      }));
+      const bearTrend1d = makeBars(30, 66200, (i) => ({
+        instrument: futTarget,
+        asset_class: "FUTURES" as const,
+        timestamp: new Date(tEnd - (30 - i) * 86400_000).toISOString(),
+        open: 66200 - i * 60,
+        high: 66240 - i * 60,
+        low: 66120 - i * 60,
+        close: 66140 - i * 60,
+        volume: 120000,
+      }));
+      store.mtfHistory[futTarget] = { "5m": bearTrendBars5m, "15m": bearTrend15m, "1h": bearTrend1h, "1D": bearTrend1d };
+      const bearDec = store.compileTradeDecision("BANKNIFTY");
+      assert.equal(bearDec.htf_trend, "BEARISH");
+      assert.equal(bearDec.pillars[0].status, "CONFIRMED");
+      assert.equal(bearDec.pillars[0].bias, "BEARISH");
+      assert.equal(bearDec.verdict, "SELL");
+      assert.ok(bearDec.trade_plan.entry != null && bearDec.trade_plan.stop_loss != null && bearDec.trade_plan.stop_loss > bearDec.trade_plan.entry);
+    } finally {
+      store.futuresHistoryCandles = prevFutHist;
+      if (prevFutMtf) store.mtfHistory[futTarget] = prevFutMtf;
+      else delete store.mtfHistory[futTarget];
+    }
+  } finally {
+    store.liveSeries = prevLiveSeries;
+    store.rawEvents = prevRawEvents;
+    if (prevBnfSpot) store.mtfHistory["BANKNIFTY-SPOT"] = prevBnfSpot;
+    else delete store.mtfHistory["BANKNIFTY-SPOT"];
+    if (prevHdfc) store.mtfHistory["HDFCBANK-EQ"] = prevHdfc;
+    else delete store.mtfHistory["HDFCBANK-EQ"];
+  }
+});
+
 
 
 

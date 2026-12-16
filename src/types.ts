@@ -253,6 +253,31 @@ export interface CompiledDecision {
     lots: number | null;
   };
   pillars: DecisionPillar[];
+  scenario_context?: {
+    source_version: string;
+    matched_count: number;
+    confirmed_scenarios: Array<{
+      scenario_id: string;
+      name: string;
+      direction: string;
+      lifecycle_state: string;
+      evidence_completeness: number;
+      probability_status: "CALIBRATED" | "UNKNOWN";
+      calibrated_probability: number | null;
+      sample_size: number;
+      wilson_ci_95: [number, number] | null;
+    }>;
+    competing_conflicts: Array<{
+      scenario_id: string;
+      name: string;
+      direction: string;
+      lifecycle_state: string;
+      calibrated_probability: number | null;
+      sample_size: number;
+    }>;
+    gate_adjustment: "BOOSTED" | "NEUTRAL" | "CONFLICT_BLOCKED" | "CONFLICT_WARNING";
+    summary: string;
+  };
   rationale: string;
   telegram_eligible: boolean;
 }
@@ -707,6 +732,8 @@ export interface StructureBreakRecord {
   time: string;
   price: number;
   reference: number;
+  reference_time?: string;
+  reference_idx?: number;
   protected_ref: number | null;
   idx?: number;
   evidence: EvidenceLabel;

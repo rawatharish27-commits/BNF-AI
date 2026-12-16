@@ -5,7 +5,10 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 
+import http from "node:http";
+
 const ROOT = process.cwd();
+const IS_WIN = process.platform === "win32";
 const DATA_DIR = path.join(ROOT, "data");
 const EXPORTS_DIR = path.join(ROOT, "exports");
 const LOGS_DIR = path.join(ROOT, "logs");
@@ -13,7 +16,32 @@ const DB_PATH = path.join(DATA_DIR, "bnf_research.sqlite");
 const BACKUP_DIR = path.join(DATA_DIR, "backups");
 const PID_FILE = path.join(DATA_DIR, "bnf.pid");
 const LOG_FILE = path.join(LOGS_DIR, "bnf_terminal.log");
+const ENV_FILE = path.join(ROOT, ".env");
+const ENV_EXAMPLE_FILE = path.join(ROOT, ".env.example");
 
+function loadDotEnv() {
+  if (!fs.existsSync(ENV_FILE)) return;
+  try {
+    const lines = fs.readFileSync(ENV_FILE, "utf-8").split(/\r?\n/);
+    for (const line of lines) {
+      const t = line.trim();
+      if (!t || t.startsWith("#")) continue;
+      const eq = line.indexOf("=");
+      if (eq <= 0) continue;
+      const k = line.slice(0, eq).trim();
+      let v = line.slice(eq + 1).trim();
+      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+        v = v.slice(1, -1);
+      }
+      if (v && !process.env[k]) process.env[k] = v;
+    }
+  } catch {
+    // ignore
+  }
+}
+
+loadDotEnv();
+const PORT = Number(process.env.PORT || 3000);
 const args = process.argv.slice(2);
 const cmd = (args[0] || "status").toLowerCase();
 
@@ -50,28 +78,71 @@ function cmdInstall() {
   fs.mkdirSync(LOGS_DIR, { recursive: true });
   fs.mkdirSync(EXPORTS_DIR, { recursive: true });
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
-  const res = spawnSync("npm", ["install"], { cwd: ROOT, stdio: "inherit" });
+  if (!fs.existsSync(ENV_FILE) && fs.existsSync(ENV_EXAMPLE_FILE)) {
+    fs.copyFileSync(ENV_EXAMPLE_FILE, ENV_FILE);
+    console.log("[BNF-AI] Created starter .env from .env.example — fill ANGEL_* credentials to enable live auto-connect.");
+  }
+  const res = spawnSync("npm", ["install"], { cwd: ROOT, stdio: "inherit", shell: IS_WIN });
   if (res.status !== 0) process.exit(res.status ?? 1);
   cmdStatus();
+}
+
+function openDashboardWhenReady(url) {
+  const deadline = Date.now() + 25_000;
+  const poll = () => {
+    const req = http.get(`${url}/health`, (res) => {
+      res.resume();
+      if (res.statusCode && res.statusCode < 400) {
+        try {
+          if (IS_WIN) {
+            spawn("cmd", ["/c", "start", "", url], { detached: true, stdio: "ignore" }).unref();
+          } else if (process.platform === "darwin") {
+            spawn("open", [url], { detached: true, stdio: "ignore" }).unref();
+          } else if (process.env.TERMUX_VERSION) {
+            spawn("termux-open-url", [url], { detached: true, stdio: "ignore" }).unref();
+          } else {
+            spawn("xdg-open", [url], { detached: true, stdio: "ignore" }).unref();
+          }
+        } catch {
+          // ignore headless browser open error
+        }
+        return;
+      }
+      if (Date.now() < deadline) setTimeout(poll, 600);
+    });
+    req.on("error", () => {
+      if (Date.now() < deadline) setTimeout(poll, 600);
+    });
+    req.setTimeout(1500, () => req.destroy());
+  };
+  setTimeout(poll, 800);
 }
 
 function cmdStart() {
   checkNodeVersion();
   fs.mkdirSync(DATA_DIR, { recursive: true });
   fs.mkdirSync(LOGS_DIR, { recursive: true });
+  const dashUrl = `http://127.0.0.1:${PORT}`;
+  const hasCreds = Boolean(process.env.ANGEL_API_KEY && process.env.ANGEL_CLIENT_CODE && process.env.ANGEL_PIN && process.env.ANGEL_TOTP_SECRET);
+  console.log(`[BNF-AI] Server target: ${dashUrl} | Auto-connect .env credentials: ${hasCreds ? "READY" : "NOT_CONFIGURED (manual/UI entry)"}`);
+
+  if (args.includes("--open")) {
+    openDashboardWhenReady(dashUrl);
+  }
   if (args.includes("--daemon")) {
     const out = fs.openSync(LOG_FILE, "a");
     const child = spawn("npm", ["run", "dev"], {
       cwd: ROOT,
       detached: true,
+      shell: IS_WIN,
       stdio: ["ignore", out, out],
     });
     child.unref();
     fs.writeFileSync(PID_FILE, String(child.pid), { encoding: "utf-8", mode: 0o600 });
-    console.log(JSON.stringify({ ok: true, mode: "daemon", pid: child.pid, log: LOG_FILE }, null, 2));
+    console.log(JSON.stringify({ ok: true, mode: "daemon", url: dashUrl, pid: child.pid, log: LOG_FILE, auto_connect: hasCreds }, null, 2));
     return;
   }
-  const run = spawnSync("npm", ["run", "dev"], { cwd: ROOT, stdio: "inherit" });
+  const run = spawnSync("npm", ["run", "dev"], { cwd: ROOT, stdio: "inherit", shell: IS_WIN });
   process.exit(run.status ?? 0);
 }
 
@@ -203,7 +274,7 @@ function cmdUpdate() {
   if (fs.existsSync(DB_PATH)) {
     cmdBackup();
   }
-  const build = spawnSync("npm", ["run", "build"], { cwd: ROOT, stdio: "inherit" });
+  const build = spawnSync("npm", ["run", "build"], { cwd: ROOT, stdio: "inherit", shell: IS_WIN });
   if (build.status !== 0) process.exit(build.status ?? 1);
   cmdStatus();
 }
@@ -265,7 +336,7 @@ function cmdReplay() {
       all_fixtures_synthetic: fixtures.every((f) => f.source === "SYNTHETIC")
     }, null, 2));
   `;
-  const run = spawnSync("npx", ["tsx", "-e", code], { cwd: ROOT, stdio: "inherit" });
+  const run = spawnSync("npx", ["tsx", "-e", code], { cwd: ROOT, stdio: "inherit", shell: IS_WIN });
   process.exit(run.status ?? 0);
 }
 
@@ -317,7 +388,7 @@ function cmdBenchmark() {
       paper_trades: paper.sample_size
     }, null, 2));
   `;
-  const run = spawnSync("npx", ["tsx", "-e", code], { cwd: ROOT, stdio: "inherit" });
+  const run = spawnSync("npx", ["tsx", "-e", code], { cwd: ROOT, stdio: "inherit", shell: IS_WIN });
   process.exit(run.status ?? 0);
 }
 
@@ -349,7 +420,18 @@ function cmdSeed() {
   const run = spawnSync("npx", ["tsx", "-e", code.replace('args.includes("--force")', JSON.stringify(args.includes("--force")))], {
     cwd: ROOT,
     stdio: "inherit",
+    shell: IS_WIN,
   });
+  process.exit(run.status ?? 0);
+}
+
+function cmdScenarios() {
+  const code = `
+    import { store } from "./src/store.ts";
+    const result = store.runComprehensiveScenarioSuite(true);
+    console.log(JSON.stringify(result, null, 2));
+  `;
+  const run = spawnSync("npx", ["tsx", "-e", code], { cwd: ROOT, stdio: "inherit", shell: IS_WIN });
   process.exit(run.status ?? 0);
 }
 
@@ -372,7 +454,7 @@ function cmdBacktest() {
       }))
     }, null, 2));
   `;
-  const run = spawnSync("npx", ["tsx", "-e", code], { cwd: ROOT, stdio: "inherit" });
+  const run = spawnSync("npx", ["tsx", "-e", code], { cwd: ROOT, stdio: "inherit", shell: IS_WIN });
   process.exit(run.status ?? 0);
 }
 
@@ -398,7 +480,7 @@ function cmdFetchAll() {
       }
     }, 1000);
   `;
-  const run = spawnSync("npx", ["tsx", "-e", code], { cwd: ROOT, stdio: "inherit" });
+  const run = spawnSync("npx", ["tsx", "-e", code], { cwd: ROOT, stdio: "inherit", shell: IS_WIN });
   process.exit(run.status ?? 0);
 }
 
@@ -426,12 +508,14 @@ if (cmd === "install") {
   cmdBenchmark();
 } else if (cmd === "seed") {
   cmdSeed();
+} else if (cmd === "scenarios") {
+  cmdScenarios();
 } else if (cmd === "backtest") {
   cmdBacktest();
 } else if (cmd === "fetch-all") {
   cmdFetchAll();
 } else {
   console.log("BNF-AI Ops CLI (Read-Only Research Platform)");
-  console.log("Commands: install | start [--daemon] | stop | status | integrity | compact | backup | restore <path> | update | cleanup --confirm | replay | benchmark | seed [--force] | backtest | fetch-all [ALL|SPOT|FUTURES|OPTIONS|STOCKS]");
+  console.log("Commands: install | start [--daemon] [--open] | stop | status | integrity | compact | backup | restore <path> | update | cleanup --confirm | replay | benchmark | seed [--force] | scenarios | backtest | fetch-all [ALL|SPOT|FUTURES|OPTIONS|STOCKS]");
 }
 

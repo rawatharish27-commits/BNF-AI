@@ -655,10 +655,14 @@ export function evaluateQualityGate(params: {
     }
     const sk = `${r.asset_class}:${r.instrument}`;
     const prevTs = lastByStream.get(sk);
-    if (prevTs && r.timestamp < prevTs) {
+    const curMs = Date.parse(r.timestamp);
+    const prevMs = prevTs ? Date.parse(prevTs) : NaN;
+    if (prevTs && (Number.isFinite(curMs) && Number.isFinite(prevMs) ? curMs < prevMs : r.timestamp < prevTs)) {
       issues.push({ row: rowNum, code: "OUT_OF_ORDER", severity: "WARNING" });
     }
-    if (!prevTs || r.timestamp > prevTs) lastByStream.set(sk, r.timestamp);
+    if (!prevTs || (Number.isFinite(curMs) && Number.isFinite(prevMs) ? curMs > prevMs : r.timestamp > prevTs)) {
+      lastByStream.set(sk, r.timestamp);
+    }
 
     if (r.receive_time) {
       const a = Date.parse(r.timestamp);
@@ -1831,6 +1835,8 @@ export function evaluateStructureWithProtectedSwings(
         time: b.timestamp,
         price: round2(b.close),
         reference: pH.price,
+        reference_time: pH.time,
+        reference_idx: pH.idx,
         protected_ref: protLow?.price ?? null,
         idx: i,
         evidence: "DERIVED",
@@ -1860,6 +1866,8 @@ export function evaluateStructureWithProtectedSwings(
         time: b.timestamp,
         price: round2(b.close),
         reference: pL.price,
+        reference_time: pL.time,
+        reference_idx: pL.idx,
         protected_ref: protHigh?.price ?? null,
         idx: i,
         evidence: "DERIVED",
@@ -1874,6 +1882,8 @@ export function evaluateStructureWithProtectedSwings(
         time: b.timestamp,
         price: round2(b.close),
         reference: intH.price,
+        reference_time: intH.time,
+        reference_idx: intH.idx,
         protected_ref: protLow?.price ?? intL?.price ?? null,
         idx: i,
         evidence: "DERIVED",
@@ -1888,6 +1898,8 @@ export function evaluateStructureWithProtectedSwings(
         time: b.timestamp,
         price: round2(b.close),
         reference: intL.price,
+        reference_time: intL.time,
+        reference_idx: intL.idx,
         protected_ref: protHigh?.price ?? intH?.price ?? null,
         idx: i,
         evidence: "DERIVED",

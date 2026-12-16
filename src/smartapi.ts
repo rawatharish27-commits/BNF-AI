@@ -904,15 +904,14 @@ function recordQuoteSample(
   }
 
   const nowMs = Date.now();
-  // Persist primary Spot & Futures ticks to rawEvents + SQLite (at most once per second per instrument)
-  if (meta.asset_class === "SPOT" || meta.asset_class === "FUTURES") {
-    const prevRawMs = lastTickRawSaveMs.get(meta.instrument) || 0;
-    if (nowMs - prevRawMs >= 1000) {
-      lastTickRawSaveMs.set(meta.instrument, nowMs);
-      store.rawEvents.push(point);
-      if (store.rawEvents.length > 15000) store.rawEvents.shift();
-      db.insertRawEvents([point]);
-    }
+  // Persist live ticks across Spot/Futures (every 1s) and Options/Equities (every 5s) into rawEvents + SQLite
+  const rawThrottleMs = meta.asset_class === "SPOT" || meta.asset_class === "FUTURES" ? 1000 : 5000;
+  const prevRawMs = lastTickRawSaveMs.get(meta.instrument) || 0;
+  if (nowMs - prevRawMs >= rawThrottleMs) {
+    lastTickRawSaveMs.set(meta.instrument, nowMs);
+    store.rawEvents.push(point);
+    if (store.rawEvents.length > 15000) store.rawEvents.shift();
+    db.insertRawEvents([point]);
   }
 
   if (meta.asset_class !== "SPOT" && bids.length && asks.length) {
@@ -1632,7 +1631,7 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
           high: tick.last_price,
           low: tick.last_price,
           close: tick.last_price,
-          volume: deltaVol,
+          volume: !isSpot ? deltaVol : null,
           oi: !isSpot && typeof tick.open_interest === "number" && tick.open_interest > 0 ? tick.open_interest : null,
           bid: !isSpot && buys[0] ? buys[0].price : null,
           bid_size: !isSpot && buys[0] ? buys[0].quantity : null,
@@ -1651,7 +1650,7 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
           point,
           isSpot ? [] : buys,
           isSpot ? [] : sells,
-          cumVol
+          !isSpot ? cumVol : null
         );
       }
       store.liveStatus = {
@@ -1706,16 +1705,6 @@ function startLiveCollector() {
 
   connectWebSocketLoop(5000);
 
-  if (!store.futuresHistoryCandles.length) {
-    setTimeout(() => {
-      if (!stopRequested && !store.futuresHistoryCandles.length) {
-        bootstrapFuturesHistoryInternal().catch(() => {
-          // non-fatal background retry
-        });
-      }
-    }, 1500);
-  }
-
   if (liveAnalysisTimer) clearInterval(liveAnalysisTimer);
   liveAnalysisTimer = setInterval(async () => {
     if (stopRequested) return;
@@ -1723,7 +1712,7 @@ function startLiveCollector() {
       const lastTickMs = store.streamStatus.last_tick
         ? Date.parse(String(store.streamStatus.last_tick))
         : 0;
-      if (!lastTickMs || Date.now() - lastTickMs > 20000) {
+      if (!lastTickMs || Date.now() - lastTickMs > 10000) {
         await pollRestQuoteSnapshot();
       }
       await runLiveAnalysisCycle();
@@ -2493,7 +2482,7 @@ export function startConnectionWorker(
       stage = "connection_check";
       setConnectionStatus(
         "VERIFYING",
-        "Fetching initial Angel One quote snapshot, Futures 5m context, and starting WebSocket stream.",
+        "Fetching initial Angel One quote snapshot and starting tick-by-tick WebSocket stream.",
         { stage, subscriptions }
       );
 
@@ -2505,32 +2494,19 @@ export function startConnectionWorker(
         quoteOk = false;
       }
 
-      // Bootstrap 5m Futures historical context so live SMC structure works right away
-      try {
-        await bootstrapFuturesHistoryInternal();
-      } catch {
-        // Non-fatal if historical Futures candles are temporarily unavailable
-      }
-
-      // Auto-sync multi-timeframe Spot historical candles if not yet loaded or NIFTY missing
-      if (!store.historyPayload?.candles?.length || !store.mtfHistory["NIFTY-SPOT"]?.["5m"]?.length) {
-        try {
-          await syncSpotHistoryInternal();
-        } catch {
-          // Non-fatal; user can still manually click Sync history
-        }
-      }
-
-      // Also refresh Option Greeks cleanly in the background if not yet cached
+      // Refresh Option Greeks cleanly in the background if not yet cached
       if (!Array.isArray(store.greeksSnapshot?.contracts) || !store.greeksSnapshot.contracts.length) {
         refreshAllOptionGreeks().catch(() => {
           // non-fatal
         });
       }
 
+      // Start tick-by-tick WebSocket collector IMMEDIATELY without blocking on historical HTTP backfills
       stage = "live_worker";
       startLiveCollector();
-      await runLiveAnalysisCycle();
+      runLiveAnalysisCycle().catch(() => {
+        // non-fatal initial cycle
+      });
 
       setConnectionStatus(
         "LIVE_STARTED",
@@ -2547,6 +2523,43 @@ export function startConnectionWorker(
           pid: process.pid,
         }
       );
+
+      // Background non-blocking historical backfill (Futures, Spot MTF, Options ATM±2, Constituent Cash Equities)
+      void (async () => {
+        try {
+          if (!store.futuresHistoryCandles.length) {
+            await bootstrapFuturesHistoryInternal().catch(() => {
+              // non-fatal
+            });
+          }
+          if (!store.historyPayload?.candles?.length || !store.mtfHistory["NIFTY-SPOT"]?.["5m"]?.length) {
+            await syncSpotHistoryInternal().catch(() => {
+              // non-fatal
+            });
+          }
+          const existingSeries = db.listAvailableHistorySeries();
+          const hasOptionsHist = existingSeries.some((s) => s.instrument.includes("-CE-") || s.instrument.includes("-PE-"));
+          const hasEqDailyHist = existingSeries.some(
+            (s) => s.instrument.endsWith("-EQ") && (s.interval === "ONE_DAY" || s.interval === "1D")
+          );
+          let syncedAny = false;
+          if (!hasOptionsHist) {
+            await syncOptionsHistoryInternal().catch(() => 0);
+            syncedAny = true;
+          }
+          if (!hasEqDailyHist) {
+            await syncStocksHistoryInternal().catch(() => 0);
+            syncedAny = true;
+          }
+          if (syncedAny) {
+            store.syncScenariosFromHistoryAndLive("BANKNIFTY", "5m", true);
+            store.syncScenariosFromHistoryAndLive("NIFTY", "5m", true);
+            store.runComprehensiveScenarioSuite(true);
+          }
+        } catch {
+          // non-fatal background backfill
+        }
+      })();
     } catch (err) {
       setConnectionStatus(
         "CONNECTION_FAILED",
@@ -2615,6 +2628,9 @@ export function startHistorySyncWorker(scope: HistorySyncScope = "ALL") {
       }
       const prevCandles = store.historyPayload?.candles?.length || 0;
       const latest = store.historyPayload?.candles[prevCandles - 1]?.timestamp || new Date().toISOString();
+      store.syncScenariosFromHistoryAndLive("BANKNIFTY", "5m", true);
+      store.syncScenariosFromHistoryAndLive("NIFTY", "5m", true);
+      store.runComprehensiveScenarioSuite(true);
       store.historyStatus = {
         state: "READY",
         message: `Synced historical scope ${scope}${optsCount ? ` · ${optsCount} options` : ""}${stocksCount ? ` · ${stocksCount} stocks` : ""}.`,

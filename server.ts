@@ -134,9 +134,33 @@ app.get("/decisions", (_req, res) => {
 app.get("/analytics", (req, res) => {
   const sym = parseUnderlying(req.query.underlying);
   const tf = parseTimeframe(req.query.tf);
-  const data = store.getIndexAnalytics(sym, tf);
+  const chartAsset = req.query.asset ? parseAsset(req.query.asset) : undefined;
+  const customInstrument =
+    typeof req.query.instrument === "string" && req.query.instrument.trim()
+      ? req.query.instrument.trim()
+      : undefined;
+  const data = store.getIndexAnalytics(sym, tf, chartAsset, customInstrument);
+  const cfg = loadConfig();
+  const liveData = store.getLiveMarketData();
+  const lastDepth = store.depthEvents[store.depthEvents.length - 1];
+  const hasGreeks =
+    Array.isArray(store.greeksSnapshot?.contracts) &&
+    (store.greeksSnapshot.contracts as unknown[]).length > 0;
+  const qualityGate = evaluateQualityGate({
+    rows: store.rawEvents.slice(-250),
+    lastQuoteIso: liveData.live_as_of ?? liveData.source_as_of ?? data.freshness?.history_as_of ?? null,
+    lastDepthIso: lastDepth?.receive_time || lastDepth?.timestamp || null,
+    hasGreeks,
+    instrumentMap: store.instrumentMap,
+    maxSkewSeconds: cfg.max_timestamp_skew_seconds,
+    staleThresholdSeconds: 120,
+  });
   res.json({
     ...data,
+    stream: store.streamStatus,
+    live_ticks: store.liveStatus?.ticks ?? null,
+    market_state: marketState(new Date(), loadHolidays().holidays),
+    quality_gate: qualityGate,
     decision: store.compileTradeDecision(sym),
     signal_analytics: store.getSignalAnalytics().analytics,
   });
@@ -177,7 +201,7 @@ app.get("/engines", (_req, res) => {
   if (store.engineReport) {
     return res.json(store.engineReport);
   }
-  return res.json(buildEngineReport());
+  return res.json(store.refreshStartupEngineReport() || buildEngineReport());
 });
 
 app.get("/risk-settings", (_req, res) => {
@@ -387,6 +411,16 @@ app.get("/scenarios", (req, res) => {
   const sym = parseUnderlying(req.query.underlying);
   const tf = parseTimeframe(req.query.tf);
   res.json(store.getScenarioIntelligence(sym, tf));
+});
+
+app.post("/scenarios/run-batch", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  try {
+    const result = store.runComprehensiveScenarioSuite(true);
+    return res.json({ ok: true, ...result });
+  } catch (err) {
+    return res.status(500).json({ detail: err instanceof Error ? err.message : "Scenario batch verification failed." });
+  }
 });
 
 app.get("/scenarios/paper-eval", (req, res) => {
