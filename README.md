@@ -247,3 +247,175 @@ npm run ops -- backup        # Create atomic VACUUM INTO backup with SHA-256 man
 npm run ops -- replay        # Run E25 deterministic replay & E35 no-lookahead audit
 npm run ops -- benchmark     # Measure 500-bar engine throughput & RSS usage
 ```
+
+---
+
+## 8. Permanent Adaptive Multi-Scenario Decision Engine (Phases 0–11 Architecture & Decision Plan)
+
+The **Adaptive Multi-Scenario Decision Engine** upgrades the analytical architecture of BNF-AI from rigid, sequential universal gates to a dynamic, parallel, multi-label market research and paper-signal engine. It prevents valid market setups from being suppressed when unrelated indicators or market conditions are absent.
+
+```
+                         LIVE / HISTORICAL MARKET DATA
+     Spot · Futures · Options · OI · Greeks · Depth · Volume · Constituents · VIX
+                                       │
+                                       ▼
+ ┌─────────────────────────────────────────────────────────────────────────────┐
+ │ Phase 1: Data Quality & Instrument Validation (Scoped Contracts)            │
+ │ AVAILABLE · UNKNOWN · STALE · INVALID · NOT_SUPPORTED                       │
+ └─────────────────────────────────────┬───────────────────────────────────────┘
+                                       │
+                                       ▼
+ ┌─────────────────────────────────────────────────────────────────────────────┐
+ │ Phase 2: Adaptive Market Regime Detection (Multi-Label)                     │
+ │ TRENDING (UP/DOWN) · RANGE · VOLATILITY (EXP/COMP) · GAP · BREAKOUT/DOWN    │
+ └─────────────────────────────────────┬───────────────────────────────────────┘
+                                       │
+                                       ▼
+ ┌─────────────────────────────────────────────────────────────────────────────┐
+ │ Phase 3: Parallel Scenario Discovery (S01–S15 Independent Evaluators)       │
+ │ Reversals (S01, S02) · Continuations (S03, S04) · Range/Rotations (S05–S07) │
+ │ Failed Breaks (S08, S09) · Volatility (S10, S11) · Gaps (S12, S13) · S14/S15│
+ └─────────────────────────────────────┬───────────────────────────────────────┘
+                                       │
+                                       ▼
+ ┌─────────────────────────────────────────────────────────────────────────────┐
+ │ Phase 4: Modular P1–P6 Evidence Framework                                   │
+ │ P1: Structure/Liquidity · P2: Displacement · P3: Zones/FVG/OB               │
+ │ P4: HTF Context · P5: Derivatives/Microstructure · P6: Session/Data Quality │
+ └─────────────────────────────────────┬───────────────────────────────────────┘
+                                       │
+                                       ▼
+ ┌─────────────────────────────────────────────────────────────────────────────┐
+ │ Phase 5: Scoped Blocker Architecture                                        │
+ │ DATA_INTEGRITY_BLOCK · SCENARIO_PREREQUISITE_FAILURE · EVIDENCE_WARNING     │
+ └─────────────────────────────────────┬───────────────────────────────────────┘
+                                       │
+                                       ▼
+ ┌─────────────────────────────────────────────────────────────────────────────┐
+ │ Phase 6: Scenario Ranking & Decision Synthesis                              │
+ │ CONFIRMED_AS_RESEARCH · CANDIDATE · WATCH · CONFLICTED · NO_VALID_SIGNAL    │
+ └─────────────────────────────────────┬───────────────────────────────────────┘
+                                       │
+                                       ▼
+ ┌─────────────────────────────────────────────────────────────────────────────┐
+ │ Phase 8: Standardized Signal Output Contract                                │
+ │ Direction · Reference Price · Simulated Fill · Invalidation · Expiry        │
+ └─────────────────────────────────────────────────────────────────────────────┘
+```
+
+### Phase-Wise Decision Making Plan
+
+#### Phase 0 — Repository Audit & Baseline Verification
+- **Objectives**: Complete architectural inspection of entry points, services, database schemas, WebSocket handlers, analytics modules, and the E00–E36 engine matrix.
+- **Key Deliverables**:
+  - Audit baseline identifying universal sequential dependencies where a single missing pillar previously halted all analysis.
+  - Verification of strict read-only system boundaries (`order_execution: false`, zero live broker execution).
+  - Data limitation audit establishing that missing feeds (e.g., Rho, FII/DII) must remain `UNKNOWN` rather than defaulting to zero or false.
+
+#### Phase 1 — Scoped Data Contract & Quality Layer
+- **Objectives**: Centralized validation of instrument identity, asset class (`SPOT`, `FUTURES`, `OPTIONS`, `EQUITY`), timeframe, timestamp monotonicity, and feed freshness.
+- **5-State Data Contract**:
+  - `AVAILABLE`: Healthy data validated against timestamp skew and schema rules.
+  - `UNKNOWN`: Feed is unsupported or currently unconfigured (e.g., synthetic benchmarks, off-market options).
+  - `STALE`: Tick timestamp latency exceeds freshness thresholds (>120s for live streams).
+  - `INVALID`: Corrupted data (e.g., negative volume, inverted OHLC wicks).
+  - `NOT_SUPPORTED`: Feature not applicable to the asset class (e.g., volume/OI on `SPOT` indices).
+- **Core Principle**: Data failures are scoped strictly to the affected instrument, timeframe, or scenario. A failure in options chain feeds never blocks pure price-action futures scenarios.
+
+#### Phase 2 — Adaptive Market Regime Detection
+- **Objectives**: Multi-label classification detecting the active market environment dynamically without forcing the market into a single rigid state.
+- **Recognized Regimes**:
+  - **Directional**: `TRENDING_UP`, `TRENDING_DOWN`.
+  - **Structural**: `RANGE_BOUND`, `BREAKOUT`, `BREAKDOWN`, `FAILED_BREAKOUT`, `FAILED_BREAKDOWN`, `REVERSAL_TRANSITION`.
+  - **Volatility**: `HIGH_VOLATILITY`, `LOW_VOLATILITY`, `VOLATILITY_EXPANSION`, `VOLATILITY_COMPRESSION`.
+  - **Session / Overnight**: `GAP_UP`, `GAP_DOWN`.
+  - **Fallback**: `UNKNOWN_REGIME`.
+- **Methodology**: Evaluates structure swings, realized volatility (ATR ratios), session-reset VWAP, volume expansion, and derivatives buildup without relying on future candle information.
+
+#### Phase 3 — Parallel Scenario Engines (S01–S15)
+- **Objectives**: Replace the single sequential evaluation path with 15 independent, parallel scenario evaluators:
+  - **S01 — Bullish Reversal**: Bearish exhaustion, lower-timeframe bullish structure shift, and reclamation.
+  - **S02 — Bearish Reversal**: Bullish exhaustion, lower-timeframe bearish structure shift, and rejection.
+  - **S03 — Bullish Continuation**: Bullish trend structure intact, higher low hold, and continuation impulse.
+  - **S04 — Bearish Continuation**: Bearish trend structure intact, lower high hold, and continuation impulse (evaluated independently without requiring a fresh liquidity sweep).
+  - **S05 — Range Rotation**: Clear range boundaries (`VAH/VAL` or `EQH/EQL`), mean reversion toward `POC`/midpoint.
+  - **S06 — Range Breakout**: Structural departure and acceptance above established resistance.
+  - **S07 — Range Breakdown**: Structural departure and acceptance below established support.
+  - **S08 — Failed Bullish Breakout**: Swift rejection back into range after breaking resistance (liquidity grab).
+  - **S09 — Failed Bearish Breakdown**: Swift reclaim back into range after breaking support.
+  - **S10 — Volatility Expansion**: ATR expansion and multi-bar momentum impulse.
+  - **S11 — Volatility Compression**: Narrowing candle ranges, inside days, and coiling volume.
+  - **S12 — Gap Continuation**: Session opening gap with strong directional follow-through.
+  - **S13 — Gap Reversal**: Session opening gap fading toward prior-day close.
+  - **S14 — Auction Failure**: Inability to auction beyond key levels with responsive activity returning inside profile.
+  - **S15 — No Clear Scenario**: Market in ambiguous or indeterminate conditions.
+- **Core Principle**: Each scenario defines its own required evidence, optional evidence, contradiction rules, and invalidation levels. Missing FVG or OI does not block range or continuation patterns.
+
+#### Phase 4 — Modular P1–P6 Evidence Framework
+- **Objectives**: Transform P1–P6 into reusable, independent evidence modules rather than gating checkpoints:
+  - **P1: Structure & Liquidity**: Swings (`HH/HL/LH/LL`), `BOS`, `CHoCH`, liquidity sweeps (`BSL/SSL`), `EQH/EQL`.
+  - **P2: Displacement & Momentum**: Range expansion relative to adaptive ATR, relative volume, follow-through.
+  - **P3: Zones & Price Reaction**: Fair Value Gaps (`FVG`), Order Blocks (`OB`), mitigation, and retest zones.
+  - **P4: Higher-Timeframe Context**: Multi-timeframe trend alignment (`1m` to `1W`) and cross-timeframe harmony.
+  - **P5: Derivatives & Microstructure**: Futures Open Interest buildup regimes, Options PCR, Greeks, L2 depth imbalance, and CVD proxy.
+  - **P6: Data Integrity & Session Context**: Feed freshness, session phase (`OPENING_DRIVE`, `MID_SESSION`, `EXPIRY_HOURS`), and risk bounds.
+- **Output Structure**: Every module outputs `status`, `value`, `source`, `timestamp`, `timeframe`, `methodology`, `confidence`, and `applicable_scenarios`.
+
+#### Phase 5 — Blocker Architecture Replacement
+- **Objectives**: Categorize analytical constraints into three distinct, non-lethal scopes:
+  1. **`DATA_INTEGRITY_BLOCK`**: Blocks only the specific analysis dependent on invalid, corrupted, or stale data.
+  2. **`SCENARIO_PREREQUISITE_FAILURE`**: Rejects only the specific scenario whose explicit prerequisites failed.
+  3. **`EVIDENCE_WARNING`**: Records missing optional evidence, analytical divergence, or opposing setups without blocking candidates.
+- **Core Principle**: Ordinary analytical disagreement never produces a global system lock.
+
+#### Phase 6 — Scenario Ranking & Decision Engine
+- **Objectives**: Jointly evaluate all parallel scenario outputs and rank them by evidence quality, structural clarity, displacement, and historical validity.
+- **Decision States**:
+  - `CONFIRMED_AS_RESEARCH`: Rigorous scenario requirements met with multi-factor confluence.
+  - `CANDIDATE`: Strong potential setup awaiting final confirmation trigger.
+  - `WATCH`: Developing setup under observation.
+  - `CONFLICTED`: Competing bullish and bearish scenarios both exhibit credible evidence.
+  - `INVALIDATED`: Structural invalidation level breached.
+  - `EXPIRED`: Horizon bars elapsed without confirmation.
+  - `DATA_WARNING`: Relevant data feeds degraded or missing.
+  - `BLOCKED`: Hard prerequisites failed for the specific scenario.
+  - `NO_VALID_SIGNAL`: Insufficient evidence to justify a directional stance.
+- **Dual-Directional Transparency**: When opposing setups emerge, both are preserved and displayed alongside their respective invalidation levels instead of forcing an artificial choice.
+
+#### Phase 7 — Adaptive Threshold Calibration & Walk-Forward Validation
+- **Objectives**: Replace arbitrary hardcoded thresholds with dynamic threshold profiles scaled by:
+  - Instrument (`BANKNIFTY` vs `NIFTY` vs Equity).
+  - Timeframe (`1m`, `5m`, `15m`, `1h`, `1D`).
+  - Volatility Regime (`LOW`, `NORMAL`, `HIGH`, `EXPANSION`).
+  - Session Phase (`OPENING`, `MID_SESSION`, `CLOSING`).
+- **Validation Guard**: Calibrations require walk-forward out-of-sample testing with a strict small-sample guard (`n < 10` samples retains production defaults to prevent overfitting).
+
+#### Phase 8 — Standardized Signal Output Contract
+- **Objectives**: Ensure every research signal contains an audit-grade metadata payload:
+  - `signal_id`, `instrument`, `asset_class`, `timeframe`, `detected_regime`, `scenario_id`, `direction`, `status`.
+  - `evidence_score` & calibrated probability (Wilson 95% CI).
+  - `source_data_quality` metadata.
+  - `confirmed_evidence`, `missing_evidence`, and `contradictory_evidence`.
+  - `entry_reference_price` (next-bar open reference) vs `simulated_fill_price` (incorporating slippage and spread).
+  - `invalidation_reference`, `target_reference_levels`, and `scenario_expiry`.
+  - Research disclaimers distinguishing chart reference prices from executable orders.
+
+#### Phase 9 — Deterministic Historical Replay & OOS Metrics
+- **Objectives**: Causal chronological backtesting without future information leakage:
+  - Three-way chronological split: **Train (50%)**, **Validation (25%)**, and **Test (25%)**.
+  - Stress testing across trending, range-bound, gap, reversal, and high-volatility sessions.
+  - Resiliency verification against missing OI, Greeks, depth, and FVG.
+  - Reporting granular out-of-sample metrics per scenario and per regime (win rate, expectancy, drawdown, false-positive rate).
+
+#### Phase 10 — Dashboard & Explanatory Cockpit
+- **Objectives**: Institutional UI in `src/dashboard.html` surfacing the complete adaptive decision tree:
+  - **System Overview Hero Cockpit**: Real-time Scoped Data Contract status strip (`AVAILABLE`, `STALE`, `UNKNOWN`), active market regime, and top parallel scenarios (S01–S15).
+  - **Competing Scenarios View**: Transparent display of both primary signals and conflicting counter-scenarios.
+  - **Walk-Forward Calibration Panel**: Interactive on-demand threshold tuning (`/thresholds/calibrate`).
+  - **Integration & Safety Guard Matrix**: Live status of SmartAPI REST, Mode 3 WebSocket, SQLite WAL, and read-only safety enforcements.
+
+#### Phase 11 — Implementation Safety & Acceptance Verification
+- **Objectives**: Comprehensive verification ensuring code integrity, strict read-only guarantees, and regression avoidance:
+  - Execution of all 39 automated test suites (`tests/blueprint.test.ts`, `tests/adaptive_engine.test.ts`, `tests/scenario_coverage.test.ts`).
+  - TypeScript strict compilation and linting verification.
+  - Enforced read-only safety guard: zero broker order placement or live execution routes.
