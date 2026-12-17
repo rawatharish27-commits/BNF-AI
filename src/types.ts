@@ -469,6 +469,8 @@ export interface CompiledDecision {
   };
   signal_eligibility?: SignalEligibilityStatus;
   eligibility_reasons?: string[];
+  expiry_day_gamma_warning?: string | null;
+  correlated_exposure_warnings?: string[];
   rationale: string;
   telegram_eligible: boolean;
   adaptive_decision?: AdaptiveDecisionReport;
@@ -759,6 +761,7 @@ export interface PaperSimulationSplitSummary {
   split_status?: "OK" | "NO_SAMPLE";
   expectancy_pts: number | null;
   win_rate_pct: number | null;
+  profit_factor?: number | null;
   max_drawdown_pts: number | null;
 }
 
@@ -837,6 +840,7 @@ export interface PaperSimulationReport {
     lot_size: number | null;
     future_price_leakage_removed: true;
     avg_cost_points_per_trade: number;
+    estimated_inr_per_lot?: number | null;
   };
   splits: {
     train: PaperSimulationSplitSummary;
@@ -845,6 +849,8 @@ export interface PaperSimulationReport {
   };
   sample_size: number;
   expectancy_pts: number;
+  win_rate_pct?: number | null;
+  profit_factor?: number | null;
   false_positives: number;
   max_drawdown_pts: number;
   calibration_status: "CALIBRATED" | "UNKNOWN";
@@ -870,7 +876,10 @@ export interface PaperSimulationReport {
   };
   quarantined_bars_count?: number;
   quarantine_reasons?: Record<string, number>;
+  out_of_order_bars_detected?: number;
+  gap_candles_detected?: number;
   rejected_snapshots_count?: number;
+  unsorted_snapshots_reordered?: number;
   snapshot_rejections?: Record<string, number>;
   embargo_excluded_signals?: number;
   gap_events_count?: number;

@@ -2,7 +2,7 @@
   "schema_version": "1.0.0",
   "source": "SYNTHETIC_BENCHMARK",
   "note": "Portable inbuilt BNF-AI market-condition library across Scenarios A-J & Core Families. Never presented as live exchange data.",
-  "generated_at": "2026-12-17T14:37:43.325Z",
+  "generated_at": "2026-12-17T17:01:16.050Z",
   "conditions": [
     {
       "condition_id": "COND_A01_BULL_TREND",
@@ -1223,14 +1223,14 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-17T14:37:43.313Z",
+      "created_at": "2026-12-17T17:01:16.036Z",
       "evaluation": {
         "swings_count": 0,
         "sweeps_count": 45,
         "breaks_count": 8,
         "zones_count": 35,
-        "paper_trades": 3,
-        "paper_expectancy_pts": -85.2,
+        "paper_trades": 4,
+        "paper_expectancy_pts": -85.42,
         "last_break": "BULLISH_BOS @ 53554",
         "last_sweep": "BEARISH (RECLAIM_OR_REJECTION) @ 53706"
       }
@@ -2454,14 +2454,14 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-17T14:37:43.313Z",
+      "created_at": "2026-12-17T17:01:16.036Z",
       "evaluation": {
         "swings_count": 0,
         "sweeps_count": 44,
         "breaks_count": 8,
         "zones_count": 34,
-        "paper_trades": 3,
-        "paper_expectancy_pts": -89.25,
+        "paper_trades": 4,
+        "paper_expectancy_pts": -89.52,
         "last_break": "BEARISH_BOS @ 51436",
         "last_sweep": "BULLISH (RECLAIM_OR_REJECTION) @ 51274"
       }
@@ -3686,7 +3686,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-17T14:37:43.313Z",
+      "created_at": "2026-12-17T17:01:16.036Z",
       "evaluation": {
         "swings_count": 1,
         "sweeps_count": 42,
@@ -4918,7 +4918,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-17T14:37:43.313Z",
+      "created_at": "2026-12-17T17:01:16.036Z",
       "evaluation": {
         "swings_count": 1,
         "sweeps_count": 46,
@@ -6149,7 +6149,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-17T14:37:43.313Z",
+      "created_at": "2026-12-17T17:01:16.036Z",
       "evaluation": {
         "swings_count": 2,
         "sweeps_count": 45,
@@ -7380,14 +7380,14 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-17T14:37:43.313Z",
+      "created_at": "2026-12-17T17:01:16.036Z",
       "evaluation": {
         "swings_count": 2,
         "sweeps_count": 45,
         "breaks_count": 1,
         "zones_count": 2,
-        "paper_trades": 2,
-        "paper_expectancy_pts": 9.52,
+        "paper_trades": 1,
+        "paper_expectancy_pts": 69.25,
         "last_break": "BEARISH_CHOCH @ 51908",
         "last_sweep": "BULLISH (RECLAIM_OR_REJECTION) @ 51186"
       }
@@ -8611,7 +8611,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-17T14:37:43.313Z",
+      "created_at": "2026-12-17T17:01:16.036Z",
       "evaluation": {
         "swings_count": 0,
         "sweeps_count": 52,
@@ -9841,7 +9841,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-17T14:37:43.313Z",
+      "created_at": "2026-12-17T17:01:16.036Z",
       "evaluation": {
         "swings_count": 0,
         "sweeps_count": 51,
@@ -11073,7 +11073,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-17T14:37:43.313Z",
+      "created_at": "2026-12-17T17:01:16.036Z",
       "evaluation": {
         "swings_count": 0,
         "sweeps_count": 4,
@@ -12304,7 +12304,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-17T14:37:43.313Z",
+      "created_at": "2026-12-17T17:01:16.036Z",
       "evaluation": {
         "swings_count": 1,
         "sweeps_count": 41,
@@ -13535,7 +13535,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-17T14:37:43.313Z",
+      "created_at": "2026-12-17T17:01:16.036Z",
       "evaluation": {
         "swings_count": 0,
         "sweeps_count": 43,
@@ -14767,7 +14767,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-17T14:37:43.313Z",
+      "created_at": "2026-12-17T17:01:16.036Z",
       "evaluation": {
         "swings_count": 0,
         "sweeps_count": 54,
@@ -15998,7 +15998,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-17T14:37:43.313Z",
+      "created_at": "2026-12-17T17:01:16.036Z",
       "evaluation": {
         "swings_count": 0,
         "sweeps_count": 34,
@@ -17229,7 +17229,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-17T14:37:43.313Z",
+      "created_at": "2026-12-17T17:01:16.036Z",
       "evaluation": {
         "swings_count": 0,
         "sweeps_count": 62,
@@ -18461,7 +18461,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-17T14:37:43.313Z",
+      "created_at": "2026-12-17T17:01:16.036Z",
       "evaluation": {
         "swings_count": 0,
         "sweeps_count": 56,

@@ -39,6 +39,8 @@ export class ResearchDatabase {
   private db: DatabaseSync | null = null;
   private initError: string | null = null;
   private lastError: string | null = null;
+  private lastErrorAt: string | null = null;
+  private writeErrorCount = 0;
   readonly dbPath: string;
 
   constructor(customPath?: string) {
@@ -46,8 +48,24 @@ export class ResearchDatabase {
     this.connect();
   }
 
+  private recordDbError(op: string, err: unknown): void {
+    const raw = err instanceof Error ? err.message : String(err);
+    const safeMsg = raw.replace(/(token|key|secret|pin|password)=([^\s&]+)/gi, "$1=[REDACTED]");
+    this.writeErrorCount += 1;
+    this.lastError = `${op}:${safeMsg}`;
+    this.lastErrorAt = new Date().toISOString();
+  }
+
   getLastError(): string | null {
     return this.lastError || this.initError;
+  }
+
+  getErrorStats(): { write_error_count: number; last_error: string | null; last_error_at: string | null } {
+    return {
+      write_error_count: this.writeErrorCount,
+      last_error: this.lastError || this.initError,
+      last_error_at: this.lastErrorAt,
+    };
   }
 
   private connect(): void {
@@ -584,6 +602,8 @@ export class ResearchDatabase {
     path: string;
     error?: string;
     last_error?: string | null;
+    last_error_at?: string | null;
+    write_error_count?: number;
     counts?: Record<string, number>;
   } {
     if (!this.db) {
@@ -596,6 +616,8 @@ export class ResearchDatabase {
         path: this.dbPath,
         error: this.initError || "Database unavailable",
         last_error: this.lastError,
+        last_error_at: this.lastErrorAt,
+        write_error_count: this.writeErrorCount,
       };
     }
     try {
@@ -611,6 +633,8 @@ export class ResearchDatabase {
         engine: "sqlite",
         path: this.dbPath,
         last_error: this.lastError,
+        last_error_at: this.lastErrorAt,
+        write_error_count: this.writeErrorCount,
         counts: {
           raw_events: countOf("raw_events"),
           history_candles: countOf("history_candles"),
@@ -642,12 +666,15 @@ export class ResearchDatabase {
         },
       };
     } catch (err) {
-      this.lastError = err instanceof Error ? err.message : String(err);
+      const pingErr = err instanceof Error ? err.message : String(err);
       return {
         connected: false,
         engine: "sqlite",
         path: this.dbPath,
-        error: this.lastError,
+        error: pingErr,
+        last_error: this.lastError ?? pingErr,
+        last_error_at: this.lastErrorAt,
+        write_error_count: this.writeErrorCount,
       };
     }
   }
@@ -662,8 +689,8 @@ export class ResearchDatabase {
            ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
         )
         .run(key, JSON.stringify(value), new Date().toISOString());
-    } catch {
-      // non-fatal
+    } catch (err) {
+      this.recordDbError("setKv", err);
     }
   }
 
@@ -743,8 +770,8 @@ export class ResearchDatabase {
         this.db.exec("ROLLBACK");
         throw err;
       }
-    } catch {
-      // ignore non-fatal DB errors
+    } catch (err) {
+      this.recordDbError("insertRawEvents", err);
     }
   }
 
@@ -844,8 +871,8 @@ export class ResearchDatabase {
       if (instrument === "BANKNIFTY-SPOT" && interval === "FIVE_MINUTE") {
         this.setKv("history_meta", { instrument, interval, source, fetched_at: fetchedAt });
       }
-    } catch {
-      // ignore non-fatal DB errors
+    } catch (err) {
+      this.recordDbError("saveHistoryCandles", err);
     }
   }
 
@@ -1000,8 +1027,8 @@ export class ResearchDatabase {
         this.db.exec("ROLLBACK");
         throw err;
       }
-    } catch {
-      // ignore non-fatal DB errors
+    } catch (err) {
+      this.recordDbError("insertResearchEvents", err);
     }
   }
 
@@ -1051,8 +1078,8 @@ export class ResearchDatabase {
         this.db.exec("ROLLBACK");
         throw err;
       }
-    } catch {
-      // ignore non-fatal DB errors
+    } catch (err) {
+      this.recordDbError("insertDepthEvents", err);
     }
   }
 
@@ -1148,8 +1175,8 @@ export class ResearchDatabase {
           sig.telegram_status ? String(sig.telegram_status) : null,
           sig.rationale ? String(sig.rationale) : null
         );
-    } catch {
-      // ignore
+    } catch (err) {
+      this.recordDbError("saveActiveSignal", err);
     }
   }
 
@@ -1157,8 +1184,8 @@ export class ResearchDatabase {
     if (!this.db) return;
     try {
       this.db.prepare("DELETE FROM active_signals WHERE signal_id = ?").run(signalId);
-    } catch {
-      // ignore
+    } catch (err) {
+      this.recordDbError("deleteActiveSignal", err);
     }
   }
 
@@ -1235,8 +1262,8 @@ export class ResearchDatabase {
       this.db
         .prepare("INSERT INTO config_versions (version, config_hash, recorded_at) VALUES (?, ?, ?)")
         .run(version, configHash, new Date().toISOString());
-    } catch {
-      // ignore
+    } catch (err) {
+      this.recordDbError("saveConfigVersion", err);
     }
   }
 
@@ -1281,8 +1308,8 @@ export class ResearchDatabase {
         this.db.exec("ROLLBACK");
         throw err;
       }
-    } catch {
-      // non-fatal
+    } catch (err) {
+      this.recordDbError("appendLifecycleTransitions", err);
     }
     return inserted;
   }
@@ -1344,8 +1371,8 @@ export class ResearchDatabase {
         this.db.exec("ROLLBACK");
         throw err;
       }
-    } catch {
-      // non-fatal
+    } catch (err) {
+      this.recordDbError("saveScenarioCases", err);
     }
   }
 
@@ -1502,8 +1529,8 @@ export class ResearchDatabase {
         this.db.exec("ROLLBACK");
         throw err;
       }
-    } catch {
-      // non-fatal
+    } catch (err) {
+      this.recordDbError("saveOutcomeAttributions", err);
     }
   }
 
@@ -1589,7 +1616,7 @@ export class ResearchDatabase {
     return { ok: true, ...manifest };
   }
 
-  restoreBackup(backupPath: string): {
+  restoreBackup(backupPath: string, allowedRootDir?: string): {
     ok: boolean;
     restored_from: string;
     preserved_copy: string;
@@ -1599,8 +1626,15 @@ export class ResearchDatabase {
     if (!fs.existsSync(resolved)) {
       throw new Error(`Backup file not found: ${resolved}`);
     }
+    const realResolved = fs.realpathSync(resolved);
+    if (allowedRootDir) {
+      const realRoot = fs.realpathSync(path.resolve(allowedRootDir));
+      if (!realResolved.startsWith(realRoot + path.sep) && realResolved !== realRoot) {
+        throw new Error("Restore backup target resolves outside allowed backup directory.");
+      }
+    }
     // Validate backup SQLite integrity before replacing current database
-    const probe = new DatabaseSync(resolved, { open: true, readOnly: true });
+    const probe = new DatabaseSync(realResolved, { open: true, readOnly: true });
     let probeCheck = "unknown";
     try {
       const row = probe.prepare("PRAGMA integrity_check").get() as { integrity_check?: string } | undefined;
@@ -1624,7 +1658,7 @@ export class ResearchDatabase {
     if (fs.existsSync(this.dbPath)) {
       fs.copyFileSync(this.dbPath, preserved);
     }
-    fs.copyFileSync(resolved, this.dbPath);
+    fs.copyFileSync(realResolved, this.dbPath);
     this.connect();
     const check = this.integrityCheck();
     if (!check.ok) {
@@ -1632,7 +1666,7 @@ export class ResearchDatabase {
     }
     return {
       ok: true,
-      restored_from: resolved,
+      restored_from: realResolved,
       preserved_copy: preserved,
       integrity: check.result,
     };
@@ -1659,8 +1693,8 @@ export class ResearchDatabase {
         this.db.exec("ROLLBACK");
         throw err;
       }
-    } catch {
-      // non-fatal
+    } catch (err) {
+      this.recordDbError("insertQuarantinedRecords", err);
     }
   }
 
@@ -1718,8 +1752,8 @@ export class ResearchDatabase {
       this.db.exec(
         "DELETE FROM alert_ledger WHERE rowid NOT IN (SELECT rowid FROM alert_ledger ORDER BY rowid DESC LIMIT 2000)"
       );
-    } catch {
-      // non-fatal
+    } catch (err) {
+      this.recordDbError("recordAlertAttempt", err);
     }
   }
 
@@ -1796,7 +1830,8 @@ export class ResearchDatabase {
         }
         throw err;
       }
-    } catch {
+    } catch (err) {
+      this.recordDbError("reserveAlertDispatch", err);
       return { reserved: true };
     }
   }
@@ -1887,8 +1922,8 @@ export class ResearchDatabase {
         this.db.exec("ROLLBACK");
         throw err;
       }
-    } catch {
-      // non-fatal
+    } catch (err) {
+      this.recordDbError("saveRegimeTransitions", err);
     }
   }
 
@@ -1944,8 +1979,8 @@ export class ResearchDatabase {
         this.db.exec("ROLLBACK");
         throw err;
       }
-    } catch {
-      // non-fatal
+    } catch (err) {
+      this.recordDbError("saveBarRevisions", err);
     }
   }
 
@@ -2013,8 +2048,8 @@ export class ResearchDatabase {
         this.db.exec("ROLLBACK");
         throw err;
       }
-    } catch {
-      // non-fatal
+    } catch (err) {
+      this.recordDbError("saveProvisionalDiscoveries", err);
     }
   }
 
@@ -2039,7 +2074,8 @@ export class ResearchDatabase {
         .run(reviewStatus, nextNote, candidateId);
       const updated = this.loadProvisionalDiscoveries(250).find((c) => c.candidate_id === candidateId) || null;
       return updated;
-    } catch {
+    } catch (err) {
+      this.recordDbError("updateProvisionalReviewStatus", err);
       return null;
     }
   }
@@ -2104,8 +2140,8 @@ export class ResearchDatabase {
       this.db.exec(
         "DELETE FROM backtest_runs WHERE rowid NOT IN (SELECT rowid FROM backtest_runs ORDER BY created_at DESC LIMIT 300)"
       );
-    } catch {
-      // non-fatal
+    } catch (err) {
+      this.recordDbError("saveBacktestRun", err);
     }
   }
 
@@ -2158,7 +2194,8 @@ export class ResearchDatabase {
         throw err;
       }
       return count;
-    } catch {
+    } catch (err) {
+      this.recordDbError("saveMarketConditions", err);
       return 0;
     }
   }
@@ -2245,8 +2282,8 @@ export class ResearchDatabase {
       this.db.exec(
         "DELETE FROM audit_logs WHERE rowid NOT IN (SELECT rowid FROM audit_logs ORDER BY rowid DESC LIMIT 2000)"
       );
-    } catch {
-      // non-fatal
+    } catch (err) {
+      this.recordDbError("appendAuditLog", err);
     }
   }
 
@@ -2398,7 +2435,8 @@ export class ResearchDatabase {
         throw err;
       }
       return count;
-    } catch {
+    } catch (err) {
+      this.recordDbError("saveUniverseMembers", err);
       return 0;
     }
   }
@@ -2458,7 +2496,8 @@ export class ResearchDatabase {
         throw err;
       }
       return count;
-    } catch {
+    } catch (err) {
+      this.recordDbError("saveMcxContracts", err);
       return 0;
     }
   }
@@ -2497,8 +2536,8 @@ export class ResearchDatabase {
       this.db.exec(
         "DELETE FROM tick_quality_ledger WHERE rowid NOT IN (SELECT rowid FROM tick_quality_ledger ORDER BY rowid DESC LIMIT 2000)"
       );
-    } catch {
-      // non-fatal
+    } catch (err) {
+      this.recordDbError("recordTickRejection", err);
     }
   }
 
@@ -2585,8 +2624,8 @@ export class ResearchDatabase {
       this.db.exec(
         "DELETE FROM raw_tick_audit WHERE rowid NOT IN (SELECT rowid FROM raw_tick_audit ORDER BY rowid DESC LIMIT 5000)"
       );
-    } catch {
-      // non-fatal
+    } catch (err) {
+      this.recordDbError("recordRawTickAudit", err);
     }
   }
 
@@ -2619,7 +2658,8 @@ export class ResearchDatabase {
         throw err;
       }
       return count;
-    } catch {
+    } catch (err) {
+      this.recordDbError("saveNifty500MembershipHistory", err);
       return 0;
     }
   }
@@ -2672,7 +2712,8 @@ export class ResearchDatabase {
         throw err;
       }
       return count;
-    } catch {
+    } catch (err) {
+      this.recordDbError("saveSectorIndexWeights", err);
       return 0;
     }
   }
@@ -2724,7 +2765,8 @@ export class ResearchDatabase {
         throw err;
       }
       return count;
-    } catch {
+    } catch (err) {
+      this.recordDbError("saveCommoditySessionMetadata", err);
       return 0;
     }
   }
@@ -2772,8 +2814,8 @@ export class ResearchDatabase {
       this.db.exec(
         "DELETE FROM subscription_coverage WHERE rowid NOT IN (SELECT rowid FROM subscription_coverage ORDER BY rowid DESC LIMIT 200)"
       );
-    } catch {
-      // non-fatal
+    } catch (err) {
+      this.recordDbError("saveSubscriptionCoverage", err);
     }
   }
 
@@ -2816,8 +2858,8 @@ export class ResearchDatabase {
       this.db.exec(
         "DELETE FROM cross_asset_sync_audit WHERE rowid NOT IN (SELECT rowid FROM cross_asset_sync_audit ORDER BY rowid DESC LIMIT 500)"
       );
-    } catch {
-      // non-fatal
+    } catch (err) {
+      this.recordDbError("saveCrossAssetSyncAudit", err);
     }
   }
 
@@ -2865,7 +2907,8 @@ export class ResearchDatabase {
         throw err;
       }
       return count;
-    } catch {
+    } catch (err) {
+      this.recordDbError("saveFeedEntitlementStatuses", err);
       return 0;
     }
   }
@@ -2943,7 +2986,8 @@ export class ResearchDatabase {
         throw err;
       }
       return count;
-    } catch {
+    } catch (err) {
+      this.recordDbError("saveEngineExecutionLedger", err);
       return 0;
     }
   }
@@ -3026,8 +3070,8 @@ export class ResearchDatabase {
       this.db.exec(
         "DELETE FROM telegram_regression_ledger WHERE rowid NOT IN (SELECT rowid FROM telegram_regression_ledger ORDER BY rowid DESC LIMIT 500)"
       );
-    } catch {
-      // non-fatal
+    } catch (err) {
+      this.recordDbError("recordTelegramRegression", err);
     }
   }
 

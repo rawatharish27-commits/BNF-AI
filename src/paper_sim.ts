@@ -75,29 +75,67 @@ export function validateSingleOhlcvBar(b: RawRow): string | null {
   if (b.volume != null && (!Number.isFinite(b.volume) || b.volume < 0)) {
     return "INVALID_VOLUME";
   }
+  if (b.oi != null && (!Number.isFinite(b.oi) || b.oi < 0)) {
+    return "INVALID_OI";
+  }
   return null;
 }
 
-export function sanitizePaperBars(bars: RawRow[]): {
+export function sanitizePaperBars(
+  bars: RawRow[],
+  opts?: { expected_instrument?: string }
+): {
   validBars: RawRow[];
   quarantinedCount: number;
   reasons: Record<string, number>;
+  outOfOrderBars: number;
+  gapCandlesCount: number;
 } {
   const reasons: Record<string, number> = {};
   const accepted: RawRow[] = [];
   let quarantinedCount = 0;
+  let outOfOrderBars = 0;
   const addReason = (r: string) => {
     quarantinedCount++;
     reasons[r] = (reasons[r] || 0) + 1;
   };
 
+  let baselineInst = opts?.expected_instrument || null;
+  if (!baselineInst) {
+    const instCounts = new Map<string, number>();
+    for (const b of bars) {
+      if (typeof b?.instrument === "string" && b.instrument.trim()) {
+        const key = b.instrument.trim();
+        instCounts.set(key, (instCounts.get(key) || 0) + 1);
+      }
+    }
+    let bestCount = 0;
+    for (const [k, cnt] of instCounts.entries()) {
+      if (cnt > bestCount) {
+        bestCount = cnt;
+        baselineInst = k;
+      }
+    }
+  }
+
+  let prevInputMs = -Infinity;
   for (const b of bars) {
     const err = validateSingleOhlcvBar(b);
     if (err) {
       addReason(err);
-    } else {
-      accepted.push(b);
+      continue;
     }
+    if (baselineInst && typeof b.instrument === "string" && b.instrument.trim() && b.instrument.trim() !== baselineInst) {
+      addReason("MIXED_INSTRUMENT");
+      continue;
+    }
+    const ms = Date.parse(b.timestamp);
+    if (ms < prevInputMs) {
+      outOfOrderBars++;
+    } else {
+      prevInputMs = ms;
+    }
+    accepted.push(b);
   }
 
   accepted.sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
@@ -114,25 +152,51 @@ export function sanitizePaperBars(bars: RawRow[]): {
     deduped.push(b);
   }
 
-  return { validBars: deduped, quarantinedCount, reasons };
+  const deltas: number[] = [];
+  for (let i = 1; i < deduped.length; i++) {
+    const d = Date.parse(deduped[i].timestamp) - Date.parse(deduped[i - 1].timestamp);
+    if (d > 0) deltas.push(d);
+  }
+  let gapCandlesCount = 0;
+  if (deltas.length >= 3) {
+    const sortedDeltas = deltas.slice().sort((a, b) => a - b);
+    const medianDt = sortedDeltas[Math.floor(sortedDeltas.length / 2)];
+    if (medianDt > 0) {
+      for (const d of deltas) {
+        if (d > medianDt * 1.8) {
+          gapCandlesCount++;
+        }
+      }
+    }
+  }
+
+  return { validBars: deduped, quarantinedCount, reasons, outOfOrderBars, gapCandlesCount };
 }
 
-function resolveCausalTradeCosts(entryPrice: number, opts: PaperSimOptions): {
+function resolveCausalTradeCosts(
+  entryPrice: number,
+  opts: PaperSimOptions,
+  localAtr?: number
+): {
   spread: number;
   feePts: number;
   slippage: number;
 } {
   const px = Number.isFinite(entryPrice) && entryPrice > 0 ? entryPrice : 10000;
   const isLowNominal = px < 10000;
+  const volRatio = localAtr && px > 0 ? localAtr / px : 0;
+  const volMult = volRatio > 0.01 ? 1.2 : 1.0;
+  const expiryMult = String(opts.expiry_context || "").includes("EXPIRY_DAY") ? 1.15 : 1.0;
+  const envMult = opts.spread_points != null ? 1.0 : volMult * expiryMult;
   const spread =
     opts.spread_points ??
-    (isLowNominal ? Math.max(0.2, round2(px * 0.0004)) : opts.underlying === "BANKNIFTY" ? 2.5 : 1.0);
+    round2((isLowNominal ? Math.max(0.2, px * 0.0004) : opts.underlying === "BANKNIFTY" ? 2.5 : 1.0) * envMult);
   const feePts =
     opts.fee_points_roundtrip ??
     (isLowNominal ? Math.max(0.4, round2(px * 0.0006)) : opts.underlying === "BANKNIFTY" ? 3.5 : 1.5);
   const slippage =
     opts.slippage_points ??
-    (isLowNominal ? Math.max(0.15, round2(px * 0.0003)) : opts.underlying === "BANKNIFTY" ? 2.0 : 1.0);
+    round2((isLowNominal ? Math.max(0.15, px * 0.0003) : opts.underlying === "BANKNIFTY" ? 2.0 : 1.0) * envMult);
   return { spread, feePts, slippage };
 }
 
@@ -297,11 +361,15 @@ function summarizeSplit(trades: PaperSimulationTrade[]): PaperSimulationSplitSum
       split_status: "NO_SAMPLE",
       expectancy_pts: null,
       win_rate_pct: null,
+      profit_factor: null,
       max_drawdown_pts: null,
     };
   }
   const wins = trades.filter((t) => t.net_points > 0).length;
   const totalNet = trades.reduce((a, t) => a + t.net_points, 0);
+  const grossProfit = trades.filter((t) => t.net_points > 0).reduce((a, t) => a + t.net_points, 0);
+  const grossLoss = trades.filter((t) => t.net_points < 0).reduce((a, t) => a + Math.abs(t.net_points), 0);
+  const profitFactor = grossLoss > 0 ? round2(grossProfit / grossLoss) : null;
   let eq = 0;
   let peak = 0;
   let maxDd = 0;
@@ -316,6 +384,7 @@ function summarizeSplit(trades: PaperSimulationTrade[]): PaperSimulationSplitSum
     split_status: "OK",
     expectancy_pts: round2(totalNet / trades.length),
     win_rate_pct: round2((wins / trades.length) * 100),
+    profit_factor: profitFactor,
     max_drawdown_pts: round2(maxDd),
   };
 }
@@ -462,7 +531,13 @@ export function runChronologicalPaperSimulation(
   bars: RawRow[],
   opts: PaperSimOptions
 ): PaperSimulationReport {
-  const { validBars: sorted, quarantinedCount, reasons: quarantineReasons } = sanitizePaperBars(bars);
+  const {
+    validBars: sorted,
+    quarantinedCount,
+    reasons: quarantineReasons,
+    outOfOrderBars,
+    gapCandlesCount,
+  } = sanitizePaperBars(bars);
 
   const variant: ResearchExecutionVariant = opts.variant || "CLOSE_CONFIRMATION";
   const latencyBars = Math.max(1, opts.latency_bars ?? 1);
@@ -582,7 +657,7 @@ export function runChronologicalPaperSimulation(
     }
 
     // Strictly causal entry-time cost scaling (never peeks at series final bar)
-    const { spread, feePts, slippage } = resolveCausalTradeCosts(rawFill, opts);
+    const { spread, feePts, slippage } = resolveCausalTradeCosts(rawFill, opts, atr);
     const halfSpread = spread / 2;
     const simFill = round2(
       direction === "BULLISH" ? rawFill + halfSpread + slippage : rawFill - halfSpread - slippage
@@ -752,6 +827,7 @@ export function runChronologicalPaperSimulation(
       lot_size: opts.lot_size ?? null,
       future_price_leakage_removed: true,
       avg_cost_points_per_trade: avgCostPts,
+      estimated_inr_per_lot: opts.lot_size && opts.lot_size > 0 ? round2(avgCostPts * opts.lot_size) : null,
     },
     splits: {
       train: trainSplit,
@@ -760,6 +836,8 @@ export function runChronologicalPaperSimulation(
     },
     sample_size: trades.length,
     expectancy_pts: allSummary.expectancy_pts ?? 0,
+    win_rate_pct: allSummary.win_rate_pct,
+    profit_factor: allSummary.profit_factor,
     false_positives: invalidated,
     max_drawdown_pts: allSummary.max_drawdown_pts ?? 0,
     calibration_status: calTier.calibration_status,
@@ -785,6 +863,8 @@ export function runChronologicalPaperSimulation(
     },
     quarantined_bars_count: quarantinedCount,
     quarantine_reasons: quarantineReasons,
+    out_of_order_bars_detected: outOfOrderBars,
+    gap_candles_detected: gapCandlesCount,
     embargo_excluded_signals: embargoExcludedSignals,
     gap_events_count: gapEventsCount,
     ambiguous_bars_count: ambiguousBarsCount,
@@ -806,6 +886,7 @@ export interface AdaptiveSimSnapshotInput {
   index: number;
   timestamp: string;
   instrument?: string;
+  timeframe?: TimeframeKey;
   atr20: number;
   overall_status: string;
   top_scenario_id: AdaptiveScenarioId | null;
@@ -834,12 +915,33 @@ export function runAdaptiveSignalsPaperSimulation(params: {
   const barErrorByIndex: Array<string | null> = new Array(sortedBars.length).fill(null);
   const quarantineReasons: Record<string, number> = {};
   let quarantinedCount = 0;
+  let outOfOrderBars = 0;
   let prevBarMs = -Infinity;
+  const baseInstCounts = new Map<string, number>();
+  for (const b of sortedBars) {
+    if (typeof b?.instrument === "string" && b.instrument.trim()) {
+      const k = b.instrument.trim();
+      baseInstCounts.set(k, (baseInstCounts.get(k) || 0) + 1);
+    }
+  }
+  let dominantBarInst: string | null = null;
+  let dominantCount = 0;
+  for (const [k, cnt] of baseInstCounts.entries()) {
+    if (cnt > dominantCount) {
+      dominantCount = cnt;
+      dominantBarInst = k;
+    }
+  }
+
   for (let idx = 0; idx < sortedBars.length; idx++) {
     let err = validateSingleOhlcvBar(sortedBars[idx]);
+    if (!err && dominantBarInst && typeof sortedBars[idx].instrument === "string" && sortedBars[idx].instrument.trim() && sortedBars[idx].instrument.trim() !== dominantBarInst) {
+      err = "MIXED_INSTRUMENT";
+    }
     if (!err) {
       const ms = Date.parse(sortedBars[idx].timestamp);
       if (ms <= prevBarMs) {
+        if (ms < prevBarMs) outOfOrderBars++;
         err = ms === prevBarMs ? "DUPLICATE_TIMESTAMP" : "NON_MONOTONIC_TIMESTAMP";
       } else {
         prevBarMs = ms;
@@ -860,25 +962,26 @@ export function runAdaptiveSignalsPaperSimulation(params: {
   const trades: PaperSimulationTrade[] = [];
   const scenariosTradedSet = new Set<AdaptiveScenarioId>();
   const snapshotRejections: Record<string, number> = {};
+  let rejectedSnapshotsCount = 0;
   const rejectSnapshot = (reason: string) => {
     rejectedSnapshotsCount++;
     snapshotRejections[reason] = (snapshotRejections[reason] || 0) + 1;
   };
-  let rejectedSnapshotsCount = 0;
   let blockedBarsCount = 0;
   let gapEventsCount = 0;
   let ambiguousBarsCount = 0;
   let embargoExcludedSignals = 0;
   let signalsDetected = 0;
+  let unsortedSnapshotsReordered = 0;
   const coveredBarIndices = new Set<number>();
 
-  let cooldownUntil = 0;
-  let prevSnapIdx = -1;
+  // Validate, deduplicate, and chronologically sort snapshots before simulation
+  const validIndexedSnapshots: AdaptiveSimSnapshotInput[] = [];
   const seenSnapIndices = new Set<number>();
-
+  let prevRawIndex = -Infinity;
   for (const snap of signalSnapshots) {
     if (!Number.isInteger(snap.index) || snap.index < 0 || snap.index >= sortedBars.length) {
-      rejectSnapshot("OUT_OF_BOUNDS_INDEX");
+      rejectSnapshot(snap.index < 0 ? "NEGATIVE_SNAPSHOT_INDEX" : "OUT_OF_BOUNDS_INDEX");
       continue;
     }
     if (seenSnapIndices.has(snap.index)) {
@@ -886,23 +989,44 @@ export function runAdaptiveSignalsPaperSimulation(params: {
       continue;
     }
     seenSnapIndices.add(snap.index);
-    if (snap.index < prevSnapIdx) {
-      rejectSnapshot("NON_MONOTONIC_SNAPSHOT_INDEX");
-      continue;
+    if (snap.index < prevRawIndex) {
+      unsortedSnapshotsReordered++;
+    } else {
+      prevRawIndex = snap.index;
     }
-    prevSnapIdx = snap.index;
+    validIndexedSnapshots.push(snap);
+  }
+  validIndexedSnapshots.sort((a, b) => a.index - b.index);
 
+  let cooldownUntil = 0;
+  for (const snap of validIndexedSnapshots) {
     const curBar = sortedBars[snap.index];
     if (barErrorByIndex[snap.index]) {
       rejectSnapshot("QUARANTINED_SIGNAL_BAR");
       continue;
     }
-    if (snap.timestamp && curBar.timestamp !== snap.timestamp) {
-      rejectSnapshot("TIMESTAMP_MISMATCH");
-      continue;
+    if (snap.timestamp) {
+      const snapMs = Date.parse(snap.timestamp);
+      const barMs = Date.parse(curBar.timestamp);
+      if (!Number.isFinite(snapMs)) {
+        rejectSnapshot("INVALID_SNAPSHOT_TIMESTAMP");
+        continue;
+      }
+      if (Number.isFinite(barMs) && snapMs > barMs) {
+        rejectSnapshot("FUTURE_SNAPSHOT_TIMESTAMP");
+        continue;
+      }
+      if (curBar.timestamp !== snap.timestamp) {
+        rejectSnapshot("TIMESTAMP_MISMATCH");
+        continue;
+      }
     }
     if (snap.instrument && opts.instrument && snap.instrument !== opts.instrument) {
       rejectSnapshot("INSTRUMENT_MISMATCH");
+      continue;
+    }
+    if (snap.timeframe && opts.timeframe && snap.timeframe !== opts.timeframe) {
+      rejectSnapshot("TIMEFRAME_MISMATCH");
       continue;
     }
     if (!Number.isFinite(snap.atr20) || snap.atr20 <= 0) {
@@ -961,7 +1085,7 @@ export function runAdaptiveSignalsPaperSimulation(params: {
       continue;
     }
 
-    const { spread, feePts, slippage } = resolveCausalTradeCosts(rawFill, opts);
+    const { spread, feePts, slippage } = resolveCausalTradeCosts(rawFill, opts, snap.atr20);
     const halfSpread = spread / 2;
     const simFill = round2(dir === "BULLISH" ? rawFill + halfSpread + slippage : rawFill - halfSpread - slippage);
 
@@ -1107,6 +1231,7 @@ export function runAdaptiveSignalsPaperSimulation(params: {
       lot_size: opts.lot_size ?? null,
       future_price_leakage_removed: true,
       avg_cost_points_per_trade: avgCostPts,
+      estimated_inr_per_lot: opts.lot_size && opts.lot_size > 0 ? round2(avgCostPts * opts.lot_size) : null,
     },
     splits: {
       train: trainSplit,
@@ -1115,6 +1240,8 @@ export function runAdaptiveSignalsPaperSimulation(params: {
     },
     sample_size: trades.length,
     expectancy_pts: allSummary.expectancy_pts ?? 0,
+    win_rate_pct: allSummary.win_rate_pct,
+    profit_factor: allSummary.profit_factor,
     false_positives: invalidated,
     max_drawdown_pts: allSummary.max_drawdown_pts ?? 0,
     calibration_status: calTier.calibration_status,
@@ -1140,7 +1267,9 @@ export function runAdaptiveSignalsPaperSimulation(params: {
     },
     quarantined_bars_count: quarantinedCount,
     quarantine_reasons: quarantineReasons,
+    out_of_order_bars_detected: outOfOrderBars,
     rejected_snapshots_count: rejectedSnapshotsCount,
+    unsorted_snapshots_reordered: unsortedSnapshotsReordered,
     snapshot_rejections: snapshotRejections,
     embargo_excluded_signals: embargoExcludedSignals,
     gap_events_count: gapEventsCount,
@@ -1151,7 +1280,7 @@ export function runAdaptiveSignalsPaperSimulation(params: {
     blocked_bars_count: blockedBarsCount,
     limitations: [
       "Chronological S01-S15 adaptive signal paper simulation only — zero broker order execution.",
-      "Validates bar & snapshot integrity, rejects malformed/duplicate/out-of-order inputs, and enforces split embargo.",
+      "Validates bar & snapshot integrity, chronologically sorts valid snapshots, rejects malformed/duplicate/future/mismatched inputs, and enforces split embargo.",
     ],
   };
 }

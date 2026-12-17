@@ -1,0 +1,1232 @@
+तुम सही कह रहे हो। पिछला प्लान मुख्यतः code defects और correction phases पर केंद्रित था। वह **एक complete target-driven trading research system की engineering specification नहीं था।**
+
+BNF-AI को केवल 37 engines, 15 scenarios और एक decision compiler के रूप में नहीं देखना चाहिए। इसे एक पूरी प्रणाली के रूप में डिजाइन और validate करना होगा, जिसमें data acquisition से लेकर market-state estimation, opportunity discovery, decision-making, risk validation, simulation, learning, monitoring और failure recovery तक हर चरण एक-दूसरे से जुड़ा हो।
+
+इस बार मैं plan को सिर्फ bugs की सूची नहीं बनाऊँगा। इसमें तीन चीजें अलग रखूँगा:
+
+1. **System requirements:** BNF-AI को आखिर करना क्या है?
+2. **Engineering implementation:** हर काम किस module, data contract, service और process से होगा?
+3. **Acceptance evidence:** कैसे साबित होगा कि वह सही काम कर रहा है?
+
+एक महत्वपूर्ण सीमा भी रखूँगा: कोई system profitable या accurate होने का दावा केवल architecture या passing tests से नहीं कर सकता। उसे स्वतंत्र historical और out-of-sample evaluation से साबित करना होगा।
+
+## **1. इस बार source documents के अनुसार system का पूरा लक्ष्य**
+
+मैंने तीन मूल documents के आधार पर scope दोबारा व्यवस्थित किया है:
+
+- `BNF_AI_Master_Development_Blueprint.pdf`
+- `BNF_Agent_Final_System_Architecture_and_Implementation_Plan(2).pdf`
+- `BNF_AI_NIFTY_BANKNIFTY_FO_Analysis_Checklist(1).pdf`
+
+इनमें एक महत्वपूर्ण architectural distinction है:
+
+- **E00–E26:** मूल research, data, evidence और operations engines।
+- **E27–E36:** scenario intelligence, discovery, competition, outcome और probability के proposed extensions।
+
+इसलिए Gemini को E00–E36 को 37 एक जैसे indicators की तरह नहीं बनाना है। हर engine की अपनी जिम्मेदारी, inputs, outputs, dependencies और failure behaviour होना चाहिए।
+
+इसी तरह चार core research families अलग रहेंगी:
+
+1. Bullish Reversal
+2. Bearish Reversal
+3. Bullish Continuation
+4. Bearish Continuation
+
+और 10 scenario families A–J के भीतर scenario definitions रहेंगी। ये दोनों चीजें एक-दूसरे का विकल्प नहीं हैं।
+
+### **System को वास्तव में कैसे काम करना है**
+
+```
+
+                    BNF-AI
+                       |
+             VERSIONED CONFIGURATION
+                       |
+              INSTRUMENT REGISTRY
+                       |
+        +--------------+---------------+
+        |              |               |
+     SPOT DATA     FUTURES DATA     OPTIONS DATA
+        |              |               |
+        +--------------+---------------+
+                       |
+             NORMALIZATION LAYER
+                       |
+             DATA QUALITY & SYNC
+                       |
+             MULTI-TIMEFRAME BARS
+                       |
+        +--------------+---------------+
+        |              |               |
+   PRICE/LIQUIDITY  FLOW/POSITION   VOLATILITY/
+   AUCTION/STRUCT.  OPTIONS/DEPTH   INTERMARKET
+        |              |               |
+        +--------------+---------------+
+                       |
+              EVENT RELATIONSHIPS
+                       |
+             EVIDENCE GOVERNANCE
+                       |
+          +------------+-------------+
+          |                          |
+      FOUR RESEARCH FAMILIES     SCENARIO ENGINE
+          |                    REGISTRY/MATCHER/
+          |                    DISCOVERY/COMPETITION
+          +------------+-------------+
+                       |
+              DECISION CLASSIFICATION
+                       |
+          WATCH / CANDIDATE / UNRESOLVED
+          CONFIRMED-AS-RESEARCH / INVALIDATED
+          EXPIRED / DATA_WARNING
+                       |
+              OUTCOME ATTRIBUTION
+                       |
+             REPLAY & PAPER SIMULATION
+                       |
+            NO-LOOKAHEAD VALIDATION
+                       |
+             PROBABILITY CALIBRATION
+                       |
+          +------------+-------------+
+          |            |             |
+       DASHBOARD    ALERTS       REPORTS
+          |            |             |
+          +------------+-------------+
+                       |
+               AUDIT / STORAGE
+                       |
+             BACKUP / RECOVERY
+
+```
+
+**इस pipeline में कोई भी अगला चरण पिछले चरण की quality gate bypass करके काम नहीं करेगा।** उदाहरण के लिए, गलत expiry या stale quote होने पर Options-dependent analysis को valid decision में शामिल नहीं किया जाएगा।
+
+# **2. Complete implementation roadmap**
+
+इस roadmap में मूल Blueprint के 16 phases को preserve किया गया है। साथ में हर phase के अंदर implementation sequence, dependencies और acceptance conditions स्पष्ट किए गए हैं।
+
+## **Phase 0 — Requirements freeze और traceability**
+
+**कोड बदलने से पहले पूरे product की specification freeze होगी।**
+
+Gemini को इन source requirements की अलग-अलग IDs बनानी होंगी:
+
+| Requirement group | Scope                                |
+| ----------------- | ------------------------------------ |
+| REQ-DATA          | Spot, Futures, Options, market data  |
+| REQ-MKT           | सभी 14 F&O checklist sections        |
+| REQ-ENG           | E00–E26                              |
+| REQ-SCN           | A01–J12 scenario catalogue           |
+| REQ-FAM           | चार research families                |
+| REQ-EVID          | Evidence taxonomy और chronology      |
+| REQ-DEC           | Decision governance                  |
+| REQ-LIFE          | Event और scenario lifecycle          |
+| REQ-REPLAY        | Replay और version comparison         |
+| REQ-SIM           | Paper simulation                     |
+| REQ-CAL           | Outcome और probability calibration   |
+| REQ-UI            | Dashboard और operator workflow       |
+| REQ-OPS           | Storage, audit, deployment, recovery |
+
+हर requirement को चार categories में classify करना होगा:
+
+- `SOURCE_REQUIREMENT`
+- `ARCHITECTURE_DETAIL`
+- `PROPOSED_EXTENSION`
+- `OPEN_DECISION`
+
+हर requirement के लिए यह traceability अनिवार्य है:
+
+`Requirement → Engine → Data Contract → Function → Persistence → API → UI → Test`
+
+**Acceptance:**
+
+- Checklist की कोई requirement गायब न हो।
+- E00–E26 की responsibility preserve हो।
+- E27–E36 को proposed extension के रूप में अलग पहचाना जाए।
+- Original P1–P5 priority सुरक्षित रहे।
+- सभी open decisions सूचीबद्ध हों।
+- इस phase में code modification शून्य हो।
+
+## **Phase 1 — Repository audit और baseline**
+
+Gemini को पूरे repository को समझना होगा:
+
+- Runtime और entry points
+- Existing architecture और dependency graph
+- Engine implementations और callers
+- Data adapters और schemas
+- SQLite tables, migrations और indexes
+- APIs, WebSocket और frontend
+- Dashboard tabs और backend data sources
+- Tests, fixtures और scripts
+- Windows तथा Termux deployment
+- Existing defects और technical debt
+
+इसके बाद current build और tests की baseline स्थिति दर्ज हो।
+
+**Acceptance:** कोई unapproved change नहीं; actual source paths और run commands documented; baseline failures और limitations स्पष्ट।
+
+## **Phase 2 — Lightweight foundation और operational core**
+
+यह phase केवल infrastructure नहीं है। इसका उद्देश्य पूरे system को predictable, observable और recoverable बनाना है।
+
+आवश्यक modules:
+
+1. Versioned configuration loader
+2. Environment validation
+3. Secret redaction
+4. Structured logging
+5. SQLite database initialization
+6. Versioned migrations
+7. Database integrity checks
+8. Backup/restore
+9. Health/status endpoints
+10. Bounded processing queues
+11. Graceful shutdown
+12. Startup dependency checks
+13. Error classification और retry policy
+14. Non-destructive cleanup
+15. One-command start/stop/status/backup/restore
+
+**Architecture constraint:** शुरुआत modular monolith और SQLite से ही हो। Kafka, microservices, Kubernetes या multiple runtimes तभी आएँ जब वास्तविक benchmark उनकी आवश्यकता साबित करे।
+
+**Acceptance:** Fresh install, start/stop, migration, backup/restore, graceful shutdown और resource baseline tests।
+
+## **Phase 3 — E00 Instrument Registry**
+
+यह data identity की foundation है।
+
+तीन अलग instrument domains:
+
+- Spot Index
+- Futures Contract
+- Options Contract
+
+हर instrument के लिए आवश्यक पहचान:
+
+- Internal instrument ID
+- Source/provider ID
+- Exchange और segment
+- Symbol और token
+- Underlying
+- Contract expiry
+- Strike
+- CE/PE
+- Lot size और tick size, जब verified source से उपलब्ध हों
+- Active/expired/rollover status
+- Instrument-master version
+
+**महत्वपूर्ण नियम:**
+
+- Spot का Futures volume, depth या OI inherit नहीं होगा।
+- Futures contract का expiry context अनिवार्य होगा।
+- Options में exact strike, expiry, type और token identity अनिवार्य होगी।
+- Ambiguous instrument को reject या `UNKNOWN` रखा जाएगा।
+- Rollover के समय पुराने और नए contract का history merge नहीं होगा।
+
+**Acceptance:** Wrong token, wrong expiry, duplicate contract, expired contract और rollover tests।
+
+## **Phase 4 — E01 Ingestion & Normalization**
+
+हर source के लिए अलग adapter और normalized data contract बनाना होगा।
+
+| Data domain         | Required observations                                                                              |
+| ------------------- | -------------------------------------------------------------------------------------------------- |
+| Spot                | Index value, OHLC और source timestamps                                                             |
+| Futures             | Trades, volume, quotes, depth, OI                                                                  |
+| Options             | Premium, strike, expiry, CE/PE, volume, OI                                                         |
+| Derivatives context | Greeks/IV supplied या transparently calculated                                                     |
+| External context    | VIX, GIFT NIFTY, currency, yields, crude, FII/DII और event metadata—जहाँ verified source उपलब्ध हो |
+
+हर record में:
+
+- `event_id`
+- `source`
+- `raw_ref`
+- `instrument_id`
+- `event_time`
+- `receive_time`
+- `sequence`
+- `timezone`
+- `method`
+- `quality`
+- `schema_version`
+
+अलग-अलग source timestamps को overwrite नहीं करना है।
+
+Malformed records quarantine होंगे; silently repair नहीं होंगे।
+
+**Acceptance:** Raw-to-normalized traceability और प्रत्येक adapter के positive/negative fixture tests।
+
+## **Phase 5 — E02 Data Quality & Synchronization**
+
+यह पूरे system का central safety gate होगा।
+
+Validation:
+
+- Missing fields
+- Stale quote
+- Stale depth
+- Stale OI
+- Duplicate ticks
+- Out-of-order events
+- Sequence gaps
+- Invalid OHLC
+- Zero/negative invalid quantities
+- Timestamp skew
+- Wrong expiry
+- Instrument mismatch
+- Incomplete candle
+- Source disconnect
+- Late arrival
+- Cross-stream synchronization
+
+हर data stream का अलग quality status होगा:
+
+`HEALTHY / DEGRADED / INVALID / UNKNOWN`
+
+हर engine को declare करना होगा कि उसे कौन-सा data और कितनी freshness चाहिए। उसके बाद ही dependency gate तय करेगा कि calculation चल सकती है या नहीं।
+
+उदाहरण: Depth missing होने पर depth imbalance `UNKNOWN` होगा, zero नहीं।
+
+**Acceptance:** Injected data faults से warning/block का सही व्यवहार साबित हो।
+
+## **Phase 6 — E03 Multi-Timeframe Bar Engine**
+
+Timeframe hierarchy:
+
+- 1 minute — event observation
+- 5 minutes — primary structure context
+- 15 minutes — higher-timeframe context
+- 30m, 1H, 4H, Daily, Weekly, Monthly — केवल पर्याप्त और valid history उपलब्ध होने पर
+
+हर Spot, Futures और supported Options stream की अलग bars बनें।
+
+अतिरिक्त आवश्यकताएँ:
+
+- Candle completeness
+- Session boundaries
+- Late-arrival handling
+- Bar revision history
+- Source-event range
+- Closed vs incomplete status
+- Deterministic aggregation
+- Timezone handling
+
+किसी incomplete candle पर confirmed BOS/CHoCH या final structure transition नहीं दिखाया जाएगा, जब तक approved rule स्पष्ट रूप से provisional state न बताए।
+
+**Acceptance:** Bar aggregation, late ticks, session rollover, incomplete candles और deterministic replay tests।
+
+## **Phase 7 — E04–E10 Price, Liquidity और Auction Intelligence**
+
+इन सात engines को अलग-अलग implement करना है।
+
+| Engine | Responsibility                                                                                              |
+| ------ | ----------------------------------------------------------------------------------------------------------- |
+| E04    | EQH/EQL, inferred BSL/SSL, swings, session/day levels, PDH/PDL, opening range                               |
+| E05    | Displayed depth concentration, replenishment, withdrawal, persistence और recovery                           |
+| E06    | Liquidity approach, breach, reclaim, rejection, resolution और repeated interactions                         |
+| E07    | HH/HL/LH/LL, internal/external structure, BOS/CHoCH और protected references                                 |
+| E08    | Separate FVG/OB objects और lifecycle                                                                        |
+| E09    | Displacement और price-response versus activity/volume/volatility                                            |
+| E10    | Balance/imbalance, acceptance/rejection, POC/VAH/VAL, HVN/LVN, Initial Balance और failed-auction hypotheses |
+
+हर engine के लिए:
+
+1. Exact input schema
+2. Rule/formula
+3. Parameter version
+4. Output schema
+5. Event timestamp
+6. Detection timestamp
+7. Confirmation timestamp
+8. Invalidation rule
+9. Expiry rule
+10. Missing-data behaviour
+11. Test fixtures
+
+FVG और OB को एक generic zone में merge नहीं करना है। दोनों का अलग lifecycle और invalidation logic होगा।
+
+**Acceptance:** प्रत्येक label source candle/event से traceable हो; repaint और chronology tests pass हों।
+
+## **Phase 8 — E11–E18 Flow, Positioning और Context**
+
+| Engine | Responsibility                                                                  |
+| ------ | ------------------------------------------------------------------------------- |
+| E11    | Futures trades/quotes/depth flow और side-classification method                  |
+| E12    | Spread, quote/depth changes, imbalance, withdrawal, replenishment और resiliency |
+| E13    | Activity/volume versus price change over documented windows                     |
+| E14    | Trend/range/transition, ATR/RV/IV/VIX और volatility regime                      |
+| E15    | Futures OI, volume, basis, expiry, calendar spread और rollover                  |
+| E16    | Options CE/PE, OI/volume/PCR, strike migration, IV/Greeks                       |
+| E17    | Constituents, sector/index relative strength और synchronized movement           |
+| E18    | Sessions, holidays, gaps और verified scheduled-event metadata                   |
+
+विशेष नियम:
+
+- OI से participant identity नहीं निकाली जाएगी।
+- Public depth से hidden liquidity नहीं मानी जाएगी।
+- Delta/CVD का source method स्पष्ट होगा।
+- Greeks source-supplied या formula-derived अलग दिखेंगे।
+- IV और realized volatility अलग metrics होंगे।
+- Constituents की comparison timestamps synchronized होंगी।
+- FII/DII data publication delay के साथ दिखेगा; उसे real-time flow नहीं कहा जाएगा।
+
+**Acceptance:** हर output में source, method, timestamp, coverage और limitations।
+
+## **Phase 9 — E19–E20 Behaviour Research और Evidence Governance**
+
+**E19:** urgency, hesitation, acceptance, rejection, absorption-like behaviour और failed progression जैसी hypotheses।
+
+**E20:** evidence taxonomy, source quality, chronology, supporting/contradictory/missing/unknown bundles।
+
+Evidence labels:
+
+- `OBSERVED`
+- `DERIVED`
+- `PROXY`
+- `HYPOTHESIS`
+- `UNKNOWN`
+
+हर evidence item में यह भी होना चाहिए:
+
+- Source event IDs
+- Instrument/timeframe
+- Calculation method
+- Availability timestamp
+- Detection timestamp
+- Confidence/completeness
+- Supporting/contradictory relationship
+- Method/configuration version
+
+एक ही मूल data से निकले तीन correlated indicators को तीन independent confirmations नहीं मानना है।
+
+**Acceptance:** Conflicting hypotheses preserved हों; missing evidence को fabricated neutral value न मिले; full audit trail मौजूद हो।
+
+## **Phase 10 — E21–E26 Classification और Operations**
+
+चार independent research families लागू होंगी:
+
+| Family               | मुख्य research context                                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------ |
+| Bullish Reversal     | SSL/EQL interaction, reclaim/rejection, bullish CHoCH, displacement, HL/BOS follow-through |
+| Bearish Reversal     | BSL/EQH interaction, rejection/reclaim, bearish CHoCH, displacement, LH/BOS follow-through |
+| Bullish Continuation | Bullish structure intact, pullback, protected HL, bullish response और BOS                  |
+| Bearish Continuation | Bearish structure intact, pullback, protected LH, bearish response और BOS                  |
+
+इनमें किसी एक event को अपने-आप confirmation नहीं मानना है।
+
+**E21:** Classification और outcome ledger।
+
+**E22:** Append-only lifecycle और alert manager।
+
+अनिवार्य lifecycle states:
+
+`WATCH → OBSERVED/RECLAIMED → CONFIRMED-AS-RESEARCH → INVALIDATED/EXPIRED`
+
+इसके साथ `DATA_WARNING`, unresolved और failed states भी रहें।
+
+**E23:** Candle/event attribution। हर label source candle/event IDs से जुड़ा होगा।
+
+**E24:** Read-only dashboard और operator interface।
+
+**E25:** Deterministic replay और version comparison।
+
+**E26:** Storage, audit, configuration, backup/restore और redacted logs।
+
+Dashboard और Telegram stored events consume करेंगे। वे अपनी अलग analytics calculation नहीं चलाएँगे।
+
+**Acceptance:** चारों families replay पर end-to-end चलें; lifecycle append-only हो; duplicate alerts suppress हों।
+
+## **Phase 11 — Scenario Taxonomy और Registry**
+
+दस scenario families:
+
+| Family | Research scope      |
+| ------ | ------------------- |
+| A      | Trend               |
+| B      | Liquidity           |
+| C      | Reversal            |
+| D      | Continuation        |
+| E      | Range/Auction       |
+| F      | Displacement        |
+| G      | Flow/Positioning    |
+| H      | Options/Volatility  |
+| I      | Intermarket/Session |
+| J      | Failure/Special     |
+
+इनमें Blueprint में सूचीबद्ध A01–A04, B01–B10, C01–C08, D01–D09, E01–E10, F01–F09, G01–G14, H01–H10, I01–I10 और J01–J12 scenarios की traceability होनी चाहिए।
+
+हर scenario definition में:
+
+- ID और semantic version
+- Name/family/direction/regime
+- Prerequisites
+- Trigger events
+- Confirmation events
+- Contradiction events
+- Required/optional data
+- Timeframe/instrument scope
+- Invalidation conditions
+- Expiry rule
+- Outcome window
+- Test fixtures
+- Source references
+- Limitations
+
+Screenshot-derived scenarios को visual research observations की तरह register करना है; screenshots से unavailable OHLC या exact candle confirmation invent नहीं करनी है।
+
+**Acceptance:** हर approved scenario का fixture और schema validation; unresolved numeric rules `OPEN_DECISION` में।
+
+## **Phase 12 — E27–E32 Scenario Intelligence**
+
+| Engine | Responsibility              |
+| ------ | --------------------------- |
+| E27    | Canonical Scenario Registry |
+| E28    | Event Relationship Engine   |
+| E29    | Scenario Matcher            |
+| E30    | Novel Scenario Discovery    |
+| E31    | Scenario Competition        |
+| E32    | Regime Transition           |
+
+यहाँ system को known patterns और new patterns में अंतर रखना होगा।
+
+Novel pattern discovery:
+
+1. Quality-passed events collect हों।
+2. Chronology, interval, price distance और timeframe relationship calculate हों।
+3. Approved definitions से compare हों।
+4. Recurring/novel combinations flag हों।
+5. Candidate fingerprint और sample count store हों।
+6. Historical replay और later holdout से validate हों।
+7. Review के बाद ही approved definition बने।
+
+एक साथ bullish continuation, bearish reversal और range formation candidates मौजूद हो सकते हैं। System को जबरदस्ती एक winner नहीं चुनना है।
+
+**Acceptance:** Known scenarios deterministic match करें; novel patterns `PROVISIONAL` रहें; competition में सभी hypotheses और conflicts सुरक्षित रहें।
+
+## **Phase 13 — E33–E36 Outcome और Probability**
+
+| Engine | Responsibility              |
+| ------ | --------------------------- |
+| E33    | Outcome Attribution         |
+| E34    | Probability Calibration     |
+| E35    | Replay/No-Lookahead Auditor |
+| E36    | Scenario Dashboard          |
+
+Outcome attribution original evidence को rewrite नहीं करेगा। बाद का result append-only relation के रूप में जुड़ेगा।
+
+Probability process में:
+
+- Defined outcome horizon
+- Chronological train/validation/test
+- Walk-forward
+- Untouched OOS evaluation
+- Sample size
+- Confidence intervals
+- Calibration curve
+- Regime coverage
+- Baseline comparison
+- False-discovery review
+
+Evidence completeness, confirmation count और probability तीन अलग metrics रहेंगे।
+
+**Acceptance:** Reproducible OOS reports; insufficient samples पर `UNKNOWN`; future data leakage का automated detection।
+
+## **Phase 14 — Paper Simulation और Evaluation**
+
+यहाँ signal और simulated fill को अलग रखना है:
+
+- `signal_price`
+- `reference_entry_price`
+- `simulated_fill_price`
+
+Research variants अलग-अलग version हों:
+
+- Confirmation-based
+- Retest-based
+- Zone-response-based
+
+Simulator को handle करना होगा:
+
+- Spread
+- Fees
+- Slippage
+- Latency
+- Gaps
+- Expiry context
+- Stop/target collision
+- Session end
+- Missing candles
+- Partial/ambiguous fill assumptions
+- Horizon expiry
+- Split boundary
+
+Output report:
+
+- Sample count
+- Expectancy
+- False positives
+- Drawdown
+- Coverage
+- Net costs
+- Win/loss/flat distribution
+- Calibration
+- Regime/instrument/timeframe breakdown
+
+**Acceptance:** Reproducible simulation और documented assumptions। कोई profitability claim नहीं।
+
+## **Phase 15 — Hardening और Deployment**
+
+Target platforms:
+
+- Windows PowerShell
+- Android Termux
+- Motorola low-resource device target
+
+Required operations:
+
+- One-command install/start/stop/status
+- Database initialization
+- Graceful shutdown
+- WebSocket reconnect
+- Restart recovery
+- Backup/restore
+- Offline replay
+- Bounded retention
+- Log rotation
+- Queue backpressure
+- Resource monitoring
+- Non-destructive cleanup
+- Fresh install
+- Soak test
+
+RAM, CPU, storage और network usage वास्तविक target devices पर measure होंगे। 4 GB RAM support का दावा benchmark के बिना नहीं होगा।
+
+**Acceptance:** Fresh install, restart, restore और soak tests measured resource budget के भीतर pass हों।
+
+# **3. जो system-wide requirements हर phase पर लागू होंगे**
+
+ये किसी एक engine की जिम्मेदारी नहीं हैं। Gemini को इन्हें पूरे project के shared engineering rules के रूप में implement करना होगा।
+
+## **A. Data acquisition और source capability management**
+
+सिस्टम में हर external source के लिए एक capability register होना चाहिए:
+
+| Capability      | Required metadata                              |
+| --------------- | ---------------------------------------------- |
+| Live data       | Provider, instrument, fields, timestamp        |
+| Historical data | Available date range, resolution, gaps         |
+| Depth           | Supported levels, update frequency             |
+| Trade-side data | Source-provided / derived / proxy              |
+| OI              | Source field, observation time                 |
+| Greeks/IV       | Supplied or calculated, formula/version        |
+| Macro data      | Publisher, publication time, effective time    |
+| Calendar        | Source, validity date, last update             |
+| Licensing       | Entitlement, permitted usage, retention limits |
+
+Gemini को पहले provider documentation और actual response samples से field availability establish करनी होगी। API में field न मिले तो dependent analytics को `UNKNOWN` रखना है।
+
+**Angel One का live feed configured न होने पर system को LIVE दिखाने की अनुमति नहीं होगी।** Paper/replay और live feed के बीच स्पष्ट mode separation होना चाहिए।
+
+## **B. Time और event chronology**
+
+एक ही timestamp पर्याप्त नहीं है। अलग-अलग समय सुरक्षित रखने होंगे:
+
+- `event_time` — market event का source time
+- `receive_time` — application को data कब मिला
+- `detection_time` — engine ने event कब पहचाना
+- `recording_time` — database में कब save हुआ
+- `confirmation_time` — confirmation कब उपलब्ध हुआ
+
+Late-arriving data से पुराने event का इतिहास silently बदलना नहीं है। Revision या correction नया append-only event होगा।
+
+## **C. Processing architecture**
+
+पूरी pipeline के लिए:
+
+- Bounded queues
+- Backpressure handling
+- Priority-aware processing
+- Per-instrument ordering
+- Idempotent event processing
+- Duplicate event suppression
+- Retry with bounded limits
+- Dead-letter/error records
+- Graceful shutdown
+- Recovery from last safe checkpoint
+
+अलग instruments की analytics parallel चल सकती हैं, लेकिन एक instrument के events की chronology नहीं टूटनी चाहिए।
+
+## **D. Engine contract standard**
+
+हर engine का एक common contract होगा:
+
+| Contract field         | उद्देश्य                       |
+| ---------------------- | ------------------------------ |
+| `engine_id`            | E00–E36 identity               |
+| `engine_version`       | Calculation version            |
+| `input_schema`         | Required data                  |
+| `dependencies`         | Required engines/data          |
+| `execute()`            | Actual calculation entry       |
+| `output_schema`        | Typed output                   |
+| `quality_requirements` | Freshness/coverage conditions  |
+| `failure_policy`       | Missing/invalid data behaviour |
+| `provenance`           | Input event references         |
+| `metrics`              | Runtime, lag, errors           |
+| `tests`                | Positive, negative, regression |
+
+Engine को `EXECUTED` तभी माना जाएगा जब वास्तविक calculation हुई हो। Input उपलब्ध होने या registry में नाम मौजूद होने से execution success नहीं माना जाएगा।
+
+## **E. Decision governance**
+
+यहाँ तुम्हारी minimum evidence requirement लागू होगी। लेकिन Gemini को केवल एक count implement नहीं करना है।
+
+हर evidence group में:
+
+- Supporting evidence
+- Contradictory evidence
+- Missing evidence
+- Unknown evidence
+- Not-supported capability
+- Evidence age/freshness
+- Source reliability
+- Correlation/dependency
+
+दिखना चाहिए।
+
+3-of-5 rule में केवल eligible, valid और appropriately independent evidence groups ही count होंगे। Unsupported group को documented policy के अनुसार `NOT_APPLICABLE` किया जा सकता है; missing data को नहीं।
+
+Decision output में कम से कम:
+
+- Research classification
+- Scenario IDs
+- Supporting evidence
+- Contradictions
+- Missing requirements
+- Data-quality status
+- Market regime
+- Signal timestamp
+- Invalidation reference
+- Structural target references
+- Outcome horizon
+- Rule/config version
+
+दिखना चाहिए।
+
+`BUY`, `SELL`, `NO-TRADE`, `UNKNOWN` research labels हैं—ये automatic orders या guaranteed outcomes नहीं हैं।
+
+## **F. Dashboard और operator workflow**
+
+Dashboard केवल सुंदर chart नहीं होना चाहिए। उसे system का operational control और audit surface बनना होगा।
+
+हर tab को backend data source से map किया जाए। Minimum views:
+
+1. Market Overview
+2. Spot Monitor
+3. Futures Monitor
+4. Options Chain
+5. Greeks & IV
+6. Market Structure
+7. Liquidity Map
+8. Order Flow
+9. Auction/Volume Profile
+10. Volatility & Regime
+11. Intermarket
+12. Research Families
+13. Scenario Intelligence
+14. Decision Evidence
+15. Replay & Paper Simulation
+16. Calibration & Performance
+17. Engine Monitor
+18. Event Timeline / System Health
+
+हर screen पर जहाँ relevant हो:
+
+- Source label
+- Data freshness
+- Instrument/expiry
+- Timeframe
+- Quality state
+- Method/proxy label
+- Last update
+- Missing-data warning
+- Calculation version
+
+दिखना चाहिए।
+
+UI analytics खुद calculate नहीं करेगी। UI stored events और backend API से data लेगी।
+
+## **G. Event lifecycle और alert reliability**
+
+WATCH या CANDIDATE बार-बार आने पर duplicate alerts नहीं भेजने हैं।
+
+Alert system में:
+
+- Event identity
+- Deduplication key
+- Alert state
+- Retry count
+- Delivery timestamp
+- Failure reason
+- Suppression reason
+- Telegram response reference
+
+रखना होगा।
+
+Alert states:
+
+`PENDING / SENT / FAILED / RETRYING / SUPPRESSED_DUPLICATE`
+
+एक scenario invalidated या expired हो जाने के बाद पुराने alert को current signal की तरह दोबारा नहीं दिखाना है।
+
+## **H. Storage और recovery**
+
+SQLite-first architecture में:
+
+- Raw event references
+- Normalized events
+- Bars
+- Derived events
+- Evidence bundles
+- Scenario cases
+- Lifecycle transitions
+- Outcome records
+- Replay manifests
+- Version metadata
+- Alert delivery records
+- Audit logs
+
+अलग-अलग रखने होंगे।
+
+Append-only history, indexes, retention policies, backup verification, restore verification और database integrity checks अनिवार्य होंगे।
+
+## **I. Security और operational safety**
+
+- Credentials केवल protected environment/configuration में।
+- Logs में secrets redact हों।
+- API में read-only access boundaries।
+- No order placement endpoint.
+- No broker order execution button.
+- No live-trading control panel.
+- Configuration changes versioned हों।
+- Backup से पहले existing data preserve हो।
+- Cleanup non-destructive हो।
+
+## **J. Observability और self-monitoring**
+
+System को अपनी स्थिति भी मापनी होगी:
+
+- Feed connected/disconnected
+- Last event time
+- Receive lag
+- Processing lag
+- Queue depth
+- Engine execution count
+- Engine failure count
+- Stale data count
+- Rejected records
+- Database health
+- Storage growth
+- Memory and CPU usage
+- Alert delivery failures
+- Replay progress
+
+System health खराब होने पर research outputs भी degraded/blocked होने चाहिए। केवल server चल रहा है, इसका अर्थ analytics healthy होना नहीं है।
+
+# **4. मूल F&O checklist का कोई section छूटना नहीं चाहिए**
+
+Gemini को नीचे दिए गए पूरे checklist को requirement-by-requirement implement और test करना होगा।
+
+| Checklist section             | Coverage                                                                                                                          |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Market Structure           | HH/HL/LH/LL, BOS/CHoCH, swings, liquidity, FVG/OB, premium/discount, PDH/PDL, OR, gaps                                            |
+| 2. Futures                    | Price, basis, OI, change OI, price+OI, volume, VWAP, profile, rollover, spread/depth                                              |
+| 3. Options Chain              | CE/PE OI, change OI, volume, PCR, moneyness, OI concentration, unwinding, strike migration                                        |
+| 4. Greeks & IV                | Delta, Gamma, Theta, Vega, Rho, IV, IV percentile, skew, ATM IV, RV                                                               |
+| 5. Order Flow                 | Bid/ask volume, delta, CVD, footprint, absorption/imbalance, stacked imbalance, depth, cancellations, divergence                  |
+| 6. Volume & Auction           | Profile, POC, VAH/VAL, developing POC, relative volume, HVN/LVN, Initial Balance, auction failure                                 |
+| 7. Volatility                 | ATR/RV, IV/RV, expansion/compression, expected move, India VIX, gap/range expansion, skew                                         |
+| 8. Multi-timeframe            | Monthly, Weekly, Daily, 4H, 1H, 15m, 5m, 1m                                                                                       |
+| 9. Intermarket                | NIFTY/BANKNIFTY/constituents, relative strength, VIX, GIFT NIFTY, USD/INR, DXY, US yields, crude, published FII/DII, RBI/calendar |
+| 10. Options Risk              | Spread/liquidity, theta, IV crush, Gamma/Delta, expiry, strike distance, breakeven, slippage/costs                                |
+| 11. Validation                | Evidence, confirmations, contradictions, data quality, NO-TRADE, risk/quality, paper evaluation                                   |
+| 12–14. Schema/limits/priority | Typed timestamped records, source/freshness/missing flags, data limitations, P1–P5 priority                                       |
+
+**P1–P5 original build priority** को preserve करना है:
+
+- P1: Live Spot + Futures + Options data foundation
+- P2: OI + Greeks + IV
+- P3: Market structure + liquidity
+- P4: Order flow + footprint + delta
+- P5: Intermarket + volatility + risk
+
+ये build priorities हैं, evidence decision pillars नहीं।
+
+# **5. Research quality के लिए mandatory scenario regression cases**
+
+Gemini को केवल सामान्य happy-path tests नहीं लिखने हैं। Blueprint में दिए गए ये negative और conflict cases अनिवार्य हैं:
+
+1. SSL breach के बाद continuation हो तो उसे अपने-आप bullish reversal न माना जाए।
+2. BSL breach/reclaim के बाद bearish CHoCH न हो तो case candidate/unresolved रहे।
+3. Lower-timeframe bullish CHoCH और bearish higher timeframe को timeframe conflict के रूप में रखा जाए।
+4. OB lifecycle fresh → tested → mitigation → invalidation/expiry के अनुसार चले।
+5. Positive delta proxy लेकिन price progress न होने पर इसे institutional absorption fact न कहा जाए।
+6. Missing depth पर depth-dependent outputs disabled/UNKNOWN हों।
+7. Missing Greeks पर fabricated Greeks न बनें।
+8. एक ही समय पर दो competing scenarios हों तो दोनों का evidence अलग सुरक्षित रहे।
+9. Late event पुराने confirmed state को चुपचाप rewrite न करे।
+10. Wrong expiry पर Options scenario reject हो।
+11. Stale quote के आधार पर नया valid scenario न बने।
+12. Duplicate event से duplicate evidence या duplicate alert न बने।
+13. Incomplete candle से final confirmation न निकले।
+14. एक ही historical dataset और versions पर replay deterministic रहे।
+15. Novel scenario बिना holdout validation के APPROVED न बने।
+
+# **6. Gemini को अपने हिसाब से implementation करने से रोकने का तरीका**
+
+अब सबसे जरूरी सवाल: इतना बड़ा plan देने के बाद भी Gemini अगर अपने तरीके से काम करे तो क्या होगा?
+
+इसका समाधान सिर्फ अच्छे prompt में नहीं है। **Gemini के काम को controlled engineering workflow में बाँधना होगा।**
+
+मैं पाँच control documents बनवाऊँगा।
+
+| Document                        | Gemini के लिए काम                                                  |
+| ------------------------------- | ------------------------------------------------------------------ |
+| `MASTER_REQUIREMENTS.md`        | क्या बनाना है और क्या नहीं बदलना है                                |
+| `REQUIREMENTS_TRACEABILITY.csv` | प्रत्येक requirement किस file, engine, API, UI और test से जुड़ी है |
+| `OPEN_DECISIONS.md`             | कौन-सी definitions, thresholds और sources अभी तय नहीं हैं          |
+| `IMPLEMENTATION_LEDGER.md`      | कौन-सा काम pending, implemented, tested या accepted है             |
+| `PHASE_ACCEPTANCE_REPORTS/`     | प्रत्येक phase का अलग evidence report                              |
+
+इन documents को project repository में version control के अंतर्गत रखना होगा। Gemini इन्हें अपनी मर्जी से overwrite नहीं कर सकेगी; किसी approved requirement में बदलाव के लिए अलग change request चाहिए।
+
+## **Gemini का काम करने का अनिवार्य तरीका**
+
+```
+
+PHASE ASSIGNED
+      |
+      v
+READ MASTER CONTRACT
+      |
+      v
+INSPECT ACTUAL SOURCE CODE
+      |
+      v
+MAP DEPENDENCIES AND CALLERS
+      |
+      v
+PREPARE DEFECT / GAP REPORT
+      |
+      v
+PROPOSE EXACT FILE CHANGES
+      |
+      v
+OWNER APPROVAL
+      |
+      v
+IMPLEMENT APPROVED PATCH ONLY
+      |
+      v
+RUN TARGETED TESTS
+      |
+      v
+RUN REGRESSION TESTS
+      |
+      v
+REVIEW DIFF AND SIDE EFFECTS
+      |
+      v
+SUBMIT EVIDENCE REPORT
+      |
+      v
+OWNER ACCEPTANCE
+      |
+      v
+NEXT PHASE
+
+```
+
+Gemini को एक phase के अंदर भी audit और implementation अलग-अलग चलाने होंगे।
+
+### **अनिवार्य approval gates**
+
+| Gate | Gemini क्या करेगी               | तुम्हारी अनुमति            |
+| ---- | ------------------------------- | -------------------------- |
+| G0   | Requirements समझेगी             | Phase शुरू करने की         |
+| G1   | Source inspection और gap report | Changes प्रस्तावित करने की |
+| G2   | Exact file/function patch plan  | Code बदलने की              |
+| G3   | Tests और actual outputs         | Phase स्वीकार करने की      |
+| G4   | Diff और regression review       | अगला phase शुरू करने की    |
+
+इनमें से किसी gate को skip नहीं किया जाएगा।
+
+## **7. Gemini के लिए Master Control Prompt**
+
+यह वह मुख्य निर्देश है जो ऊपर के implementation plan और control documents के साथ देना चाहिए।
+
+# BNF-AI — STRICT ENGINEERING EXECUTION DIRECTIVE
+
+You are working on an existing BNF-AI repository.
+
+Your responsibility is to implement the approved BNF-AI Master Development Blueprint, not to invent a new system.
+
+## A. Source of Truth
+
+The following documents define the product requirements:
+
+1. BNF_AI_Master_Development_Blueprint.pdf
+2. BNF_Agent_Final_System_Architecture_and_Implementation_Plan.pdf
+3. BNF_AI_NIFTY_BANKNIFTY_FO_Analysis_Checklist.pdf
+
+The existing repository defines the current implementation.
+
+If the repository differs from the documents:
+
+- Report the difference.
+- Identify whether it is an implementation defect, approved extension, or unresolved decision.
+- Do not silently choose one interpretation.
+- Request owner approval when business behaviour or architecture must change.
+
+## B. Product Objective
+
+Build a lightweight, modular, deterministic, auditable, read-only market research and scenario-intelligence platform.
+
+The system must preserve:
+
+- Separate Spot, Futures and Options streams.
+- E00–E26 core engine responsibilities.
+- E27–E36 scenario-intelligence extensions.
+- Four research families.
+- Ten scenario families and their registered scenario definitions.
+- Evidence taxonomy and chronology.
+- Scenario lifecycle and competing hypotheses.
+- Replay and paper simulation.
+- No-lookahead validation.
+- Probability calibration.
+- Read-only dashboard and alerting.
+- SQLite-first storage and measured local deployment.
+
+No broker order placement, automated trading, or trade-control UI is permitted.
+
+## C. Required Engineering Behaviour
+
+Every engine must have:
+
+- Defined purpose.
+- Typed input and output contracts.
+- Explicit dependencies.
+- Real execution entry point.
+- Data-quality requirements.
+- Timestamp and provenance.
+- Versioned calculation method.
+- Failure and missing-data behaviour.
+- Logging and metrics.
+- Positive, negative and regression tests.
+
+Every event must preserve source and chronology.
+
+Every scenario must have prerequisites, triggers, confirmations, contradictions, required data, invalidation, expiry and outcome horizon.
+
+Every decision must preserve its supporting, contradictory, missing and unknown evidence.
+
+## D. No-Invention Rules
+
+Never invent:
+
+- Market data.
+- Provider fields.
+- API capabilities.
+- Institutional identities.
+- Hidden liquidity.
+- Aggressor-side data.
+- Numeric thresholds.
+- Historical outcomes.
+- Probability estimates.
+- Performance results.
+
+Never turn UNKNOWN into zero or false.
+
+Never treat PROXY as OBSERVED.
+
+Never treat evidence completeness as outcome probability.
+
+Never claim a feature is complete merely because its class, registry entry, UI component or database table exists.
+
+## E. Change Control
+
+Never rewrite the entire project.
+
+Never replace existing architecture without approval.
+
+Never delete tests or reduce assertions to obtain a passing result.
+
+Never change engine responsibilities, scenario definitions, strategy behaviour, evidence policy, database contracts, public API contracts or UI workflows without a documented change request and owner approval.
+
+Use a separate working copy or branch.
+
+Preserve the original repository and provide rollback instructions.
+
+## F. Phase Execution
+
+Implement only the phase explicitly authorized by the owner.
+
+Before code modification, provide:
+
+1. Exact requirements.
+2. Existing source paths.
+3. Function and caller mapping.
+4. Current behaviour.
+5. Defect or missing capability.
+6. Reproducible example.
+7. Proposed minimal changes.
+8. Dependency impact.
+9. Tests and acceptance conditions.
+
+Wait for owner approval.
+
+After approval, modify only the authorized scope.
+
+Do not begin the next phase automatically.
+
+## G. Verification
+
+Execute actual commands.
+
+Report:
+
+- Command.
+- Environment.
+- Actual result.
+- Pass/fail.
+- Skipped tests.
+- Unverified tests.
+- Remaining failures.
+
+A test that was not executed must be marked NOT VERIFIED.
+
+A test that only checks a file or class exists is insufficient.
+
+Do not fabricate test output or performance measurements.
+
+## H. Mandatory Phase Handoff
+
+At the end of every phase, produce:
+
+1. Requirements completed.
+2. Requirements not completed.
+3. Files added.
+4. Files modified.
+5. Files deleted, if explicitly approved.
+6. Functions changed.
+7. Database/API changes.
+8. Tests added.
+9. Tests executed.
+10. Exact results.
+11. Regression impact.
+12. Remaining open decisions.
+13. Known limitations.
+14. Rollback instructions.
+15. Git diff or patch reference.
+
+Update the implementation ledger.
+
+Set phase status to IMPLEMENTED only when code exists, TESTED only when tests were actually executed, and ACCEPTED only after owner approval.
+
+Stop and wait.
+
+## I. Release Discipline
+
+The application is not complete because the dashboard renders or signals appear.
+
+Final acceptance requires:
+
+- Full requirement traceability.
+- Correct data identity and synchronization.
+- Validated engine outputs.
+- Evidence governance.
+- Correct lifecycle transitions.
+- Deterministic replay.
+- No-lookahead validation.
+- Realistic paper simulation assumptions.
+- Independent out-of-sample evaluation.
+- Probability uncertainty reporting.
+- Verified storage recovery.
+- Measured target-device performance.
+- Explicit documentation of all unconfigured external services.
+
+Never claim guaranteed market prediction or profitability.
+
+# **8. हर phase के लिए test strategy**
+
+एक ही `npm test` pass होने से पूरा project सही साबित नहीं होता। हर layer की अपनी tests होंगी।
+
+| Test layer        | क्या साबित करना है                            |
+| ----------------- | --------------------------------------------- |
+| Unit              | हर calculation का सही output                  |
+| Contract          | Engine input/output schema valid              |
+| Data quality      | Stale/missing/duplicate data सही handle       |
+| Chronology        | Future events पुराने state को प्रभावित न करें |
+| Integration       | Spot/Futures/Options अलग रहें                 |
+| Engine dependency | Required inputs के बिना calculation block     |
+| Scenario          | सही match, conflict और invalidation           |
+| Lifecycle         | State transitions सही हों                     |
+| Replay            | Same data/version से same result              |
+| No-lookahead      | Future leakage detect हो                      |
+| Simulation        | Costs, fills, gaps और exits consistent हों    |
+| Calibration       | OOS probability और uncertainty report         |
+| Persistence       | Append-only history और recovery               |
+| API/UI            | Dashboard stored events सही दिखाए             |
+| Security          | Secrets और write permissions सुरक्षित         |
+| Performance       | RAM/CPU/storage/network measured              |
+| Deployment        | Windows और Termux अलग-अलग validated           |
+
+**Test fixtures भी versioned होंगे।** किसी engine का threshold बदलने पर पुराने fixture को चुपचाप overwrite नहीं करना है; नए rule version का नया fixture चाहिए।
+
+# **9. Final acceptance: लक्ष्य पूरा हुआ या नहीं, कैसे तय होगा?**
+
+सिस्टम को पाँच स्तरों पर स्वीकार किया जाएगा।
+
+## **BNF-AI release acceptance levels**
+
+1. **Level 1 — Functional correctness**
+
+   Modules, engines, scenarios, data contracts और lifecycle अपने निर्धारित काम करें।
+2. **Level 2 — Data and decision integrity**
+
+   सही instrument, synchronized data, valid evidence और correct UNKNOWN/NO-TRADE behaviour।
+3. **Level 3 — Research validity**
+
+   Deterministic replay, no-lookahead, correct simulation और leakage-free OOS evaluation।
+4. **Level 4 — Operational reliability**
+
+   Live feed state, database recovery, alerts, monitoring और target-device benchmarks।
+5. **Level 5 — Empirical performance evidence**
+
+   Sufficient independent observations, confidence intervals, regime breakdown, calibration और realistic-cost results।
+
+Level 5 का अर्थ कोई profitability guarantee नहीं है। इसका अर्थ केवल इतना है कि system की research performance का निष्पक्ष और reproducible evidence उपलब्ध है।
+
+# **10. Implementation शुरू करने से पहले तीन चीजें freeze करनी होंगी**
+
+इनका निर्णय Gemini को नहीं करना है।
+
+**1. Source and data entitlement:** Angel One और अन्य approved sources से कौन-से fields वास्तव में उपलब्ध हैं, historical depth कितनी है और कौन-सा data licensed/usable है।
+
+**2. Open numerical decisions:** Swing confirmation, EQH/EQL tolerance, sweep/reclaim, FVG/OB lifecycle, displacement, auction acceptance और outcome horizons की exact definitions। Blueprint ने इन्हें open decisions माना है; इन्हें बिना approval invent नहीं करना है।
+
+**3. Performance acceptance:** 4 GB RAM target पर वास्तविक RAM/CPU/storage limits और supported data throughput benchmark से निर्धारित करना है।
+
+जब तक ये तीनों स्पष्ट नहीं होते, संबंधित features `OPEN_DECISION`, `NOT_CONFIGURED` या `UNKNOWN` रहेंगे।
+
+## **11. अब शुरुआत का सही तरीका**
+
+मेरा सुझाव है कि पहले Gemini को सिर्फ ये तीन source documents, latest repository ZIP और ऊपर का Master Control Prompt दिया जाए। फिर उसे Phase 0 में requirements traceability और complete repository baseline बनाना है।
+
+**अभी उसे code बदलने की अनुमति नहीं देनी है।**
+
+एक और बात: इस पूरे plan को मैं तुम्हारे मौजूदा project के implementation का प्रमाण नहीं मान रहा। यह target specification और controlled development process है। वास्तविक source files, dependencies और existing implementation से इसका reconciliation Phase 0 में होगा।
+
+**मेरे हिसाब से इस बार सबसे महत्वपूर्ण सुधार यही है:** Gemini को "system बना दो" नहीं कहना है; उसे हर requirement का source, implementation path, dependency, test, evidence और owner approval दिखाना अनिवार्य करना है। इससे वह अपनी तरफ से कोई अलग system बनाकर उसे BNF-AI घोषित नहीं कर पाएगी।

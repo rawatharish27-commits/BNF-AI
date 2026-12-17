@@ -29,6 +29,15 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+export function normalizeMcxTickSize(raw: unknown, fallback: number): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  if (n < 1) return n;
+  if (Math.abs(n - fallback) < 1e-6) return n;
+  if (n >= 5 && Number.isInteger(n)) return n / 100;
+  return n;
+}
+
 export const MCX_COMMODITY_SPECS: Array<{
   base: string;
   category: McxCommodityCategory;
@@ -185,7 +194,7 @@ export function resolveMcxContractsFromMaster(
 
     const near = matches[0];
     const next = matches[1];
-    const nearTick = Number(near.row.tick_size) ? Number(near.row.tick_size) / 100 : spec.tick_size;
+    const nearTick = normalizeMcxTickSize(near.row.tick_size, spec.tick_size);
     const nearLot = Number(near.row.lotsize) || spec.lot_size;
     const nearToken = String(near.row.token || "");
     const nearInst = `MCX-${spec.base}-FUT-${String(near.expiryIso).replace(/-/g, "")}`;
@@ -227,7 +236,7 @@ export function resolveMcxContractsFromMaster(
     }
 
     if (next) {
-      const nextTick = Number(next.row.tick_size) ? Number(next.row.tick_size) / 100 : spec.tick_size;
+      const nextTick = normalizeMcxTickSize(next.row.tick_size, spec.tick_size);
       const nextLot = Number(next.row.lotsize) || spec.lot_size;
       const nextToken = String(next.row.token || "");
       const nextInst = `MCX-${spec.base}-FUT-NEXT-${String(next.expiryIso).replace(/-/g, "")}`;

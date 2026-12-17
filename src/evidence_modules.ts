@@ -6,7 +6,7 @@ import {
   evaluateZoneLifecycles,
   splitSeparatedZones,
 } from "./engines_core.js";
-import { safeFiniteNumber } from "./data_contract.js";
+import { assessScopedDataContract, safeFiniteNumber } from "./data_contract.js";
 import type {
   AdaptiveScenarioId,
   EvidenceModuleOutput,
@@ -493,7 +493,7 @@ export function evaluateP4HigherTimeframe(ctx: EvidenceEvaluationContext): Evide
   const applicable: AdaptiveScenarioId[] = [
     "S01", "S02", "S03", "S04", "S05", "S06", "S07", "S12", "S13",
   ];
-  const htfRows = ctx.mtfRows.filter((r) => r.role === "HTF_CONFIRMATION");
+  const htfRows = (ctx.mtfRows || []).filter((r) => r.role === "HTF_CONFIRMATION");
   const availHtf = htfRows.filter((r) => r.trend !== "UNAVAILABLE");
   const unavailHtf = htfRows.filter((r) => r.trend === "UNAVAILABLE").map((r) => r.timeframe);
 
@@ -585,7 +585,10 @@ export function evaluateP5DerivativesMicrostructure(ctx: EvidenceEvaluationConte
   const applicable: AdaptiveScenarioId[] = [
     "S01", "S02", "S03", "S04", "S05", "S06", "S07", "S10", "S11", "S14",
   ];
-  const isSpot = String(ctx.assetClass).toUpperCase() === "SPOT";
+  const assetUp = String(ctx.assetClass).toUpperCase();
+  const isSpot = assetUp === "SPOT";
+  const isEquity = assetUp === "EQUITY";
+  const isCommodity = assetUp === "COMMODITY";
   const lastTs = ctx.bars[ctx.bars.length - 1]?.timestamp ?? null;
 
   if (isSpot) {
@@ -616,13 +619,42 @@ export function evaluateP5DerivativesMicrostructure(ctx: EvidenceEvaluationConte
     };
   }
 
-  const missingDeps: string[] = [];
-  if (ctx.futOi == null) missingDeps.push("futures_oi");
-  if (!ctx.hasDepth || ctx.depthImbalance == null) missingDeps.push("market_depth");
-  if (ctx.oiPcr == null) missingDeps.push("options_pcr");
-  if (!ctx.hasGreeks || ctx.atmIv == null) missingDeps.push("options_greeks_iv");
+  if (isEquity && (!ctx.hasDepth || ctx.depthImbalance == null)) {
+    return {
+      id: "P5",
+      name: "Derivatives & Market Microstructure",
+      status: "NOT_SUPPORTED",
+      value: {
+        asset_class: "EQUITY",
+        oi: null,
+        depth_imbalance: null,
+        oi_pcr: null,
+        atm_iv: null,
+      },
+      score: 0,
+      direction: "UNKNOWN",
+      source: ctx.instrument,
+      timestamp: lastTs,
+      timeframe: "Tick",
+      methodology: "NSE Cash Equity lacks OI & Options Chain; Mode 3 Depth unavailable",
+      confidence: 0,
+      reasons: ["Cash NSE equity does not carry Futures OI or Options chain, and Mode 3 depth is unavailable (NOT_SUPPORTED)."],
+      contradictory_evidence: [],
+      missing_dependencies: ["market_depth"],
+      missing_data_reason: "Cash equity lacks OI/Options chain; Mode 3 depth unavailable",
+      data_quality: "NOT_SUPPORTED",
+      applicable_scenarios: applicable,
+    };
+  }
 
-  const availableSignals = 4 - missingDeps.length;
+  const missingDeps: string[] = [];
+  if (!isEquity && ctx.futOi == null) missingDeps.push("futures_oi");
+  if (!ctx.hasDepth || ctx.depthImbalance == null) missingDeps.push("market_depth");
+  if (!isEquity && !isCommodity && ctx.oiPcr == null) missingDeps.push("options_pcr");
+  if (!isEquity && !isCommodity && (!ctx.hasGreeks || ctx.atmIv == null)) missingDeps.push("options_greeks_iv");
+
+  const expectedSignals = isEquity ? 1 : isCommodity ? 2 : 4;
+  const availableSignals = Math.max(0, expectedSignals - missingDeps.length);
   if (availableSignals === 0) {
     return {
       id: "P5",
@@ -644,7 +676,11 @@ export function evaluateP5DerivativesMicrostructure(ctx: EvidenceEvaluationConte
       timeframe: "Tick",
       methodology: "Futures OI Regime, Options PCR/IV Skew & Mode 3 Depth Imbalance (E11/E12/E15/E16)",
       confidence: 0,
-      reasons: ["Futures OI, Depth & Options Greeks are currently unavailable (UNKNOWN — never defaulted to 0)."],
+      reasons: [
+        isCommodity
+          ? "MCX Commodity Futures OI & Depth are currently unavailable (UNKNOWN — never defaulted to 0)."
+          : "Futures OI, Depth & Options Greeks are currently unavailable (UNKNOWN — never defaulted to 0).",
+      ],
       contradictory_evidence: [],
       missing_dependencies: missingDeps,
       missing_data_reason: "Live derivatives & depth streams unavailable",
@@ -810,7 +846,7 @@ export function evaluateAllEvidenceModules(ctx: EvidenceEvaluationContext): Evid
     source: ctx.instrument,
     asset_class: String(ctx.assetClass),
     timeframe: ctx.timeframe,
-    mode_tag: ctx.modeTag ?? ctx.dataContract.mode,
+    mode_tag: ctx.modeTag ?? ctx.dataContract?.mode ?? "HISTORICAL",
   };
   return [
     evaluateP1StructureLiquidity(ctx),
@@ -828,7 +864,8 @@ export function evaluateAllEvidenceModules(ctx: EvidenceEvaluationContext): Evid
 }
 
 export interface ReusableEvidenceModulesInput
-  extends Omit<EvidenceEvaluationContext, "dataContract" | "thresholdProfile" | "marketRegime" | "marketState"> {
+  extends Omit<EvidenceEvaluationContext, "dataContract" | "thresholdProfile" | "marketRegime" | "marketState" | "mtfRows"> {
+  mtfRows?: MultiTimeframeRow[];
   dataContract?: ScopedDataContract;
   thresholdProfile?: ThresholdProfile;
   marketRegime?: MarketRegimeState;
@@ -846,25 +883,18 @@ import { detectAdaptiveMarketRegime } from "./regime_engine.js";
 export function evaluateReusableEvidenceModules(input: ReusableEvidenceModulesInput): {
   modules: EvidenceModuleOutput[];
 } {
-  const nowIso = new Date().toISOString();
-  const fallbackContract: ScopedDataContract = input.dataContract ?? {
-    instrument: input.instrument,
-    asset_class: String(input.assetClass),
-    timeframe: input.timeframe,
-    evaluated_at: nowIso,
-    overall_status: input.bars.length > 0 ? "AVAILABLE" : "UNKNOWN",
-    mode: input.modeTag === "LIVE" ? "LIVE" : "HISTORICAL",
-    stale_after_seconds: input.staleAfterSec ?? 120,
-    age_seconds: input.quoteAgeSec ?? 0,
-    bars_count: input.bars.length,
-    ohlc_valid: true,
-    timestamps_monotonic: true,
-    duplicates_count: 0,
-    missing_required_fields: [],
-    optional_degraded_fields: [],
-    fields: {},
-    issues: [],
-  };
+  const evaluatedContract: ScopedDataContract =
+    input.dataContract ??
+    assessScopedDataContract({
+      instrument: input.instrument,
+      assetClass: String(input.assetClass),
+      timeframe: input.timeframe,
+      bars: input.bars,
+      hasDepth: input.hasDepth,
+      hasGreeks: input.hasGreeks,
+      mode: input.modeTag === "LIVE" ? "LIVE" : "HISTORICAL",
+      staleAfterSeconds: input.staleAfterSec ?? 120,
+    });
   const fallbackRegime: MarketRegimeState =
     input.marketRegime ??
     detectAdaptiveMarketRegime({
@@ -881,7 +911,8 @@ export function evaluateReusableEvidenceModules(input: ReusableEvidenceModulesIn
     });
   const ctx: EvidenceEvaluationContext = {
     ...input,
-    dataContract: fallbackContract,
+    mtfRows: input.mtfRows ?? [],
+    dataContract: evaluatedContract,
     thresholdProfile: fallbackProfile,
     marketRegime: fallbackRegime,
     marketState: input.marketState ?? "CLOSED",

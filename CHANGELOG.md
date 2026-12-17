@@ -1,3 +1,11 @@
+## 2.6.0 — Comprehensive Audit Remediation & Governance Verification (2026-12-17)
+- Added governance control suite (`docs/MASTER_REQUIREMENTS.md`, `docs/REQUIREMENTS_TRACEABILITY.csv`, `docs/IMPLEMENTATION_LEDGER.md`, phase acceptance reports, and `docs/FINAL_TECHNICAL_ACCEPTANCE_REPORT.md`).
+- Hardened SQLite write-error visibility (`db.ping()` `write_error_count` / `last_error`), symlink-confined backup restoration (`db.restoreBackup`), and external feed resolution (`realpathSync`).
+- Added unified `E00–E36` runtime execution contracts (`executeEngineContract`) and honest source capability register (`GET /system/capabilities` and `/health`).
+- Hardened Express API security (`requireDashboardRequest` origin/fetch-site/rate-limit + `BNF_API_TOKEN` option) and path-aware JSON payload limits (`1mb` scoped to `/universe/nifty500/import`, `64kb` elsewhere).
+- Enforced contract expiry gates (`EXPIRY_CONTRACT_EXPIRED`, `MISSING_EXPIRY`, 0-DTE gamma warning, correlated exposure warnings), contract-specific tick-size rounding, ATM + active expiry option resolution, MCX `COMMODITY` suite routing, and SmartAPI REST/historical OHLC geometry validation + Telegram `AbortController` timeout/`429 retry_after`/3-attempt retry queue.
+- Added `tests/no_lookahead.test.ts` and `tests/audit_regressions.test.ts` (129/129 tests passing, `tsc` + `tsc --noEmit` + `eslint firestore.rules` clean).
+
 # 2.1.0\n- Added configurable session/opening-range context and OB annotation heuristic.\n- Added structure-break observations, depth change tracking, sweep follow-up, options expiry aggregation, event attribution and lifecycle records.\n- Expanded tests to 12 passing cases.\n\n# 2.0.0\n- Initial modular 27-engine research architecture.\n
 
 ## v2.2.0

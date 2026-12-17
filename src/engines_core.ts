@@ -2565,4 +2565,335 @@ export function computeConstituentBreadth(stocks: ConstituentStockSnapshot[]): C
   };
 }
 
+// Unified Engine Contract Runtime Standard (Spec §3.D)
+export interface EngineExecutionContext {
+  bars?: RawRow[];
+  rows?: RawRow[];
+  depth_snapshots?: DepthSnapshot[];
+  instrument_map?: Record<string, InstrumentMeta>;
+  config?: ResearchConfig;
+  reference_date?: string;
+  now_ms?: number;
+  last_quote_iso?: string | null;
+  last_depth_iso?: string | null;
+  has_greeks?: boolean;
+  available_streams?: Array<"SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | "COMMODITY" | "DEPTH" | "GREEKS">;
+}
+
+export interface EngineExecutionResult {
+  engine_id: string;
+  engine_name: string;
+  engine_version: string;
+  config_version: string;
+  execution_state: "EXECUTED" | "SKIPPED_NO_DATA" | "BLOCKED_QUALITY" | "PARTIAL";
+  quality_requirements: {
+    requires_valid_ohlc: boolean;
+    requires_depth: boolean;
+    requires_greeks: boolean;
+    min_bars: number;
+  };
+  failure_policy: {
+    on_missing_data: "RETURN_UNKNOWN" | "BLOCK_DEPENDENT" | "QUARANTINE";
+    detail: string;
+  };
+  provenance: {
+    evidence_class: EvidenceLabel;
+    source_count: number;
+    code_version: string;
+    executed_at: string;
+    input_hash: string;
+  };
+  metrics: {
+    duration_ms: number;
+    input_records: number;
+    output_records: number;
+  };
+  output: unknown;
+}
+
+export interface RuntimeEngineContract {
+  engine_id: string;
+  engine_version: string;
+  spec: EngineContractSpec;
+  quality_requirements: EngineExecutionResult["quality_requirements"];
+  failure_policy: EngineExecutionResult["failure_policy"];
+  execute: (ctx: EngineExecutionContext) => EngineExecutionResult;
+}
+
+const MIN_BARS_BY_ENGINE: Record<string, number> = {
+  E00: 0,
+  E01: 0,
+  E02: 0,
+  E03: 1,
+  E04: 5,
+  E05: 0,
+  E06: 14,
+  E07: 7,
+  E08: 5,
+  E09: 20,
+  E10: 4,
+  E11: 1,
+  E12: 0,
+  E13: 5,
+  E14: 20,
+  E15: 1,
+  E16: 0,
+  E17: 1,
+  E18: 0,
+  E19: 5,
+  E20: 1,
+  E21: 5,
+  E22: 0,
+  E23: 1,
+  E24: 0,
+  E25: 5,
+  E26: 0,
+  E27: 0,
+  E28: 2,
+  E29: 5,
+  E30: 5,
+  E31: 5,
+  E32: 2,
+  E33: 5,
+  E34: 1,
+  E35: 7,
+  E36: 0,
+};
+
+export function getEngineRuntimeContract(engineId: string): RuntimeEngineContract | null {
+  const id = String(engineId || "").toUpperCase();
+  const spec = ALL_ENGINE_CONTRACTS.find((c) => c.id === id);
+  if (!spec) return null;
+  const requiresDepth = id === "E05" || id === "E12";
+  const requiresGreeks = id === "E16";
+  const minBars = MIN_BARS_BY_ENGINE[id] ?? 1;
+  const qualityRequirements: EngineExecutionResult["quality_requirements"] = {
+    requires_valid_ohlc: !["E00", "E05", "E16", "E18", "E22", "E24", "E26", "E27"].includes(id),
+    requires_depth: requiresDepth,
+    requires_greeks: requiresGreeks,
+    min_bars: minBars,
+  };
+  const failurePolicy: EngineExecutionResult["failure_policy"] = {
+    on_missing_data: id === "E02" || id === "E00" ? "QUARANTINE" : id === "E35" ? "BLOCK_DEPENDENT" : "RETURN_UNKNOWN",
+    detail: spec.failure_behaviour,
+  };
+
+  return {
+    engine_id: spec.id,
+    engine_version: CODE_VERSION,
+    spec,
+    quality_requirements: qualityRequirements,
+    failure_policy: failurePolicy,
+    execute: (ctx: EngineExecutionContext): EngineExecutionResult => {
+      const startNs = Date.now();
+      const bars = Array.isArray(ctx.bars) ? ctx.bars : [];
+      const rows = Array.isArray(ctx.rows) && ctx.rows.length ? ctx.rows : bars;
+      const depth = Array.isArray(ctx.depth_snapshots) ? ctx.depth_snapshots : [];
+      const cfgVersion = ctx.config?.version || "1.0.0";
+      const inputHash = crypto
+        .createHash("sha256")
+        .update(`${spec.id}|${rows.length}|${bars.length}|${depth.length}|${bars[bars.length - 1]?.timestamp || ""}`)
+        .digest("hex")
+        .slice(0, 16);
+
+      let executionState: EngineExecutionResult["execution_state"] = "EXECUTED";
+      let output: unknown = null;
+      let outputCount = 0;
+
+      if (bars.length < minBars && !requiresDepth && id !== "E00" && id !== "E02") {
+        executionState = "SKIPPED_NO_DATA";
+        output = { status: "UNKNOWN", reason: `Requires at least ${minBars} confirmed bars (received ${bars.length}).` };
+      } else if (requiresDepth && !depth.length) {
+        executionState = "SKIPPED_NO_DATA";
+        output = evaluateDepthResiliency([]);
+      } else if (id === "E00") {
+        const map = ctx.instrument_map || {};
+        const checks = rows.slice(-20).map((r) => validateInstrumentContract(r, map, ctx.reference_date));
+        output = { validated: checks.length, rejected: checks.filter((c) => !c.valid).length, checks };
+        outputCount = checks.length;
+      } else if (id === "E02") {
+        const qg = evaluateQualityGate({
+          rows,
+          lastQuoteIso: ctx.last_quote_iso ?? (rows[rows.length - 1]?.timestamp || null),
+          lastDepthIso: ctx.last_depth_iso ?? (depth[depth.length - 1]?.timestamp || null),
+          hasGreeks: Boolean(ctx.has_greeks),
+          instrumentMap: ctx.instrument_map,
+          nowMs: ctx.now_ms,
+        });
+        executionState = qg.overall_state === "INVALID" ? "BLOCKED_QUALITY" : "EXECUTED";
+        output = qg;
+        outputCount = qg.issues.length;
+      } else if (id === "E04") {
+        const lv = evaluateLiquidityLevels(bars);
+        output = lv;
+        outputCount = lv.length;
+      } else if (id === "E05") {
+        const dRep = evaluateDepthResiliency(depth);
+        output = dRep;
+        outputCount = dRep.snapshots_analyzed;
+      } else if (id === "E06") {
+        const swp = evaluateSweepLifecycle(bars);
+        output = swp;
+        outputCount = swp.length;
+      } else if (id === "E07") {
+        const st = evaluateStructureWithProtectedSwings(bars);
+        output = st;
+        outputCount = st.external_swings.length + st.breaks.length;
+      } else if (id === "E08") {
+        const zn = evaluateZoneLifecycles(bars);
+        output = { zones: zn, opposing_overlaps: detectOverlappingOpposingZones(zn) };
+        outputCount = zn.length;
+      } else if (id === "E10") {
+        const poc = computeDevelopingPocSeries(bars);
+        output = poc;
+        outputCount = poc.length;
+      } else if (id === "E13") {
+        const imp = computeMarketImpactRecords(bars);
+        output = imp;
+        outputCount = imp.length;
+      } else {
+        output = {
+          engine_id: spec.id,
+          engine: spec.engine,
+          state_model: spec.state_model,
+          category: spec.category,
+          input_bars: bars.length,
+        };
+        outputCount = bars.length > 0 ? 1 : 0;
+      }
+
+      return {
+        engine_id: spec.id,
+        engine_name: spec.engine,
+        engine_version: CODE_VERSION,
+        config_version: cfgVersion,
+        execution_state: executionState,
+        quality_requirements: qualityRequirements,
+        failure_policy: failurePolicy,
+        provenance: {
+          evidence_class: spec.evidence_class,
+          source_count: rows.length,
+          code_version: CODE_VERSION,
+          executed_at: new Date().toISOString(),
+          input_hash: inputHash,
+        },
+        metrics: {
+          duration_ms: Math.max(0, Date.now() - startNs),
+          input_records: rows.length,
+          output_records: outputCount,
+        },
+        output,
+      };
+    },
+  };
+}
+
+export function executeEngineContract(engineId: string, ctx: EngineExecutionContext): EngineExecutionResult {
+  const contract = getEngineRuntimeContract(engineId);
+  if (!contract) {
+    throw new Error(`Unknown engine contract: ${engineId}`);
+  }
+  return contract.execute(ctx);
+}
+
+// Explicit Source Capability Register (Spec §3.C)
+export interface SourceCapabilityRegister {
+  generated_at: string;
+  read_only: true;
+  capabilities: {
+    index_spot_ohlcv: { supported: boolean; asset_class: "SPOT"; evidence: "OBSERVED"; supported_fields: string[]; unavailable_fields: string[] };
+    index_futures_ohlcv_oi: { supported: boolean; asset_class: "FUTURES"; evidence: "OBSERVED"; supported_fields: string[]; unavailable_fields: string[] };
+    nse_equity_ohlcv: { supported: boolean; asset_class: "EQUITY"; evidence: "OBSERVED"; supported_fields: string[]; unavailable_fields: string[]; limitation: string };
+    mcx_commodity_futures: { supported: boolean; asset_class: "COMMODITY"; evidence: "OBSERVED"; supported_fields: string[]; unavailable_fields: string[]; limitation: string };
+    options_greeks_oi: { supported: boolean; asset_class: "OPTIONS"; evidence: "OBSERVED"; supported_fields: string[]; unavailable_fields: string[]; limitation: string };
+    l2_market_depth: { supported: boolean; asset_class: "FUTURES|COMMODITY|EQUITY"; evidence: "OBSERVED"; supported_fields: string[]; unavailable_fields: string[]; limitation: string };
+    india_vix: { supported: boolean; evidence: "OBSERVED"; unavailable_when_missing: "UNKNOWN" };
+    participant_identity: { supported: false; reason: "Broker feed never discloses participant/institutional identity (FII/DII/retail)." };
+    exchange_aggressor_flag: { supported: false; reason: "Exchange feed omits true trade-aggressor side; only Mode-3 Lee-Ready DERIVED or bar-close PROXY allowed." };
+    order_execution: { supported: false; reason: "Strictly read-only market research terminal; zero broker order execution APIs." };
+  };
+}
+
+export function buildSourceCapabilityRegister(observed?: {
+  hasSpot?: boolean;
+  hasFutures?: boolean;
+  hasEquity?: boolean;
+  hasCommodity?: boolean;
+  hasGreeks?: boolean;
+  hasDepth?: boolean;
+  hasVix?: boolean;
+}): SourceCapabilityRegister {
+  const o = observed || {};
+  return {
+    generated_at: new Date().toISOString(),
+    read_only: true,
+    capabilities: {
+      index_spot_ohlcv: {
+        supported: Boolean(o.hasSpot),
+        asset_class: "SPOT",
+        evidence: "OBSERVED",
+        supported_fields: ["open", "high", "low", "close", "ltp"],
+        unavailable_fields: ["volume", "oi", "bid", "ask", "depth"],
+      },
+      index_futures_ohlcv_oi: {
+        supported: Boolean(o.hasFutures),
+        asset_class: "FUTURES",
+        evidence: "OBSERVED",
+        supported_fields: ["open", "high", "low", "close", "volume", "oi"],
+        unavailable_fields: ["exchange_aggressor_flag", "participant_identity"],
+      },
+      nse_equity_ohlcv: {
+        supported: Boolean(o.hasEquity),
+        asset_class: "EQUITY",
+        evidence: "OBSERVED",
+        supported_fields: ["open", "high", "low", "close", "volume"],
+        unavailable_fields: ["oi", "option_chain", "greeks", "l2_depth_on_rest"],
+        limitation: "Cash NSE equities do not carry open interest or options Greeks; live depth requires Mode 3 WS subscription.",
+      },
+      mcx_commodity_futures: {
+        supported: Boolean(o.hasCommodity),
+        asset_class: "COMMODITY",
+        evidence: "OBSERVED",
+        supported_fields: ["open", "high", "low", "close", "volume", "oi", "tick_size", "lot_size", "multiplier"],
+        unavailable_fields: ["option_chain", "equity_breadth", "exchange_aggressor_flag"],
+        limitation: "MCX futures have extended evening session windows (09:00–23:30/23:55 IST) and commodity-specific contract multipliers.",
+      },
+      options_greeks_oi: {
+        supported: Boolean(o.hasGreeks),
+        asset_class: "OPTIONS",
+        evidence: "OBSERVED",
+        supported_fields: ["delta", "gamma", "theta", "vega", "iv", "oi"],
+        unavailable_fields: ["rho", "synthetic_greeks"],
+        limitation: "Rho is not returned by Angel One optionGreek API and remains explicitly UNAVAILABLE.",
+      },
+      l2_market_depth: {
+        supported: Boolean(o.hasDepth),
+        asset_class: "FUTURES|COMMODITY|EQUITY",
+        evidence: "OBSERVED",
+        supported_fields: ["bids_top5", "asks_top5"],
+        unavailable_fields: ["hidden_iceberg_orders", "executed_footprint_side"],
+        limitation: "Mode 3 depth shows displayed top-5 levels only (cancellable resting quotes).",
+      },
+      india_vix: {
+        supported: Boolean(o.hasVix),
+        evidence: "OBSERVED",
+        unavailable_when_missing: "UNKNOWN",
+      },
+      participant_identity: {
+        supported: false,
+        reason: "Broker feed never discloses participant/institutional identity (FII/DII/retail).",
+      },
+      exchange_aggressor_flag: {
+        supported: false,
+        reason: "Exchange feed omits true trade-aggressor side; only Mode-3 Lee-Ready DERIVED or bar-close PROXY allowed.",
+      },
+      order_execution: {
+        supported: false,
+        reason: "Strictly read-only market research terminal; zero broker order execution APIs.",
+      },
+    },
+  };
+}
+
+
 

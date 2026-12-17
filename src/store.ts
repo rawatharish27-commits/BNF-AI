@@ -1350,7 +1350,8 @@ export function classifyOptionSpreadAndLiquidity(params: {
 }
 
 function roundToTick(price: number, tickSize = 0.05): number {
-  return Math.round(price / tickSize) * tickSize;
+  const safeTick = Number.isFinite(tickSize) && tickSize > 0 ? tickSize : 0.05;
+  return Math.round(price / safeTick) * safeTick;
 }
 
 function round2(val: number): number {
@@ -3834,6 +3835,21 @@ class MemoryStore {
     }
   }
 
+  resolveTickSizeForInstrument(instrument?: string | null, assetClass?: string): number {
+    if (instrument) {
+      const meta = Object.values(this.instrumentMap).find((m) => m.instrument === instrument);
+      if (meta?.tick_size != null && Number.isFinite(meta.tick_size) && meta.tick_size > 0) {
+        return meta.tick_size;
+      }
+      const mcx = this.mcxContracts.find((c) => c.instrument === instrument || c.symbol === instrument);
+      if (mcx?.tick_size != null && Number.isFinite(mcx.tick_size) && mcx.tick_size > 0) {
+        return mcx.tick_size;
+      }
+    }
+    if (assetClass === "COMMODITY") return 1;
+    return 0.05;
+  }
+
   resolveNearFuturesContract(
     underlying: UnderlyingSymbol,
     customInstrument?: string
@@ -3842,6 +3858,8 @@ class MemoryStore {
     instrument: string;
     expiry: string | null;
     expired: boolean;
+    expiry_status: "VALID" | "EXPIRED" | "MISSING_EXPIRY" | "UNVERIFIED";
+    dte: number | null;
   } {
     const todayIst = new Intl.DateTimeFormat("en-CA", {
       timeZone: "Asia/Kolkata",
@@ -3849,15 +3867,32 @@ class MemoryStore {
       month: "2-digit",
       day: "2-digit",
     }).format(new Date());
+    const computeDte = (expIso: string | null): number | null => {
+      if (!expIso) return null;
+      const expMs = Date.parse(expIso);
+      const todayMs = Date.parse(todayIst);
+      if (!Number.isFinite(expMs) || !Number.isFinite(todayMs)) return null;
+      return Math.round((expMs - todayMs) / 86_400_000);
+    };
     if (customInstrument) {
       const customMeta =
         Object.values(this.instrumentMap).find((m) => m.instrument === customInstrument) ?? null;
       const customExp = normalizeExpiryIso(customMeta?.expiry);
+      const expired = Boolean(customExp && customExp < todayIst);
+      const expiryStatus: "VALID" | "EXPIRED" | "MISSING_EXPIRY" | "UNVERIFIED" = !customMeta
+        ? "UNVERIFIED"
+        : !customExp
+        ? "MISSING_EXPIRY"
+        : expired
+        ? "EXPIRED"
+        : "VALID";
       return {
         meta: customMeta,
         instrument: customInstrument,
         expiry: customMeta?.expiry ?? null,
-        expired: Boolean(customExp && customExp < todayIst),
+        expired,
+        expiry_status: expiryStatus,
+        dte: computeDte(customExp),
       };
     }
     const candidates = Object.values(this.instrumentMap).filter(
@@ -3869,6 +3904,8 @@ class MemoryStore {
         instrument: `${underlying}-FUT`,
         expiry: null,
         expired: false,
+        expiry_status: "UNVERIFIED",
+        dte: null,
       };
     }
     const sorted = [...candidates].sort((a, b) => {
@@ -3886,11 +3923,19 @@ class MemoryStore {
     });
     const best = sorted[0];
     const bestExp = normalizeExpiryIso(best.expiry);
+    const expired = Boolean(bestExp && bestExp < todayIst);
+    const expiryStatus: "VALID" | "EXPIRED" | "MISSING_EXPIRY" | "UNVERIFIED" = !bestExp
+      ? "MISSING_EXPIRY"
+      : expired
+      ? "EXPIRED"
+      : "VALID";
     return {
       meta: best,
       instrument: best.instrument,
       expiry: best.expiry ?? null,
-      expired: Boolean(bestExp && bestExp < todayIst),
+      expired,
+      expiry_status: expiryStatus,
+      dte: computeDte(bestExp),
     };
   }
 
@@ -3900,22 +3945,77 @@ class MemoryStore {
     customInstrument?: string
   ): string {
     if (customInstrument) return customInstrument;
+    const todayIst = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+
     if (assetClass === "FUTURES") {
       return this.resolveNearFuturesContract(underlying).instrument;
     } else if (assetClass === "OPTIONS") {
+      const spotQuote = this.liveLatest.find(
+        (q) => q.instrument === `${underlying}-SPOT` && (!q.asset_class || q.asset_class === "SPOT")
+      );
+      const spotBars = this.mtfHistory[`${underlying}-SPOT`]?.["5m"] || [];
+      const spotRef =
+        typeof spotQuote?.last_price === "number" && spotQuote.last_price > 0
+          ? spotQuote.last_price
+          : spotBars.length
+          ? spotBars[spotBars.length - 1].close
+          : null;
+
+      const optCandidates = Object.values(this.instrumentMap).filter(
+        (m) => m.asset_class === "OPTIONS" && m.underlying === underlying
+      );
+      if (optCandidates.length) {
+        const sortedOpts = [...optCandidates].sort((a, b) => {
+          const expA = normalizeExpiryIso(a.expiry);
+          const expB = normalizeExpiryIso(b.expiry);
+          const activeA = !expA || expA >= todayIst ? 0 : 1;
+          const activeB = !expB || expB >= todayIst ? 0 : 1;
+          if (activeA !== activeB) return activeA - activeB;
+          if (expA && expB && expA !== expB) return expA.localeCompare(expB);
+          const hasDataA = (this.mtfHistory[a.instrument]?.["5m"]?.length || 0) > 0 ? 0 : 1;
+          const hasDataB = (this.mtfHistory[b.instrument]?.["5m"]?.length || 0) > 0 ? 0 : 1;
+          if (hasDataA !== hasDataB) return hasDataA - hasDataB;
+          if (spotRef != null && a.strike != null && b.strike != null) {
+            return Math.abs(a.strike - spotRef) - Math.abs(b.strike - spotRef);
+          }
+          return a.instrument.localeCompare(b.instrument);
+        });
+        return sortedOpts[0].instrument;
+      }
       const optInst = Object.keys(this.mtfHistory).find(
         (k) => k.startsWith(`${underlying}-`) && (k.includes("-CE-") || k.includes("-PE-"))
       );
       if (optInst) return optInst;
-      const optMeta = Object.values(this.instrumentMap).find(
-        (m) => m.asset_class === "OPTIONS" && m.underlying === underlying
-      );
-      if (optMeta) return optMeta.instrument;
     } else if (assetClass === "EQUITY") {
-      return underlying === "NIFTY" ? "RELIANCE-EQ" : "HDFCBANK-EQ";
+      const preferred = underlying === "NIFTY" ? "RELIANCE-EQ" : "HDFCBANK-EQ";
+      if ((this.mtfHistory[preferred]?.["5m"]?.length || 0) > 0) return preferred;
+      const activeEq = Object.keys(this.mtfHistory).find(
+        (k) => k.endsWith("-EQ") && (this.mtfHistory[k]?.["5m"]?.length || 0) > 0
+      );
+      if (activeEq) return activeEq;
+      const liveEq = this.liveLatest.find((q) => q.asset_class === "EQUITY" && typeof q.instrument === "string");
+      if (liveEq) return String(liveEq.instrument);
+      return preferred;
     } else if (assetClass === "COMMODITY") {
-      const mcxLive = this.liveLatest.find((q) => q.asset_class === "COMMODITY" && typeof q.instrument === "string");
+      const activeContracts = this.mcxContracts.filter((c) => {
+        const expIso = normalizeExpiryIso(c.expiry);
+        return !c.is_next_expiry && (!expIso || expIso >= todayIst);
+      });
+      const mcxWithHistory = activeContracts.find((c) => (this.mtfHistory[c.instrument]?.["5m"]?.length || 0) > 0);
+      if (mcxWithHistory) return mcxWithHistory.instrument;
+      const mcxLive = this.liveLatest.find((q) => {
+        if (q.asset_class !== "COMMODITY" || typeof q.instrument !== "string") return false;
+        const expMeta = this.mcxContracts.find((c) => c.instrument === q.instrument);
+        const expIso = normalizeExpiryIso(expMeta?.expiry);
+        return !expIso || expIso >= todayIst;
+      });
       if (mcxLive) return String(mcxLive.instrument);
+      if (activeContracts.length) return activeContracts[0].instrument;
       if (this.mcxContracts.length) return this.mcxContracts[0].instrument;
       return "MCX-GOLD-FUT";
     }
@@ -7152,6 +7252,7 @@ class MemoryStore {
     const spot5mEarly = this.getBarsForTimeframe(underlying, "SPOT", "5m");
     const futLastTs = fut5mEarly.length ? fut5mEarly[fut5mEarly.length - 1].timestamp : "";
     const spotLastTs = spot5mEarly.length ? spot5mEarly[spot5mEarly.length - 1].timestamp : "";
+    const nearFutEarly = this.resolveNearFuturesContract(underlying);
     const decCacheKey = [
       underlying,
       mState,
@@ -7163,7 +7264,9 @@ class MemoryStore {
       futLastTs,
       spot5mEarly.length,
       spotLastTs,
-      this.activeSignals.length,
+      nearFutEarly.instrument,
+      nearFutEarly.expiry ?? "",
+      this.activeSignals.map((s) => `${s.signal_id}:${s.state}`).join(","),
       this.alertsPaused ? "1" : "0",
       this.riskSettings.slippage_per_unit ?? "",
       this.riskSettings.capital ?? "",
@@ -7436,7 +7539,8 @@ class MemoryStore {
     }
 
     // Candidate direction: smaller TF (15m/5m) setup must align with HTF Trend
-    const atrBuffer = avgRange5 && avgRange5 > 0 ? roundToTick(avgRange5 * 0.5) : roundToTick(lastPrice * 0.001);
+    const instTick = this.resolveTickSizeForInstrument(activeInstrument, assetClass);
+    const atrBuffer = avgRange5 && avgRange5 > 0 ? roundToTick(avgRange5 * 0.5, instTick) : roundToTick(lastPrice * 0.001, instTick);
     const dealHigh = analytics5m.structure.deal_high || lastPrice + atrBuffer * 6;
     const dealLow = analytics5m.structure.deal_low || lastPrice - atrBuffer * 6;
 
@@ -7471,28 +7575,28 @@ class MemoryStore {
       Math.max(20, round2(lastPrice * 0.0012));
     const minIntradayRisk =
       underlying === "BANKNIFTY"
-        ? Math.max(25, roundToTick(intradayAtr * 0.7))
-        : Math.max(12, roundToTick(intradayAtr * 0.7));
+        ? Math.max(25, roundToTick(intradayAtr * 0.7, instTick))
+        : Math.max(12, roundToTick(intradayAtr * 0.7, instTick));
     const maxIntradayRisk =
       underlying === "BANKNIFTY"
-        ? Math.min(180, Math.max(70, roundToTick(intradayAtr * 2.2)))
-        : Math.min(75, Math.max(30, roundToTick(intradayAtr * 2.2)));
+        ? Math.min(180, Math.max(70, roundToTick(intradayAtr * 2.2, instTick)))
+        : Math.min(75, Math.max(30, roundToTick(intradayAtr * 2.2, instTick)));
 
     if (direction === "BULLISH") {
       entry = round2(lastPrice);
       const recentIntradayLow = intradayWindow.length
         ? Math.min(...intradayWindow.map((b) => b.low ?? b.close))
         : (lastBar.low ?? lastPrice - atrBuffer * 2);
-      const candidateSl = round2(roundToTick(Math.min(recentIntradayLow, lastPrice - atrBuffer) - atrBuffer * 0.35));
+      const candidateSl = round2(roundToTick(Math.min(recentIntradayLow, lastPrice - atrBuffer) - atrBuffer * 0.35, instTick));
       const rawRisk = round2(entry - candidateSl);
       riskPoints = round2(
         Math.min(maxIntradayRisk, Math.max(minIntradayRisk, Number.isFinite(rawRisk) && rawRisk > 0 ? rawRisk : minIntradayRisk))
       );
-      stopLoss = round2(roundToTick(entry - riskPoints));
+      stopLoss = round2(roundToTick(entry - riskPoints, instTick));
       if (riskPoints > 0) {
-        t1 = round2(roundToTick(entry + riskPoints * 1.5));
-        t2 = round2(roundToTick(entry + riskPoints * 2.0));
-        t3 = round2(roundToTick(entry + riskPoints * 2.5));
+        t1 = round2(roundToTick(entry + riskPoints * 1.5, instTick));
+        t2 = round2(roundToTick(entry + riskPoints * 2.0, instTick));
+        t3 = round2(roundToTick(entry + riskPoints * 2.5, instTick));
         rewardRatio = round2((t1 - entry) / riskPoints);
         rrValid = rewardRatio >= 1.5;
       }
@@ -7501,16 +7605,16 @@ class MemoryStore {
       const recentIntradayHigh = intradayWindow.length
         ? Math.max(...intradayWindow.map((b) => b.high ?? b.close))
         : (lastBar.high ?? lastPrice + atrBuffer * 2);
-      const candidateSl = round2(roundToTick(Math.max(recentIntradayHigh, lastPrice + atrBuffer) + atrBuffer * 0.35));
+      const candidateSl = round2(roundToTick(Math.max(recentIntradayHigh, lastPrice + atrBuffer) + atrBuffer * 0.35, instTick));
       const rawRisk = round2(candidateSl - entry);
       riskPoints = round2(
         Math.min(maxIntradayRisk, Math.max(minIntradayRisk, Number.isFinite(rawRisk) && rawRisk > 0 ? rawRisk : minIntradayRisk))
       );
-      stopLoss = round2(roundToTick(entry + riskPoints));
+      stopLoss = round2(roundToTick(entry + riskPoints, instTick));
       if (riskPoints > 0) {
-        t1 = round2(roundToTick(entry - riskPoints * 1.5));
-        t2 = round2(roundToTick(entry - riskPoints * 2.0));
-        t3 = round2(roundToTick(entry - riskPoints * 2.5));
+        t1 = round2(roundToTick(entry - riskPoints * 1.5, instTick));
+        t2 = round2(roundToTick(entry - riskPoints * 2.0, instTick));
+        t3 = round2(roundToTick(entry - riskPoints * 2.5, instTick));
         rewardRatio = round2((entry - t1) / riskPoints);
         rrValid = rewardRatio >= 1.5;
       }
@@ -7870,16 +7974,16 @@ class MemoryStore {
       const recentIntradayLow = intradayWindow.length
         ? Math.min(...intradayWindow.map((b) => b.low ?? b.close))
         : (lastBar.low ?? lastPrice - atrBuffer * 2);
-      const candidateSl = round2(roundToTick(Math.min(recentIntradayLow, lastPrice - atrBuffer) - atrBuffer * 0.35));
+      const candidateSl = round2(roundToTick(Math.min(recentIntradayLow, lastPrice - atrBuffer) - atrBuffer * 0.35, instTick));
       const rawRisk = round2(canEntry - candidateSl);
       canRiskPoints = round2(
         Math.min(maxIntradayRisk, Math.max(minIntradayRisk, Number.isFinite(rawRisk) && rawRisk > 0 ? rawRisk : minIntradayRisk))
       );
-      canStopLoss = round2(roundToTick(canEntry - canRiskPoints));
+      canStopLoss = round2(roundToTick(canEntry - canRiskPoints, instTick));
       if (canRiskPoints > 0) {
-        canT1 = round2(roundToTick(canEntry + canRiskPoints * 1.5));
-        canT2 = round2(roundToTick(canEntry + canRiskPoints * 2.0));
-        canT3 = round2(roundToTick(canEntry + canRiskPoints * 2.5));
+        canT1 = round2(roundToTick(canEntry + canRiskPoints * 1.5, instTick));
+        canT2 = round2(roundToTick(canEntry + canRiskPoints * 2.0, instTick));
+        canT3 = round2(roundToTick(canEntry + canRiskPoints * 2.5, instTick));
         canRewardRatio = round2((canT1 - canEntry) / canRiskPoints);
       }
     } else if (canonicalDirection === "BEARISH") {
@@ -7887,16 +7991,16 @@ class MemoryStore {
       const recentIntradayHigh = intradayWindow.length
         ? Math.max(...intradayWindow.map((b) => b.high ?? b.close))
         : (lastBar.high ?? lastPrice + atrBuffer * 2);
-      const candidateSl = round2(roundToTick(Math.max(recentIntradayHigh, lastPrice + atrBuffer) + atrBuffer * 0.35));
+      const candidateSl = round2(roundToTick(Math.max(recentIntradayHigh, lastPrice + atrBuffer) + atrBuffer * 0.35, instTick));
       const rawRisk = round2(candidateSl - canEntry);
       canRiskPoints = round2(
         Math.min(maxIntradayRisk, Math.max(minIntradayRisk, Number.isFinite(rawRisk) && rawRisk > 0 ? rawRisk : minIntradayRisk))
       );
-      canStopLoss = round2(roundToTick(canEntry + canRiskPoints));
+      canStopLoss = round2(roundToTick(canEntry + canRiskPoints, instTick));
       if (canRiskPoints > 0) {
-        canT1 = round2(roundToTick(canEntry - canRiskPoints * 1.5));
-        canT2 = round2(roundToTick(canEntry - canRiskPoints * 2.0));
-        canT3 = round2(roundToTick(canEntry - canRiskPoints * 2.5));
+        canT1 = round2(roundToTick(canEntry - canRiskPoints * 1.5, instTick));
+        canT2 = round2(roundToTick(canEntry - canRiskPoints * 2.0, instTick));
+        canT3 = round2(roundToTick(canEntry - canRiskPoints * 2.5, instTick));
         canRewardRatio = round2((canEntry - canT1) / canRiskPoints);
       }
     }
@@ -7952,6 +8056,25 @@ class MemoryStore {
         : hasHistory
         ? "HISTORICAL_RESEARCH"
         : "UNAVAILABLE";
+    if (nearFutResolved.expired) {
+      pipelineExtraReasons.push("EXPIRY_CONTRACT_EXPIRED");
+    }
+    const expiryDayGammaWarning =
+      nearFutResolved.dte === 0
+        ? "EXPIRY_DAY_0DTE: DTE 0 expiry-day gamma & basis pin risk active; elevated intraday whipsaw probability."
+        : null;
+    const openSameUnderlying = this.activeSignals.filter(
+      (s) =>
+        (s.state === "ACTIVE" || s.state === "TARGET_1_HIT" || s.state === "TARGET_2_HIT") &&
+        (s.underlying === underlying ||
+          (underlying === "BANKNIFTY" &&
+            ["HDFCBANK-EQ", "ICICIBANK-EQ", "SBIN-EQ", "KOTAKBANK-EQ", "AXISBANK-EQ"].includes(String(s.instrument))))
+    );
+    const correlatedExposureWarnings = openSameUnderlying.length
+      ? [
+          `Correlated exposure warning: ${openSameUnderlying.length} active signal(s) already tracked on ${underlying}/constituents (${openSameUnderlying.map((s) => `${s.instrument}:${s.direction}`).join(", ")}).`,
+        ]
+      : [];
     const futEligibility = evaluateSignalEligibility({
       hasSetup: canonicalVerdict === "BUY" || canonicalVerdict === "SELL",
       direction: canonicalDirection,
@@ -7960,7 +8083,9 @@ class MemoryStore {
       target1: canT1,
       freshness: futFreshness,
       marketOpenOrStreamConfirmed: activeMode === "LIVE_FUTURES_CONFIRMED",
-      instrumentMetadataValid: Boolean(futMeta && futLotSize != null && futLotSize > 0),
+      instrumentMetadataValid: Boolean(
+        futMeta && futLotSize != null && futLotSize > 0 && !nearFutResolved.expired
+      ),
       sizing: canSizing,
       extraReasons: pipelineExtraReasons,
     });
@@ -8031,6 +8156,8 @@ class MemoryStore {
       },
       signal_eligibility: futEligibility.status,
       eligibility_reasons: futEligibility.reasons,
+      expiry_day_gamma_warning: expiryDayGammaWarning,
+      correlated_exposure_warnings: correlatedExposureWarnings,
       rationale: canonicalRationale,
       telegram_eligible:
         (canonicalVerdict === "BUY" || canonicalVerdict === "SELL") &&
@@ -8358,13 +8485,14 @@ class MemoryStore {
       };
     }
 
+    const optTick = this.resolveTickSizeForInstrument(chosen.inst, "OPTIONS");
     const ltp = round2(chosen.ltp);
-    const optRisk = round2(Math.min(75, Math.max(10, roundToTick(ltp * 0.18))));
-    const optSl = round2(roundToTick(Math.max(1, ltp - optRisk)));
+    const optRisk = round2(Math.min(75, Math.max(10, roundToTick(ltp * 0.18, optTick))));
+    const optSl = round2(roundToTick(Math.max(1, ltp - optRisk), optTick));
     const actualRisk = round2(Math.max(1, ltp - optSl));
-    const optT1 = round2(roundToTick(ltp + actualRisk * 1.5));
-    const optT2 = round2(roundToTick(ltp + actualRisk * 2.0));
-    const optT3 = round2(roundToTick(ltp + actualRisk * 2.5));
+    const optT1 = round2(roundToTick(ltp + actualRisk * 1.5, optTick));
+    const optT2 = round2(roundToTick(ltp + actualRisk * 2.0, optTick));
+    const optT3 = round2(roundToTick(ltp + actualRisk * 2.5, optTick));
     const optMeta = Object.values(this.instrumentMap).find((m) => m.instrument === chosen.inst);
     const optToken = chosen.legVal?.token ?? resolveInstrumentToken(this.instrumentMap, chosen.inst, optMeta);
     const optExpiry = normalizeExpiryIso(optMeta?.expiry) || (chosen.legVal?.expiry ? normalizeExpiryIso(chosen.legVal.expiry) : null);
@@ -9182,51 +9310,62 @@ class MemoryStore {
     includeVariantComparison = false
   ) {
     const cfg = loadConfig();
-    const futBars = this.getBarsForTimeframe(underlying, "FUTURES", tf);
+    const nearFut = this.resolveNearFuturesContract(underlying);
+    const futBars = !nearFut.expired
+      ? this.getBarsForTimeframe(underlying, "FUTURES", tf, nearFut.instrument)
+      : [];
     const spotBars = this.getBarsForTimeframe(underlying, "SPOT", tf);
-    const bars = futBars.length >= 30 ? futBars : spotBars;
-    const futMeta = Object.values(this.instrumentMap).find(
-      (m) => m.asset_class === "FUTURES" && m.underlying === underlying && !m.instrument.includes("-FUT-NEXT-")
-    );
-    const expStr = futMeta?.expiry || null;
-    const dte =
-      expStr && Number.isFinite(Date.parse(expStr))
-        ? Math.max(0, Math.round((Date.parse(expStr) - Date.now()) / 86_400_000))
-        : null;
+    const useFut = !nearFut.expired && futBars.length > 0;
+    const bars = useFut ? futBars : spotBars;
+    const expStr = nearFut.expiry;
+    const dte = nearFut.dte;
     return runChronologicalPaperSimulation(bars, {
       underlying,
+      instrument: useFut ? nearFut.instrument : `${underlying}-SPOT`,
+      asset_class: useFut ? "FUTURES" : "SPOT",
       timeframe: tf,
       variant,
+      lot_size: useFut ? nearFut.meta?.lot_size ?? null : null,
       slippage_points: this.riskSettings.slippage_per_unit ?? (underlying === "BANKNIFTY" ? 2.0 : 1.0),
       swing_lookback: cfg.swing_lookback,
-      expiry_context: expStr
+      expiry_context: useFut && expStr
         ? `${expStr}${dte != null ? ` (DTE ${dte}${dte === 0 ? ", EXPIRY_DAY" : ""})` : ""}`
-        : undefined,
+        : nearFut.expired
+        ? `SPOT_FALLBACK (FUTURES ${nearFut.instrument} EXPIRED)`
+        : "SPOT_FALLBACK (NO_FUTURES_BARS)",
       include_variant_comparison: includeVariantComparison,
     });
   }
 
   runReplayAndAudit(underlying: UnderlyingSymbol = "BANKNIFTY", tf: TimeframeKey = "5m") {
     const cfg = loadConfig();
-    const futBars = this.getBarsForTimeframe(underlying, "FUTURES", tf);
+    const nearFut = this.resolveNearFuturesContract(underlying);
+    const futBars = !nearFut.expired
+      ? this.getBarsForTimeframe(underlying, "FUTURES", tf, nearFut.instrument)
+      : [];
     const spotBars = this.getBarsForTimeframe(underlying, "SPOT", tf);
-    const bars = futBars.length >= 10 ? futBars : spotBars;
-    const replay = runDeterministicReplayCheck(bars.slice(-200), cfg);
-    const versionComparison = runReplayVersionComparison(bars.slice(-200), cfg, {
+    const useFut = !nearFut.expired && futBars.length > 0;
+    const bars = useFut ? futBars : spotBars;
+    const replaySlice = bars.slice(-500);
+    const replay = runDeterministicReplayCheck(replaySlice, cfg);
+    const versionComparison = runReplayVersionComparison(replaySlice, cfg, {
       ...cfg,
       version: `${cfg.version}-alt`,
       sweep_followup_bars: Math.max(2, cfg.sweep_followup_bars + 2),
     });
-    const replayAsset: "FUTURES" | "SPOT" = futBars.length >= 10 ? "FUTURES" : "SPOT";
-    const an = this.getIndexAnalytics(underlying, tf, replayAsset);
-    const simPaper = runChronologicalPaperSimulation(bars.slice(-200), {
+    const replayAsset: "FUTURES" | "SPOT" = useFut ? "FUTURES" : "SPOT";
+    const an = this.getIndexAnalytics(underlying, tf, replayAsset, replayAsset === "FUTURES" ? nearFut.instrument : undefined);
+    const simPaper = runChronologicalPaperSimulation(replaySlice, {
       underlying,
+      instrument: replayAsset === "FUTURES" ? nearFut.instrument : `${underlying}-SPOT`,
+      asset_class: replayAsset,
       timeframe: tf,
       variant: "CLOSE_CONFIRMATION",
+      lot_size: replayAsset === "FUTURES" ? nearFut.meta?.lot_size ?? null : null,
       slippage_points: this.riskSettings.slippage_per_unit ?? (underlying === "BANKNIFTY" ? 2.0 : 1.0),
       swing_lookback: cfg.swing_lookback,
     });
-    const auditBars = bars.slice(-200);
+    const auditBars = replaySlice;
     const firstBarMs = auditBars.length ? Date.parse(auditBars[0].timestamp) : Number.NEGATIVE_INFINITY;
     const lastBarMs = auditBars.length ? Date.parse(auditBars[auditBars.length - 1].timestamp) : Number.POSITIVE_INFINITY;
     const allAttribs = db.loadOutcomeAttributions(400);
@@ -9257,19 +9396,19 @@ class MemoryStore {
       deterministic: replay.deterministic,
       audit_passed: audit.passed,
     });
+    const replayInst = futBars.length >= 10 ? nearFut.instrument : `${underlying}-SPOT`;
     const adaptiveReplay = runAdaptiveHistoricalReplay({
       underlying,
-      instrument: futBars.length >= 10 ? this.resolveTargetInstrument(underlying, "FUTURES") : `${underlying}-SPOT`,
-      assetClass: futBars.length >= 10 ? "FUTURES" : "SPOT",
+      instrument: replayInst,
+      assetClass: replayAsset,
       timeframe: tf,
-      bars: bars.slice(-160),
+      bars: bars.slice(-300),
       mtfRows: an.multi_timeframe,
       configVersion: cfg.version,
       swingLookback: cfg.swing_lookback,
       slippagePoints: this.riskSettings.slippage_per_unit ?? (underlying === "BANKNIFTY" ? 2.0 : 1.0),
     });
-    const replayInst = futBars.length >= 10 ? this.resolveTargetInstrument(underlying, "FUTURES") : `${underlying}-SPOT`;
-    const replayAssetCls = futBars.length >= 10 ? "FUTURES" : "SPOT";
+    const replayAssetCls = replayAsset;
     if (bars.length > 0) {
       this.noteEngineExecution("E25", replay.deterministic, {
         instrument_id: replayInst,
@@ -9929,10 +10068,11 @@ class MemoryStore {
         });
       }
 
+      const eqTick = this.resolveTickSizeForInstrument(cfg.instrument, "EQUITY");
       const rawRisk = (atr5m ?? lastPrice * 0.004) * 1.4;
-      const minEqRisk = Math.max(0.5, roundToTick(lastPrice * 0.0035));
-      const maxEqRisk = Math.max(minEqRisk + 1, roundToTick(lastPrice * 0.014));
-      const riskPts = round2(roundToTick(Math.min(maxEqRisk, Math.max(minEqRisk, rawRisk))));
+      const minEqRisk = Math.max(0.5, roundToTick(lastPrice * 0.0035, eqTick));
+      const maxEqRisk = Math.max(minEqRisk + 1, roundToTick(lastPrice * 0.014, eqTick));
+      const riskPts = round2(roundToTick(Math.min(maxEqRisk, Math.max(minEqRisk, rawRisk)), eqTick));
 
       if (bullConfirm && !bearConfirm) {
         const alignedBullSc = sc.candidates.find(
@@ -9966,8 +10106,8 @@ class MemoryStore {
           qualifyingEvidence.push(...bullEvidenceItems);
           const primaryEv = bullEvidenceItems[0];
           const evTs = primaryEv?.time || lastBar5.timestamp;
-          const sl = round2(roundToTick(lastPrice - riskPts));
-          const t1 = round2(roundToTick(lastPrice + riskPts * 1.5));
+          const sl = round2(roundToTick(lastPrice - riskPts, eqTick));
+          const t1 = round2(roundToTick(lastPrice + riskPts * 1.5, eqTick));
           const sizing = calculateRiskSizing({
             settings: this.riskSettings,
             assetClass: "EQUITY",
@@ -10000,8 +10140,8 @@ class MemoryStore {
             entry: lastPrice,
             stop_loss: sl,
             target_1: t1,
-            target_2: round2(roundToTick(lastPrice + riskPts * 2.0)),
-            target_3: round2(roundToTick(lastPrice + riskPts * 2.5)),
+            target_2: round2(roundToTick(lastPrice + riskPts * 2.0, eqTick)),
+            target_3: round2(roundToTick(lastPrice + riskPts * 2.5, eqTick)),
             risk_points: riskPts,
             reward_ratio: 1.5,
             shares: sizing.quantity ?? 0,
@@ -10046,8 +10186,8 @@ class MemoryStore {
           qualifyingEvidence.push(...bearEvidenceItems);
           const primaryEv = bearEvidenceItems[0];
           const evTs = primaryEv?.time || lastBar5.timestamp;
-          const sl = round2(roundToTick(lastPrice + riskPts));
-          const t1 = round2(roundToTick(lastPrice - riskPts * 1.5));
+          const sl = round2(roundToTick(lastPrice + riskPts, eqTick));
+          const t1 = round2(roundToTick(lastPrice - riskPts * 1.5, eqTick));
           const sizing = calculateRiskSizing({
             settings: this.riskSettings,
             assetClass: "EQUITY",
@@ -10080,8 +10220,8 @@ class MemoryStore {
             entry: lastPrice,
             stop_loss: sl,
             target_1: t1,
-            target_2: round2(roundToTick(lastPrice - riskPts * 2.0)),
-            target_3: round2(roundToTick(lastPrice - riskPts * 2.5)),
+            target_2: round2(roundToTick(lastPrice - riskPts * 2.0, eqTick)),
+            target_3: round2(roundToTick(lastPrice - riskPts * 2.5, eqTick)),
             risk_points: riskPts,
             reward_ratio: 1.5,
             shares: sizing.quantity ?? 0,
@@ -10318,7 +10458,7 @@ class MemoryStore {
 
   runStrategyAndSave(params: {
     underlying?: UnderlyingSymbol;
-    asset_class?: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY";
+    asset_class?: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | "COMMODITY";
     instrument?: string;
     timeframe?: TimeframeKey;
     variant?: ResearchExecutionVariant;
@@ -10334,16 +10474,24 @@ class MemoryStore {
     const assetClass = params.asset_class || "FUTURES";
     const tf = params.timeframe || "5m";
     const variant = params.variant || "CLOSE_CONFIRMATION";
-    const bars = this.getBarsForTimeframe(underlying, assetClass, tf, params.instrument);
-    const resolvedInst = params.instrument || bars[0]?.instrument || `${underlying}-${assetClass}`;
+    const nearFut =
+      assetClass === "FUTURES" && !params.instrument ? this.resolveNearFuturesContract(underlying) : null;
+    const effectiveInstrumentParam = params.instrument || nearFut?.instrument;
+    const bars = this.getBarsForTimeframe(underlying, assetClass, tf, effectiveInstrumentParam);
+    const resolvedInst = effectiveInstrumentParam || bars[0]?.instrument || `${underlying}-${assetClass}`;
 
-    const futMeta = Object.values(this.instrumentMap).find(
-      (m) => m.instrument === resolvedInst || (m.asset_class === assetClass && m.underlying === underlying && m.expiry)
-    );
-    const expStr = futMeta?.expiry || null;
+    const mcxMeta =
+      assetClass === "COMMODITY"
+        ? this.mcxContracts.find((c) => c.instrument === resolvedInst || c.symbol === resolvedInst) ?? null
+        : null;
+    const futMeta =
+      Object.values(this.instrumentMap).find((m) => m.instrument === resolvedInst) ?? nearFut?.meta ?? null;
+    const expStr = mcxMeta?.expiry || futMeta?.expiry || nearFut?.expiry || null;
+    const expIso = normalizeExpiryIso(expStr);
+    const todayIst = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
     const dte =
-      expStr && Number.isFinite(Date.parse(expStr))
-        ? Math.max(0, Math.round((Date.parse(expStr) - Date.now()) / 86_400_000))
+      expIso && Number.isFinite(Date.parse(expIso)) && Number.isFinite(Date.parse(todayIst))
+        ? Math.round((Date.parse(expIso) - Date.parse(todayIst)) / 86_400_000)
         : null;
 
     const report = runChronologicalPaperSimulation(bars, {
@@ -10352,6 +10500,7 @@ class MemoryStore {
       asset_class: assetClass,
       timeframe: tf,
       variant,
+      lot_size: futMeta?.lot_size ?? mcxMeta?.lot_size ?? null,
       spread_points: params.spread_points,
       fee_points_roundtrip: params.fee_points_roundtrip,
       slippage_points: params.slippage_points ?? this.riskSettings.slippage_per_unit ?? undefined,
@@ -10370,12 +10519,16 @@ class MemoryStore {
       .digest("hex")
       .slice(0, 14)}`;
     const closedCount = report.trades.length;
-    const winsCount = report.trades.filter((t) => t.outcome === "TARGET").length;
-    const computedWinRate = closedCount > 0 ? round2((winsCount / closedCount) * 100) : null;
+    const winsCount = report.trades.filter((t) => t.net_points > 0).length;
+    const computedWinRate = report.win_rate_pct ?? (closedCount > 0 ? round2((winsCount / closedCount) * 100) : null);
+    const runUnderlying =
+      assetClass === "COMMODITY"
+        ? mcxMeta?.base_commodity || resolvedInst.split("-")[1] || resolvedInst
+        : underlying;
     const run: SavedBacktestRun = {
       run_id: runId,
       created_at: createdAt,
-      underlying,
+      underlying: runUnderlying,
       asset_class: assetClass,
       instrument: resolvedInst,
       timeframe: tf,
@@ -10479,13 +10632,16 @@ class MemoryStore {
     // Also include MCX commodities that have >= 30 historical bars on 5m
     const maxMcx = opts?.maxCommodities ?? Number.POSITIVE_INFINITY;
     const mcxInsts = Object.keys(this.mtfHistory).filter(
-      (k) => (k.startsWith("MCX:") || k.endsWith("-MCX")) && (this.mtfHistory[k]?.["5m"]?.length || 0) >= 30
+      (k) =>
+        (k.startsWith("MCX-") || k.startsWith("MCX:") || k.endsWith("-MCX")) &&
+        !k.includes("-FUT-NEXT-") &&
+        (this.mtfHistory[k]?.["5m"]?.length || 0) >= 30
     );
     for (const mcxInst of mcxInsts.slice(0, maxMcx)) {
       runs.push(
         this.runStrategyAndSave({
           underlying: "BANKNIFTY",
-          asset_class: "EQUITY",
+          asset_class: "COMMODITY",
           instrument: mcxInst,
           timeframe: "5m",
           variant: "CLOSE_CONFIRMATION",

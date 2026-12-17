@@ -3,7 +3,12 @@ import net from "node:net";
 import path from "node:path";
 import express, { type Request, type Response } from "express";
 import { db } from "./src/db.js";
-import { CODE_VERSION, evaluateQualityGate } from "./src/engines_core.js";
+import {
+  ALL_ENGINE_CONTRACTS,
+  buildSourceCapabilityRegister,
+  CODE_VERSION,
+  evaluateQualityGate,
+} from "./src/engines_core.js";
 import { getRecentLogs, logEvent } from "./src/logger.js";
 import { buildScenarioFixtures } from "./src/scenario_engine.js";
 import {
@@ -46,7 +51,14 @@ import type {
 
 const app = express();
 app.set("trust proxy", true);
-app.use(express.json({ limit: "64kb" }));
+const defaultJsonParser = express.json({ limit: "64kb" });
+const largeImportJsonParser = express.json({ limit: "1mb" });
+app.use((req, res, next) => {
+  if (req.path === "/universe/nifty500/import") {
+    return largeImportJsonParser(req, res, next);
+  }
+  return defaultJsonParser(req, res, next);
+});
 app.use(express.static(path.join(ROOT, "public")));
 app.use("/public", express.static(path.join(ROOT, "public")));
 
@@ -56,19 +68,80 @@ function getDashboardHtml(): string {
   return fs.readFileSync(DASHBOARD_HTML_PATH, "utf-8");
 }
 
+const mutationRateBuckets = new Map<string, number[]>();
+
+function isLoopbackIp(ip: string): boolean {
+  const clean = ip.replace(/^::ffff:/i, "");
+  return clean === "127.0.0.1" || clean === "::1" || clean === "localhost";
+}
+
+function isAllowedOrigin(origin: string, hostHeader?: string): boolean {
+  if (!origin || origin === "null") return false;
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    const hostname = parsed.hostname.toLowerCase();
+    if (hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1" || hostname === "[::1]") {
+      return true;
+    }
+    if (hostHeader) {
+      const reqHostname = hostHeader.replace(/:\d+$/, "").toLowerCase();
+      if (reqHostname && hostname === reqHostname) return true;
+    }
+    const appUrl = String(process.env.APP_URL || "").trim();
+    if (appUrl) {
+      try {
+        if (new URL(appUrl).hostname.toLowerCase() === hostname) return true;
+      } catch {
+        // ignore invalid APP_URL
+      }
+    }
+    if (hostname.endsWith(".run.app") || hostname.endsWith(".googleusercontent.com")) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 function requireDashboardRequest(req: Request, res: Response): boolean {
   const origin = req.headers.origin;
-  if (origin && origin !== "null") {
-    try {
-      const parsed = new URL(origin);
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-        res.status(403).json({ detail: "Invalid request origin." });
-        return false;
-      }
-    } catch {
-      res.status(403).json({ detail: "Invalid request origin." });
+  if (origin !== undefined) {
+    if (!isAllowedOrigin(String(origin), req.headers.host)) {
+      res.status(403).json({ detail: "Forbidden cross-origin request." });
       return false;
     }
+  }
+  const fetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
+  if (fetchSite === "cross-site" && !isLoopbackIp(req.ip || "")) {
+    res.status(403).json({ detail: "Forbidden cross-site mutation request." });
+    return false;
+  }
+
+  const configuredToken = String(process.env.BNF_API_TOKEN || "").trim();
+  if (configuredToken) {
+    const authHeader = String(req.headers.authorization || "");
+    const bearerToken = authHeader.toLowerCase().startsWith("bearer ")
+      ? authHeader.slice(7).trim()
+      : "";
+    const altToken = String(req.headers["x-bnf-token"] || "").trim();
+    if (bearerToken !== configuredToken && altToken !== configuredToken) {
+      res.status(401).json({ detail: "Valid bearer token required for mutating operation." });
+      return false;
+    }
+  }
+
+  if (process.env.BNF_DISABLE_RATE_LIMIT !== "1") {
+    const clientKey = `${req.ip || "local"}:${req.path}`;
+    const now = Date.now();
+    const recent = (mutationRateBuckets.get(clientKey) || []).filter((ts) => now - ts < 10_000);
+    if (recent.length >= 60) {
+      res.status(429).json({ detail: "Rate limit exceeded for dashboard mutations. Retry shortly." });
+      return false;
+    }
+    recent.push(now);
+    mutationRateBuckets.set(clientKey, recent);
   }
   return true;
 }
@@ -114,13 +187,28 @@ function parseVariant(value: unknown): ResearchExecutionVariant {
 app.get("/health", (_req, res) => {
   const dbHealth = db.ping();
   const integrity = db.integrityCheck();
+  const capabilities = buildSourceCapabilityRegister({
+    hasSpot: store.getBarsForTimeframe("BANKNIFTY", "SPOT", "5m").length > 0,
+    hasFutures: store.getBarsForTimeframe("BANKNIFTY", "FUTURES", "5m").length > 0,
+    hasEquity: store.nifty500Members.length > 0,
+    hasCommodity: store.mcxContracts.length > 0,
+    hasGreeks:
+      Array.isArray(store.greeksSnapshot?.contracts) &&
+      (store.greeksSnapshot.contracts as unknown[]).length > 0,
+    hasDepth: store.depthEvents.length > 0,
+    hasVix: store.liveLatest.some((q) => String(q.instrument || "") === "INDIA-VIX"),
+  });
   res.json({
     status: dbHealth.connected && integrity.ok ? "ok" : "degraded",
     mode: "read-only-research",
     blueprint_engines: "E00-E36",
+    registered_engines_count: ALL_ENGINE_CONTRACTS.length,
     database: dbHealth.connected ? "sqlite" : "sqlite-error",
     database_connected: dbHealth.connected,
     sqlite_integrity: integrity,
+    db_write_error_count: dbHealth.write_error_count ?? 0,
+    db_last_error: dbHealth.last_error ?? null,
+    db_last_error_at: dbHealth.last_error_at ?? null,
     database_counts: dbHealth.counts || null,
     schema_migrations_count: db.listSchemaMigrations().length,
     indices: ["BANKNIFTY", "NIFTY"],
@@ -134,6 +222,7 @@ app.get("/health", (_req, res) => {
     multi_asset_coverage: store.getMultiAssetEngineCoverage(),
     nifty500_batch_status: store.getNifty500BatchStatus(),
     feed_entitlements: store.feedEntitlementStatuses,
+    source_capabilities: capabilities,
     order_execution: false,
   });
 });
@@ -413,7 +502,7 @@ app.get("/universe/nifty500/coverage", (_req, res) => {
   });
 });
 
-app.post("/universe/nifty500/import", express.json({ limit: "1mb" }), (req, res) => {
+app.post("/universe/nifty500/import", (req, res) => {
   if (!requireDashboardRequest(req, res)) return;
   const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
   if (!Array.isArray(body.members) || !body.members.length) {
@@ -868,9 +957,12 @@ app.post("/strategy/run", (req, res) => {
     const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
     const sym = parseUnderlying(body.underlying ?? req.query.underlying);
     const rawStratAsset = String(body.asset_class ?? req.query.asset_class ?? "FUTURES").toUpperCase();
-    const assetClass: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" =
-      rawStratAsset === "SPOT" || rawStratAsset === "OPTIONS" || rawStratAsset === "EQUITY"
-        ? (rawStratAsset as "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY")
+    const assetClass: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | "COMMODITY" =
+      rawStratAsset === "SPOT" ||
+      rawStratAsset === "OPTIONS" ||
+      rawStratAsset === "EQUITY" ||
+      rawStratAsset === "COMMODITY"
+        ? (rawStratAsset as "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | "COMMODITY")
         : "FUTURES";
     const tf = parseTimeframe(body.timeframe ?? req.query.timeframe ?? "5m");
     const variant = parseVariant(body.variant ?? req.query.variant);
@@ -938,6 +1030,43 @@ app.get("/system/resources", (_req, res) => {
   res.json(store.getSystemResources());
 });
 
+app.get("/system/capabilities", (_req, res) => {
+  const dbHealth = db.ping();
+  res.json({
+    source_capabilities: buildSourceCapabilityRegister({
+      hasSpot: store.getBarsForTimeframe("BANKNIFTY", "SPOT", "5m").length > 0,
+      hasFutures: store.getBarsForTimeframe("BANKNIFTY", "FUTURES", "5m").length > 0,
+      hasEquity: store.nifty500Members.length > 0,
+      hasCommodity: store.mcxContracts.length > 0,
+      hasGreeks:
+        Array.isArray(store.greeksSnapshot?.contracts) &&
+        (store.greeksSnapshot.contracts as unknown[]).length > 0,
+      hasDepth: store.depthEvents.length > 0,
+      hasVix: store.liveLatest.some((q) => String(q.instrument || "") === "INDIA-VIX"),
+    }),
+    engine_contracts_count: ALL_ENGINE_CONTRACTS.length,
+    engine_contracts: ALL_ENGINE_CONTRACTS.map((c) => ({
+      id: c.id,
+      engine: c.engine,
+      category: c.category,
+      priority: c.implementation_priority,
+      evidence_class: c.evidence_class,
+    })),
+    db_errors: {
+      write_error_count: dbHealth.write_error_count ?? 0,
+      last_error: dbHealth.last_error ?? null,
+      last_error_at: dbHealth.last_error_at ?? null,
+    },
+    bounded_limits: {
+      raw_events_memory_cap: 5000,
+      research_events_memory_cap: 5000,
+      depth_events_memory_cap: 1000,
+      tick_rejections_cap: 2000,
+      alert_ledger_db_cap: 2000,
+    },
+  });
+});
+
 app.get("/system/logs", (_req, res) => {
   res.json({ logs: getRecentLogs(100) });
 });
@@ -982,13 +1111,13 @@ app.post("/system/restore", (req, res) => {
   if (!backupPath) {
     return res.status(400).json({ detail: "backup_path is required." });
   }
-  const backupsDir = path.resolve(ROOT, "data", "backups");
+  const dataRoot = path.resolve(ROOT, "data");
   const resolved = path.resolve(backupPath);
-  if (!resolved.startsWith(backupsDir + path.sep) && !resolved.startsWith(path.resolve(ROOT, "data") + path.sep)) {
+  if (!resolved.startsWith(dataRoot + path.sep)) {
     return res.status(403).json({ detail: "Restore path must reside inside data/ directory." });
   }
   try {
-    const result = db.restoreBackup(resolved);
+    const result = db.restoreBackup(resolved, dataRoot);
     store.invalidateEngineCaches(true);
     logEvent("AUDIT", "E26_RESTORE", "Restored SQLite database from backup", {
       restored_from: result.restored_from,

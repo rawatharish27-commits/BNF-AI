@@ -1,0 +1,1144 @@
+हाँ, इस बार भी कुछ अतिरिक्त समस्याएँ मिली हैं। इसलिए मैं सिर्फ पिछली 10 findings पर रुकने की सलाह नहीं दूँगा।
+
+नए ZIP के source में पिछली समस्याओं के अलावा **Adaptive Paper Simulation, ATR calculation, cost-model look-ahead, trade coverage और calibration status** से जुड़े अलग मुद्दे भी हैं।
+
+एक जरूरी स्पष्टीकरण: मैं यह दावा नहीं करूँगा कि पूरे 127-entry ZIP की हर possible bug खोज ली है। अभी तक जिन code paths को पढ़ा है, उनमें नीचे दिए गए मुद्दे source से justify किए जा सकते हैं। आगे के लिए implementation plan में एक अनिवार्य full-repository audit भी रख रहा हूँ, ताकि Gemini केवल इन ज्ञात मुद्दों को ठीक करके बाकी code को बिना जाँचे complete घोषित न कर सके।
+
+## **1. पिछली findings के अलावा मिली नई समस्याएँ**
+
+### **Finding 11 — Cost calculation में future data का इस्तेमाल**
+
+Confirmed defect — P0
+
+**File:** `src/paper_sim.ts`
+
+**Lines:** 196–201 और 461–465
+
+```
+const lastClose = sorted.length ? sorted[sorted.length - 1].close : 0;
+const isLowNominal = lastClose > 0 && lastClose < 10000;
+```
+
+Adaptive simulation में भी इसी तरह:
+
+```
+const lastClose = sortedBars.length
+  ? sortedBars[sortedBars.length - 1].close
+  : 0;
+```
+
+**समस्या क्यों है?**
+
+पूरे historical dataset का आखिरी Close देखकर पहले के सभी trades के spread, fee और slippage defaults तय किए जा रहे हैं।
+
+उदाहरण: अगर historical period में price पहले 9,000 और बाद में 12,000 हो जाए, तो पूरे historical period का cost model आखिरी price के आधार पर चुना जाएगा।
+
+यह signal-direction का look-ahead नहीं है, लेकिन **historical transaction-cost calculation में future information leakage** है।
+
+**सुधार:** Cost assumptions को instrument/contract metadata या उस समय उपलब्ध market data से तय करें। यदि historical cost उपलब्ध नहीं है, तो पूरे dataset पर एक documented fixed scenario लगाएँ और उसे estimated label करें। Future closing price से पुराने trades की cost classification न करें।
+
+### **Finding 12 — Adaptive simulation snapshots की chronology और index validation नहीं है**
+
+Confirmed validation gap — P1
+
+**File:** `src/paper_sim.ts`
+
+**Lines:** 452–499
+
+```
+for (const snap of signalSnapshots) {
+  ...
+  if (snap.index < cooldownUntil) continue;
+
+  const fillIdx = snap.index + latencyBars;
+  const curBar = sortedBars[snap.index];
+  const fillBar = sortedBars[fillIdx];
+}
+```
+
+**समस्या क्यों है?**
+
+इस function में:
+
+- `signalSnapshots` को sort नहीं किया जाता।
+- Duplicate indices reject नहीं होते।
+- Negative indices reject नहीं होते।
+- Out-of-range indices की स्पष्ट validation नहीं है।
+- Snapshot timestamp को संबंधित bar timestamp से match नहीं किया जाता।
+- Snapshot और bars के instrument/timeframe identity match की पुष्टि नहीं होती।
+
+इसलिए गलत क्रम या गलत source से आए snapshots पर simulation गलत हो सकती है।
+
+**सुधार:** Simulation शुरू होने से पहले snapshots को validate, sort और deduplicate करें। Invalid snapshot को reject करें और rejection reason दर्ज करें।
+
+### **Finding 13 — Adaptive simulation में भी split-crossing trade का जोखिम**
+
+Confirmed defect — P0
+
+**File:** `src/paper_sim.ts`
+
+**Lines:** 471–475, 494–518 और 534–535
+
+```
+const trainCut = Math.floor(totalBars * 0.5);
+const valCut = Math.floor(totalBars * 0.75);
+```
+
+फिर:
+
+```
+const endIdx = Math.min(
+  sortedBars.length - 1,
+  fillIdx + horizonBars
+);
+```
+
+और split केवल signal index से निर्धारित है:
+
+```
+const split =
+  snap.index < trainCut
+    ? "TRAIN"
+    : snap.index < valCut
+    ? "VALIDATION"
+    : "TEST";
+```
+
+**समस्या क्यों है?**
+
+यहाँ भी exit दूसरे split के bars पर हो सकता है, जबकि trade पहले split में दर्ज होता है।
+
+इसलिए regular simulation और adaptive simulation दोनों में split-boundary protection जरूरी है।
+
+**सुधार:** दोनों simulation functions एक ही shared split/embargo implementation इस्तेमाल करें।
+
+### **Finding 14 —&#x20;**`calibration_status`**&#x20;केवल trade count पर निर्भर है**
+
+Confirmed reporting defect — P1
+
+**File:** `src/paper_sim.ts`
+
+**Lines:** 421 और 602
+
+```
+calibration_status: trades.length >= 10
+  ? "CALIBRATED"
+  : "UNKNOWN",
+```
+
+Adaptive simulation में भी यही नियम है।
+
+**समस्या क्यों है?**
+
+दस trades होने का अर्थ यह नहीं कि:
+
+- Validation sample पर्याप्त है।
+- Test sample पर्याप्त है।
+- OOS performance सकारात्मक है।
+- Data leakage नहीं है।
+- Cost model विश्वसनीय है।
+- Strategy statistically reliable है।
+
+इसलिए `CALIBRATED` शब्द वास्तविक evidence से अधिक मजबूत दावा कर सकता है।
+
+**सुधार:** `CALIBRATED` status केवल validated calibration pipeline से आए। Paper simulation report में `SAMPLE_THRESHOLD_MET` जैसी अलग स्थिति रखें।
+
+### **Finding 15 — Coverage percentage वास्तविक signal coverage नहीं बताता**
+
+Confirmed metric-definition defect — P1
+
+**File:** `src/paper_sim.ts`
+
+**Lines:** 357 और 572
+
+```
+const coveragePct =
+  totalBars > 0
+    ? round2((trades.length * horizonBars * 100) / totalBars)
+    : 0;
+```
+
+**समस्या क्यों है?**
+
+यह unique eligible signals की संख्या नहीं निकालता। यह trades × horizon bars के आधार पर प्रतिशत बनाता है और फिर 100 पर cap करता है।
+
+इसलिए इसे वास्तविक signal coverage कहना भ्रामक हो सकता है।
+
+**सुधार:** अलग-अलग metrics बनाएँ:
+
+- Eligible bars.
+- Eligible signal events.
+- Accepted signals.
+- Rejected signals.
+- Executable simulated trades.
+- Unique bars covered by active trade windows.
+
+हर metric का denominator स्पष्ट रखें।
+
+### **Finding 16 — Empty split का expectancy शून्य दिखता है**
+
+Confirmed reporting limitation — P1
+
+**File:** `src/paper_sim.ts`
+
+**Lines:** 44–46
+
+```
+if (!trades.length) {
+  return {
+    trades: 0,
+    expectancy_pts: 0,
+    win_rate_pct: null,
+    max_drawdown_pts: 0
+  };
+}
+```
+
+**समस्या क्यों है?**
+
+Zero trades पर expectancy `0` लौटती है। इससे खाली Test split को neutral performance समझा जा सकता है, जबकि वास्तविक स्थिति insufficient evidence है।
+
+**सुधार:** Empty split में expectancy और अन्य performance metrics `null` रखें। Dashboard में `NO_SAMPLE` दिखाएँ, zero performance नहीं।
+
+### **Finding 17 — Historical OHLC input validation पर्याप्त स्पष्ट नहीं**
+
+Confirmed validation gap — P1
+
+**File:** `src/paper_sim.ts`
+
+**Lines:** 191–194
+
+```
+const sorted = bars
+  .filter((b) => Number.isFinite(b.close))
+  .slice()
+  .sort((a, b) =>
+    Date.parse(a.timestamp) - Date.parse(b.timestamp)
+  );
+```
+
+**समस्या क्यों है?**
+
+यहाँ finite Close check है, लेकिन इस function में स्पष्ट रूप से ये checks नहीं हैं:
+
+- Invalid timestamp.
+- Duplicate timestamp.
+- `high < low`.
+- Close का High/Low के बाहर होना।
+- Negative volume.
+- Invalid open/high/low values.
+- Instrument/timeframe mixing.
+
+गलत candles से ATR, liquidity sweep, target/SL और trade outcome गलत हो सकते हैं।
+
+**सुधार:** एक shared OHLCV validator बनाएं। Invalid bars को silently accept करने के बजाय reject/quarantine करें और report में count दिखाएँ।
+
+## **2. क्या अब 17 ही समस्याएँ हैं?**
+
+ईमानदार जवाब: **अभी इसे final exhaustive bug list नहीं कह सकता।**
+
+कारण यह है कि BNF-AI में बहुत बड़ा `store.ts`, `scenario_engine.ts`, `smartapi.ts`, `engines_core.ts` और कई दूसरे interconnected modules हैं। इन सबमें हर function का caller, database write/read path और live-data lifecycle trace किए बिना “बस इतनी ही कमियाँ हैं” कहना गलत होगा।
+
+इसलिए अगले काम की पहली phase में Gemini को सिर्फ ज्ञात समस्याएँ ठीक करने के लिए नहीं, बल्कि पूरे project का **independent defect discovery audit** करने के लिए बाध्य करना चाहिए।
+
+इस audit में उसे खास तौर पर ये क्षेत्र भी जाँचने होंगे:
+
+1. **Market data integrity:** timestamps, duplicate ticks, missing candles, out-of-order events, stale data और instrument-token mapping.
+2. **Signal generation:** BOS/CHoCH, FVG, order blocks, liquidity sweeps, displacement और conflicting signals की causal correctness.
+3. **Decision engine:** mandatory evidence, contradictory evidence, UNKNOWN propagation, scenario priority और duplicate signal suppression.
+4. **Options/Greeks:** expiry, strike, lot size, option type, IV, Greeks freshness और underlying identity.
+5. **Replay:** same-time events, missing bars, contract rollover और future data leakage.
+6. **Risk model:** stop distance, gap risk, position sizing assumptions और maximum exposure calculations.
+7. **Database:** migration integrity, concurrent writes, duplicate records, backup recovery और null handling.
+8. **API/security:** authentication, authorization, input validation, secret exposure, rate limiting और error handling.
+9. **Telegram:** duplicate alerts, stale signals, retries और message delivery status.
+10. **Dashboard:** UNKNOWN को PASS दिखाना, stale status और database से अलग UI state.
+11. **Performance:** large history, 500-stock universe, memory growth, reconnect loops और Android resource limits.
+12. **Reproducibility:** same input data से same output, versioned configuration और audit trail.
+
+इन बिंदुओं को अभी confirmed defects नहीं कह रहा हूँ। ये पूरे project में जाँचने वाले audit domains हैं।
+
+# **3. Gemini को किस तरीके से implementation करवाना है?**
+
+मेरी सलाह है कि Gemini को एक साथ “सभी bugs ठीक करो” न कहें। उसे एक स्पष्ट implementation contract दें:
+
+- पहले complete audit.
+- फिर findings register.
+- फिर correction design.
+- फिर छोटे implementation phases.
+- हर phase के बाद tests.
+- उसके बाद full regression.
+- अंत में independent acceptance report.
+
+Gemini को किसी भी phase में अगले phase पर तभी जाने देना है जब वर्तमान phase का acceptance पूरा हो। इससे वह केवल code बदलकर PASS लिखकर आगे नहीं बढ़ पाएगा।
+
+**क्या वह मेरे तरीके से implement करेगा?** इसकी guarantee मैं नहीं दे सकता। Gemini अपने model के अनुसार code लिखेगा। लेकिन नीचे दिए गए निर्देशों से उसके लिए implementation contract, allowed changes और proof requirements स्पष्ट होंगे। अगर वह किसी instruction से असहमत हो, तो उसे code बदलने से पहले technical justification देना होगा।
+
+# **4. Google AI Studio के लिए master implementation plan**
+
+नीचे पूरा निर्देश Gemini को दें। इसमें पहले की 10 findings और नई 7 findings, दोनों शामिल हैं। इसके अतिरिक्त पूरे repository की audit अनिवार्य है।
+
+# BNF-AI — MASTER AUDIT, DEFECT DISCOVERY & CORRECTION CONTRACT
+
+## PROJECT OBJECTIVE
+
+Perform a complete source-code audit, identify all reproducible defects, correct the confirmed defects, improve the research simulation methodology, and produce a verifiable acceptance report.
+
+Project: BNF-AI\
+Repository: Existing BNF-AI project\
+Working environment: Google AI Studio\
+Architecture: Preserve the existing architecture.\
+Execution mode: Read-only broker market data + research signals + paper simulation.
+
+This is NOT a request to rewrite the project.
+
+The objective is to make the existing implementation logically correct, reproducible, testable, and honest about its limitations.
+
+---
+
+# PART A — NON-NEGOTIABLE RULES
+
+1. Read the actual source code before making changes.
+2. Do not rely on README, changelog, implementation matrix, or previous AI-generated reports as proof.
+3. Trace function definitions, all callers, data structures, database writes, database reads, and API consumers.
+4. Never assume that a function is correct because it exists.
+5. Never assume that a test passing proves the entire feature is correct.
+6. Do not remove existing features to make tests pass.
+7. Do not weaken or delete existing tests.
+8. Do not replace UNKNOWN with PASS, zero, neutral, or fabricated data.
+9. Do not create mock data and represent it as live data.
+10. Preserve the existing research-only architecture.
+11. Do not add broker order placement or automatic trading.
+12. Preserve database data and existing configuration keys.
+13. Use additive migrations where required.
+14. Every correction must have a regression test.
+15. Every acceptance claim must be backed by a command output, test result, database record, or reproducible fixture.
+16. If a requirement cannot be implemented safely, explain why before modifying code.
+17. Do not mark any phase COMPLETE until its acceptance criteria pass.
+
+## SOURCE CONTROL
+
+Before editing:
+
+- Record current source version.
+- Record package version.
+- Record all package scripts.
+- Record current test count and results.
+- Record existing database schema and migrations.
+- Create a clean working copy or version-control checkpoint.
+- Produce a file inventory.
+- Identify all existing uncommitted modifications.
+
+Never overwrite the original project backup.
+
+---
+
+# PART B — PHASE 0: FULL REPOSITORY DEFECT DISCOVERY
+
+This phase is mandatory and must finish before implementation.
+
+Read all relevant source files, not only the files already identified.
+
+Priority files:
+
+- src/store.ts
+- src/paper_sim.ts
+- src/threshold_profiles.ts
+- src/replay_harness.ts
+- src/scenario_engine.ts
+- src/scenario_evaluators.ts
+- src/evidence_policy.ts
+- src/evidence_modules.ts
+- src/decision_engine.ts
+- src/decision_governance.ts
+- src/engines_core.ts
+- src/regime_engine.ts
+- src/reconciliation.ts
+- src/smartapi.ts
+- src/data_contract.ts
+- src/types.ts
+- src/universe_master.ts
+- src/mcx_commodities.ts
+- src/db.ts
+- server.ts
+- src/telegram_validator.ts
+- src/dashboard.html
+- config files
+- deployment scripts
+- all tests
+
+For every important function:
+
+1. Find the definition.
+2. Find every caller.
+3. Identify its input contract.
+4. Identify its output contract.
+5. Identify the source of every input.
+6. Trace persistence.
+7. Trace API/dashboard consumption.
+8. Identify missing validation.
+9. Identify possible future-data leakage.
+10. Identify error and UNKNOWN handling.
+
+Create:
+
+`docs/SECOND_LEVEL_AUDIT.md`
+
+Each finding must contain:
+
+- Finding ID.
+- Severity: P0/P1/P2/P3.
+- File and exact line range.
+- Function name.
+- Current code behaviour.
+- Expected behaviour.
+- Technical reason it is incorrect.
+- Reproducible example.
+- Impact on signals, simulation, calibration, data or reporting.
+- Proposed correction.
+- Required regression tests.
+- Whether the issue is CONFIRMED, DESIGN_LIMITATION or UNVERIFIED_RISK.
+
+Do not call an unverified risk a confirmed defect.
+
+Do not stop discovery after finding the first 17 issues.
+
+---
+
+# PART C — PHASE 1: CALIBRATION AND DATA SPLIT CORRECTIONS
+
+## C1. Nested split mismatch
+
+File: `src/threshold_profiles.ts`
+
+Location: approximately lines 202–237.
+
+Problem:
+
+- Calibration creates a 55% / 80% split.
+- It passes Train+Validation bars into a simulator that creates another 50% / 75% split.
+- The inner Validation window does not match the intended Validation window.
+
+Required implementation:
+
+1. Create a shared chronological split utility.
+2. Define explicit Train, Validation and Test start/end indices.
+3. Pass explicit split boundaries into simulation.
+4. Do not re-split an already split dataset.
+5. Select parameters using Validation only.
+6. Keep Test untouched until final OOS evaluation.
+7. Persist the actual boundaries and timestamps.
+8. Add split-integrity assertions.
+
+## C2. Split-crossing trades
+
+Files:
+
+- `src/paper_sim.ts`
+- `src/threshold_profiles.ts`
+
+Problem:
+
+- A trade is assigned a split using its signal index.
+- Its fill and exit can occur in another split.
+
+Required implementation:
+
+1. Calculate signal, fill and exit indices.
+2. Verify all three belong to the same evaluation split.
+3. Introduce configurable embargo based on maximum holding horizon.
+4. Exclude boundary-crossing trades from split performance.
+5. Record excluded trade count and reason.
+6. Use the same implementation in regular and adaptive simulation.
+
+## C3. Calibration status
+
+Files:
+
+- `src/paper_sim.ts`
+- `src/threshold_profiles.ts`
+- `src/scenario_engine.ts`
+
+Problem:
+
+- Some simulation paths assign CALIBRATED from trade count alone.
+
+Required implementation:
+
+1. Separate sample sufficiency from calibration status.
+2. Introduce explicit states:
+   - INSUFFICIENT_SAMPLE
+   - SAMPLE_THRESHOLD_MET
+   - VALIDATION_COMPLETE
+   - OOS_EVALUATED
+   - PROVISIONALLY_CALIBRATED
+   - SUFFICIENT_OOS_EVIDENCE
+   - UNKNOWN
+3. Require valid Train, Validation and Test separation.
+4. Require documented minimum samples for each cohort.
+5. Do not promote a scenario merely because total trade count exceeds 10.
+6. Keep low-sample probability estimates UNKNOWN.
+7. Add tests for all status transitions.
+
+---
+
+# PART D — PHASE 2: PAPER SIMULATION CORRECTIONS
+
+File: `src/paper_sim.ts`
+
+## D1. Correct ATR calculation
+
+Location: approximately lines 225–228.
+
+Problem:\
+Current code calculates average High-Low range but labels it ATR(20).
+
+Required:
+
+1. Implement True Range:\
+   max(High-Low, abs(High-PreviousClose), abs(Low-PreviousClose)).
+2. Implement a documented ATR method.
+3. Define warm-up behaviour.
+4. Handle missing previous Close.
+5. Test gap candles.
+6. Test flat candles.
+7. Test missing OHLC.
+8. Compare against deterministic reference fixtures.
+
+## D2. Actual target selection
+
+Location: approximately lines 287–309.
+
+Problem:\
+The code calculates:
+
+- Fixed 2R target.
+- Opposing liquidity reference.
+- Structural reference.
+- HTF reference.
+
+But the exit function receives only `targetRef`.
+
+Required:
+
+1. Create an explicit target-selection function.
+2. Validate all available references.
+3. Select a target using documented deterministic rules.
+4. Record selected target and reason.
+5. Record rejected references and reasons.
+6. Preserve UNKNOWN when references are unavailable.
+7. Pass the selected target into the exit engine.
+8. Test each target-selection case.
+
+Apply the same logic to adaptive simulation around lines 513–528.
+
+## D3. Adaptive snapshot validation
+
+Location: approximately lines 452–499.
+
+Required:
+
+1. Validate signal indices.
+2. Reject negative and out-of-range indices.
+3. Reject duplicate indices.
+4. Sort snapshots chronologically.
+5. Verify timestamp against source bar.
+6. Verify instrument identity.
+7. Verify timeframe identity.
+8. Reject stale snapshots.
+9. Reject future timestamps.
+10. Record every rejected snapshot and its reason.
+
+## D4. OHLCV validation
+
+Location: approximately lines 191–194.
+
+Required:
+
+1. Validate timestamp.
+2. Validate OHLC numeric values.
+3. Verify High >= Low.
+4. Verify Open and Close are within High/Low tolerance.
+5. Validate volume and OI.
+6. Detect duplicate timestamps.
+7. Detect out-of-order bars.
+8. Detect gaps and missing candles.
+9. Detect mixed instruments.
+10. Quarantine invalid records.
+11. Produce data-quality counts.
+
+Do not silently discard invalid market data without a diagnostic record.
+
+## D5. Transaction cost model
+
+Locations: approximately lines 196–201 and 461–465.
+
+Problem:\
+Cost classification uses the final Close of the historical dataset.
+
+Required:
+
+1. Remove future-final-price-based cost classification.
+2. Separate observed costs and estimated costs.
+3. Introduce a versioned cost model.
+4. Support instrument, contract and session-specific assumptions.
+5. Keep currency, points, ticks and per-lot charges in explicit units.
+6. Model spread, slippage, fees and partial fills separately.
+7. Include expiry-session sensitivity.
+8. Include volatility sensitivity.
+9. Record cost-model version in each simulation.
+10. Label unavailable historical cost information as ESTIMATED.
+
+## D6. False-positive metric
+
+Location: approximately lines 355–357 and 570–572.
+
+Required:
+
+1. Define false-positive ground truth.
+2. Separate INVALIDATED, HORIZON_CLOSE, TARGET and GAP_EXIT.
+3. Do not automatically classify every losing trade as a false positive.
+4. Report outcome distribution.
+5. Report false-positive numerator and denominator.
+6. Report UNKNOWN labels separately.
+
+## D7. Coverage metric
+
+Location: approximately lines 357 and 572.
+
+Required:
+
+1. Calculate eligible bars.
+2. Calculate eligible signal events.
+3. Calculate accepted signals.
+4. Calculate rejected signals.
+5. Calculate executable trades.
+6. Calculate unique bars covered by active trade windows.
+7. Never use trades × horizon as the only signal-coverage metric.
+8. Document all denominators.
+
+## D8. Empty-sample reporting
+
+Location: approximately lines 44–46.
+
+Required:
+
+1. Empty split expectancy = null.
+2. Empty split win rate = null.
+3. Empty split profit factor = null.
+4. Empty split status = NO_SAMPLE.
+5. Never represent missing data as zero performance.
+
+---
+
+# PART E — PHASE 3: CONTRACT AND INSTRUMENT VALIDATION
+
+File: `src/store.ts`
+
+## E1. Options instrument selection
+
+Location: approximately lines 3896–3912.
+
+Problem:\
+Arbitrary first-match `.find()` can select an unintended option.
+
+Required:
+
+1. Resolve exact underlying.
+2. Resolve exact expiry.
+3. Resolve exact strike.
+4. Resolve CE/PE.
+5. Validate instrument token.
+6. Validate exchange.
+7. Validate contract status.
+8. Validate quote freshness.
+9. Reject ambiguous selections.
+10. Record selection provenance.
+
+## E2. Custom Futures instrument
+
+Location: approximately lines 3851–3860.
+
+Problem:\
+Unknown custom instrument can result in expired=false despite missing metadata.
+
+Required:
+
+1. Unknown metadata = UNRESOLVED.
+2. Validate underlying.
+3. Validate exchange.
+4. Validate token.
+5. Validate expiry.
+6. Validate active contract.
+7. Never treat missing metadata as valid.
+
+## E3. Futures replay selection
+
+Location: approximately lines 9208–9227.
+
+Problem:\
+Replay selects Futures based on bar count.
+
+Required:
+
+1. Resolve active Futures contract first.
+2. Validate expiry and identity.
+3. Use only exact-contract candles.
+4. Never infer validity from candle count.
+5. Do not silently substitute a different instrument.
+6. Record selected asset and contract.
+
+## E4. Equity and commodity selection
+
+Location: approximately lines 3913–3919.
+
+Required:
+
+1. Remove arbitrary hardcoded proxy selection from general analytics.
+2. Require explicit instrument ID.
+3. Validate token and exchange.
+4. Validate quote freshness.
+5. Reject ambiguous commodity selection.
+6. Keep proxy analytics clearly labelled as proxy.
+
+---
+
+# PART F — PHASE 4: MARKET DATA AND SIGNAL ENGINE AUDIT
+
+Files:
+
+- `src/smartapi.ts`
+- `src/data_contract.ts`
+- `src/engines_core.ts`
+- `src/scenario_evaluators.ts`
+- `src/scenario_engine.ts`
+- `src/evidence_modules.ts`
+- `src/evidence_policy.ts`
+- `src/reconciliation.ts`
+- `src/regime_engine.ts`
+
+Audit and correct:
+
+1. Duplicate tick handling.
+2. Out-of-order tick handling.
+3. Missing candle handling.
+4. Stale instrument detection.
+5. Contract rollover contamination.
+6. Timestamp timezone conversion.
+7. Candle completion versus forming candle.
+8. Spot/Futures data separation.
+9. FVG formation and invalidation chronology.
+10. BOS/CHoCH confirmation rules.
+11. Liquidity sweep and reclaim confirmation.
+12. Order block invalidation.
+13. Displacement ATR calculation consistency.
+14. Volume/delta source provenance.
+15. Missing order-flow data.
+16. Contradictory engine output.
+17. Duplicate signal suppression.
+18. Signal expiration.
+19. Evidence UNKNOWN propagation.
+20. Scenario state transitions.
+
+For every engine, verify:
+
+- Correct input instrument.
+- Correct timeframe.
+- No future candles.
+- Correct timestamp.
+- Correct freshness.
+- Explicit UNKNOWN behaviour.
+- Deterministic output.
+- Regression tests.
+
+Do not change trading rules without documenting the intended rule and the reason for changing it.
+
+---
+
+# PART G — PHASE 5: REPLAY AND NO-LOOKAHEAD VALIDATION
+
+Files:
+
+- `src/replay_harness.ts`
+- `src/store.ts`
+- `src/paper_sim.ts`
+- `src/scenario_engine.ts`
+
+Required:
+
+1. Replay must process events chronologically.
+2. A signal must not see future candles.
+3. A forming candle must not be treated as completed.
+4. Historical instrument mappings must be time-valid.
+5. Contract rollover must be respected.
+6. Data arriving late must not be treated as earlier information.
+7. Parameter calibration must not see Test results.
+8. Trade exits must not cross split boundaries.
+9. Repeated replay with identical inputs must produce identical outputs.
+10. Persist replay configuration and input-data identity.
+
+Add a dedicated no-lookahead test suite.
+
+---
+
+# PART H — PHASE 6: RISK AND EXECUTION MODEL VALIDATION
+
+Files:
+
+- `src/paper_sim.ts`
+- `src/decision_engine.ts`
+- `src/decision_governance.ts`
+- `src/types.ts`
+
+Audit:
+
+1. Stop-loss calculation.
+2. Target calculation.
+3. Risk/reward calculation.
+4. Gap-through-stop behaviour.
+5. Intrabar stop/target collision.
+6. Position-sizing assumptions.
+7. Lot-size validation.
+8. Tick-size rounding.
+9. Contract expiry risk.
+10. Maximum holding horizon.
+11. Repeated entry suppression.
+12. Concurrent scenario exposure.
+13. Correlated NIFTY/BANKNIFTY signals.
+14. Missing risk inputs.
+15. Invalid stop distance.
+
+No live order placement is permitted.
+
+---
+
+# PART I — PHASE 7: DATABASE, API AND SECURITY
+
+Files:
+
+- `src/db.ts`
+- `server.ts`
+- `src/types.ts`
+- `src/logger.ts`
+- deployment configuration
+
+Audit:
+
+1. Fresh database migration.
+2. Legacy database upgrade.
+3. Migration idempotency.
+4. Concurrent database writes.
+5. Transaction integrity.
+6. Duplicate records.
+7. Null/UNKNOWN persistence.
+8. Backup and restore.
+9. API authentication.
+10. API authorization.
+11. Input validation.
+12. Secret exposure.
+13. Rate limiting.
+14. Error handling.
+15. Sensitive logging.
+16. CORS configuration.
+17. File path validation.
+18. Data retention.
+
+Do not introduce destructive migrations.
+
+---
+
+# PART J — PHASE 8: TELEGRAM AND DASHBOARD
+
+Files:
+
+- `src/telegram_validator.ts`
+- `server.ts`
+- `src/dashboard.html`
+
+Required:
+
+1. Prevent duplicate alert dispatch.
+2. Validate signal freshness before dispatch.
+3. Record delivery success/failure.
+4. Record retries.
+5. Do not mark queued messages as delivered.
+6. Display UNKNOWN accurately.
+7. Display live versus REST data separately.
+8. Display stale instruments.
+9. Display evidence threshold required and achieved.
+10. Display actual engine executions.
+11. Display data-source provenance.
+12. Display simulation assumptions.
+13. Display calibration confidence.
+14. Never show a fabricated accuracy percentage.
+
+---
+
+# PART K — PHASE 9: PERFORMANCE AND DEVICE VALIDATION
+
+Audit:
+
+- Large historical datasets.
+- NIFTY 500 processing.
+- Multiple timeframes.
+- Memory usage.
+- Database growth.
+- WebSocket reconnect loops.
+- Telegram retry loops.
+- Dashboard rendering.
+- Android/Termux startup.
+- Windows startup.
+
+Separate Linux-container tests from real Android and Windows tests.
+
+Do not claim Android or Windows verification from Linux-only tests.
+
+---
+
+# PART L — PHASE 10: IMPLEMENTATION SEQUENCE
+
+Implement only after Phase 0 audit is complete.
+
+Order:
+
+1. Split integrity and calibration.
+2. Paper simulation correctness.
+3. Adaptive simulation integrity.
+4. Market data and OHLCV validation.
+5. Futures and Options instrument resolution.
+6. Signal engine correctness.
+7. Replay and no-lookahead.
+8. Risk and cost modelling.
+9. Database/API/security.
+10. Dashboard and Telegram.
+11. Performance and device validation.
+12. Final acceptance.
+
+For every phase:
+
+A. Explain the defect.\
+B. Identify exact files and functions.\
+C. Show proposed code changes.\
+D. Add regression tests.\
+E. Run relevant tests.\
+F. Run full tests after dependent changes.\
+G. Update documentation.\
+H. Produce evidence.\
+I. Stop if acceptance fails.
+
+Do not implement all phases in one uncontrolled edit.
+
+---
+
+# PART M — REQUIRED TESTS
+
+At minimum add tests for:
+
+- Nested split mismatch.
+- Split-crossing trade.
+- Embargo.
+- Future-cost leakage.
+- True Range ATR.
+- Gap candles.
+- Target selection.
+- Adaptive unsorted snapshots.
+- Duplicate snapshots.
+- Invalid snapshot index.
+- Snapshot timestamp mismatch.
+- Invalid OHLCV.
+- Duplicate candle timestamps.
+- Empty Test split.
+- Low sample calibration.
+- False-positive definition.
+- Coverage denominator.
+- Unknown Futures instrument.
+- Expired Futures replay.
+- Ambiguous Options contract.
+- Missing token.
+- Contract rollover.
+- Stale quote.
+- Duplicate tick.
+- Out-of-order tick.
+- No-lookahead.
+- Database restart.
+- API security.
+- Telegram duplicate alert.
+
+Tests must use deterministic fixtures and explicit timestamps.
+
+Do not use future market data to calculate earlier decisions.
+
+---
+
+# PART N — FINAL ACCEPTANCE GATES
+
+## Gate 1 — Static validation
+
+- TypeScript compilation clean.
+- Lint clean.
+- No unresolved imports.
+- No unsafe type shortcuts introduced to bypass errors.
+
+## Gate 2 — Build
+
+- Production build successful.
+- No missing assets.
+- No unresolved runtime configuration.
+
+## Gate 3 — Tests
+
+- All existing tests preserved.
+- All new tests passing.
+- No skipped test silently counted as passed.
+- Full suite executed and result recorded.
+
+## Gate 4 — Data integrity
+
+- Fresh DB initialization.
+- Legacy DB upgrade.
+- Persistence round-trip.
+- Backup and restore.
+
+## Gate 5 — Simulation integrity
+
+- No future-data leakage.
+- Correct split boundaries.
+- Correct trade chronology.
+- Correct cost assumptions.
+- Correct empty-sample reporting.
+
+## Gate 6 — Runtime
+
+- Server health check.
+- API health check.
+- Dashboard smoke test.
+- Paper simulation smoke test.
+
+## Gate 7 — External dependencies
+
+Report separately:
+
+- Angel One credentials.
+- Telegram credentials.
+- Official NSE weights.
+- MCX calendar.
+- Macro feeds.
+- Android hardware.
+- Windows hardware.
+
+Never claim these are live-connected without actual runtime evidence.
+
+---
+
+# PART O — FINAL REPORT
+
+Create:
+
+`docs/FINAL_TECHNICAL_ACCEPTANCE_REPORT.md`
+
+For every finding provide:
+
+- Finding ID.
+- Original file and function.
+- Corrected file and function.
+- Code change summary.
+- Test file and test name.
+- Test execution result.
+- Evidence.
+- Remaining limitations.
+
+Use only these statuses:
+
+- CONFIRMED_FIXED_AND_TESTED
+- FIXED_NOT_RUNTIME_TESTED
+- PARTIALLY_FIXED
+- NOT_FIXED
+- UNVERIFIED
+- BLOCKED_EXTERNAL_INPUT
+- NOT_IMPLEMENTED
+
+Report:
+
+- Total confirmed defects found.
+- Total confirmed defects fixed.
+- Total unresolved defects.
+- Total regression tests.
+- Passed tests.
+- Failed tests.
+- Skipped tests.
+- Build result.
+- Lint result.
+- Database result.
+- Runtime result.
+- Android result.
+- Windows result.
+
+Do not claim 100% bug-free.
+
+Do not claim trading accuracy without untouched out-of-sample evidence.
+
+Do not invent a performance percentage.
+
+The final objective is correctness, reproducibility and transparent evidence—not a high feature count or a high test count.
+
+## **5. मेरी तरफ से एक अतिरिक्त control: Gemini को हर phase का जवाब पहले देना होगा**
+
+Google AI Studio में इसे लागू करते समय यह प्रक्रिया अपनाएँ:
+
+**Phase execution protocol**
+
+1. **Audit first**
+
+   Gemini पहले findings register दे। अभी code edit न करे।
+2. **Technical justification**
+
+   हर finding के लिए exact function, caller और reproduction case बताए।
+3. **Correction proposal**
+
+   कौन-सी files बदलेगा, कौन-से tests जोड़ेगा, और behaviour कैसे बदलेगा बताए।
+4. **Implementation**
+
+   एक phase के बदलाव करे। दूसरे phase को साथ में न मिलाए।
+5. **Verification**
+
+   Tests और build चलाए। वास्तविक output के बिना PASS न लिखे।
+6. **Acceptance**
+
+   Phase का report दे। Failed criteria हों तो अगले phase पर न जाए।
+
+Gemini को यह अतिरिक्त instruction भी दें:
+
+Before starting each phase, tell me:
+
+1. Which files you read.
+2. Which functions you traced.
+3. What defects you confirmed.
+4. Which changes you intend to make.
+5. Which existing features could be affected.
+6. Which regression tests you will add.
+
+Wait for implementation approval if a change alters an existing business rule, database contract, API contract, or strategy behaviour.
+
+After implementation, show the actual test commands and results.
+
+If you cannot execute a test in your environment, mark it UNVERIFIED. Never invent a passing result.
+
+## **6. अंतिम बात: क्या इससे project की सभी कमियाँ खत्म हो जाएँगी?**
+
+नहीं। कोई भी audit plan हर संभावित bug खत्म होने की guarantee नहीं दे सकता। लेकिन यह approach दो बड़े जोखिम कम करती है:
+
+- ज्ञात defects को बिना proper correction के complete घोषित करना।
+- अनदेखे execution paths को बिना पढ़े सही मान लेना।
+
+और एक खास बात: **116 tests से 150 tests होना अपने आप में improvement नहीं है।** अगर वे सही failure cases test नहीं करते, तो 500 tests भी कमजोर assurance दे सकते हैं।
+
+BNF-AI के लिए अभी सबसे महत्वपूर्ण लक्ष्य यह होना चाहिए:
+
+1. Simulation का result वास्तविक historical chronology के अनुसार हो।
+2. Calibration unseen data का गलत इस्तेमाल न करे।
+3. Instrument और contract selection सही हो।
+4. Costs का अनुमान भविष्य की जानकारी पर निर्भर न हो।
+5. प्रत्येक signal के पीछे traceable evidence हो।
+6. Accuracy केवल स्वतंत्र OOS results से report हो।
+
+इन छह बातों का reproducible proof मिलने के बाद ही BNF-AI की trading-performance assessment को गंभीरता से लेना उचित होगा।

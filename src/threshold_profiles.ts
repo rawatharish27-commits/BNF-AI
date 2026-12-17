@@ -8,7 +8,7 @@ import type {
   TimeframeKey,
 } from "./types.js";
 import { detectAdaptiveMarketRegime } from "./regime_engine.js";
-import { runChronologicalPaperSimulation } from "./paper_sim.js";
+import { runChronologicalPaperSimulation, sanitizePaperBars } from "./paper_sim.js";
 
 export const THRESHOLD_PROFILE_VERSION = "2.8.0-adaptive";
 
@@ -148,6 +148,14 @@ export interface WalkForwardCalibrationResult {
     train_bars: number;
     validation_bars: number;
     test_bars: number;
+    train_end_idx?: number;
+    val_end_idx?: number;
+    train_start_time?: string | null;
+    train_end_time?: string | null;
+    val_start_time?: string | null;
+    val_end_time?: string | null;
+    test_start_time?: string | null;
+    test_end_time?: string | null;
   };
   train_trades: number;
   validation_trades: number;
@@ -183,8 +191,11 @@ export function runWalkForwardThresholdCalibration(
   const calibration_cohort = explicitCohort || inferCalibrationCohort(instrument);
   const embargoBars = 12;
 
-  if (bars.length < 90) {
-    const regime = detectAdaptiveMarketRegime({ instrument, timeframe, bars });
+  const { validBars: sanitizedBars } = sanitizePaperBars(bars);
+  const orderedBars = sanitizedBars.length >= bars.length * 0.5 ? sanitizedBars : bars;
+
+  if (orderedBars.length < 90) {
+    const regime = detectAdaptiveMarketRegime({ instrument, timeframe, bars: orderedBars });
     const vol = resolveVolatilityBucket(regime.all_regimes);
     const baseProfile = resolveThresholdProfile({
       instrument,
@@ -192,6 +203,8 @@ export function runWalkForwardThresholdCalibration(
       volatility_regime: vol,
       market_regime: regime.primary_regime,
     });
+    const tCut = Math.floor(orderedBars.length * 0.5);
+    const vCut = Math.floor(orderedBars.length * 0.75);
     return {
       profile: baseProfile,
       calibration_cohort,
@@ -199,9 +212,11 @@ export function runWalkForwardThresholdCalibration(
       calibration_stage: "INSUFFICIENT_SAMPLE",
       embargo_bars: embargoBars,
       split_boundaries: {
-        train_bars: Math.floor(bars.length * 0.5),
-        validation_bars: Math.floor(bars.length * 0.75) - Math.floor(bars.length * 0.5),
-        test_bars: bars.length - Math.floor(bars.length * 0.75),
+        train_bars: tCut,
+        validation_bars: vCut - tCut,
+        test_bars: orderedBars.length - vCut,
+        train_end_idx: tCut,
+        val_end_idx: vCut,
       },
       train_trades: 0,
       validation_trades: 0,
@@ -210,16 +225,19 @@ export function runWalkForwardThresholdCalibration(
       test_win_rate_pct: null,
       candidate_multiples_tested: [],
       selected_displacement_mult: baseProfile.displacement_atr_mult,
-      guard_reason: `Insufficient bars (${bars.length}/90 minimum) for chronological Train/Validation/Test split (${calibration_cohort} cohort).`,
+      guard_reason: `Insufficient bars (${orderedBars.length}/90 minimum) for chronological Train/Validation/Test split (${calibration_cohort} cohort).`,
     };
   }
 
   const candidateMultiples = [1.2, 1.35, 1.5];
-  const n = bars.length;
+  const n = orderedBars.length;
   // Single authoritative split cuts used identically for optimization and OOS test evaluation
   const splitTrainEnd = Math.floor(n * 0.5);
   const splitValEnd = Math.floor(n * 0.75);
-  const trainValBars = bars.slice(0, splitValEnd);
+  if (!(splitTrainEnd > 0 && splitTrainEnd < splitValEnd && splitValEnd < n)) {
+    throw new Error(`Invalid walk-forward split boundaries: train=${splitTrainEnd}, val=${splitValEnd}, n=${n}`);
+  }
+  const trainValBars = orderedBars.slice(0, splitValEnd);
 
   // Detect regime strictly on Train+Validation prefix — never peek at Test!
   const regime = detectAdaptiveMarketRegime({ instrument, timeframe, bars: trainValBars });
@@ -263,7 +281,7 @@ export function runWalkForwardThresholdCalibration(
   }
 
   // Single OOS evaluation across full series with identical Train/Val boundaries and embargo
-  const fullSim = runChronologicalPaperSimulation(bars, {
+  const fullSim = runChronologicalPaperSimulation(orderedBars, {
     underlying,
     instrument,
     timeframe,
@@ -320,6 +338,14 @@ export function runWalkForwardThresholdCalibration(
       train_bars: splitTrainEnd,
       validation_bars: splitValEnd - splitTrainEnd,
       test_bars: n - splitValEnd,
+      train_end_idx: splitTrainEnd,
+      val_end_idx: splitValEnd,
+      train_start_time: orderedBars[0]?.timestamp ?? null,
+      train_end_time: orderedBars[splitTrainEnd - 1]?.timestamp ?? null,
+      val_start_time: orderedBars[splitTrainEnd]?.timestamp ?? null,
+      val_end_time: orderedBars[splitValEnd - 1]?.timestamp ?? null,
+      test_start_time: orderedBars[splitValEnd]?.timestamp ?? null,
+      test_end_time: orderedBars[n - 1]?.timestamp ?? null,
     },
     train_trades: fullSim.splits.train.trades,
     validation_trades: fullSim.splits.validation.trades,

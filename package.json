@@ -8,7 +8,7 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test tests/blueprint.test.ts tests/master_spec_regression.test.ts tests/master_spec_fixes.test.ts tests/phase1_reconciliation.test.ts tests/phase2_tick_integrity.test.ts tests/phase3_nifty500.test.ts tests/phase4_mcx_commodities.test.ts tests/phase7_8_telegram_paper.test.ts tests/phase13_15_db_api_ops.test.ts tests/adaptive_engine.test.ts tests/scenario_coverage.test.ts tests/decision_governance.test.ts tests/phase_c_regressions.test.ts tests/phase_d_e.test.ts tests/phase_f_replay.test.ts tests/phase_b_integrity.test.ts tests/phase_c_options.test.ts tests/phase_d_alignment.test.ts tests/phase_e_calibration.test.ts tests/phase_f_alerts.test.ts tests/phase_g_replay_sim.test.ts firestore.rules.test.ts",
+    "test": "tsx --test tests/blueprint.test.ts tests/master_spec_regression.test.ts tests/master_spec_fixes.test.ts tests/phase1_reconciliation.test.ts tests/phase2_tick_integrity.test.ts tests/phase3_nifty500.test.ts tests/phase4_mcx_commodities.test.ts tests/phase7_8_telegram_paper.test.ts tests/phase13_15_db_api_ops.test.ts tests/adaptive_engine.test.ts tests/scenario_coverage.test.ts tests/decision_governance.test.ts tests/phase_c_regressions.test.ts tests/phase_d_e.test.ts tests/phase_f_replay.test.ts tests/phase_b_integrity.test.ts tests/phase_c_options.test.ts tests/phase_d_alignment.test.ts tests/phase_e_calibration.test.ts tests/phase_f_alerts.test.ts tests/phase_g_replay_sim.test.ts tests/no_lookahead.test.ts tests/audit_regressions.test.ts tests/paper_sim_integrity.test.ts firestore.rules.test.ts",
     "ops": "node scripts/bnf-ops.mjs"
   },
   "dependencies": {

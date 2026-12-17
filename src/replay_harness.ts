@@ -286,8 +286,14 @@ export function runAdaptiveHistoricalReplay(input: AdaptiveReplayInput): Adaptiv
     slippage_points: slippagePts,
     latency_bars: latencyBars,
     horizon_bars: horizonBars,
+    embargo_bars: horizonBars,
     swing_lookback: input.swingLookback ?? 3,
     include_variant_comparison: false,
+    split_boundaries: {
+      train_end: trainCutIdx,
+      val_end: valCutIdx,
+      embargo_bars: horizonBars,
+    },
   });
 
   const adaptiveOosSim = runAdaptiveSignalsPaperSimulation({
@@ -295,6 +301,8 @@ export function runAdaptiveHistoricalReplay(input: AdaptiveReplayInput): Adaptiv
     signalSnapshots: snaps.map((s) => ({
       index: s.index,
       timestamp: s.timestamp,
+      instrument: input.instrument,
+      timeframe: input.timeframe,
       atr20: s.atr20,
       overall_status: s.overall_status,
       top_scenario_id: s.top_scenario_id,
@@ -315,7 +323,13 @@ export function runAdaptiveHistoricalReplay(input: AdaptiveReplayInput): Adaptiv
       slippage_points: slippagePts,
       latency_bars: latencyBars,
       horizon_bars: horizonBars,
+      embargo_bars: horizonBars,
       swing_lookback: input.swingLookback ?? 3,
+      split_boundaries: {
+        train_end: trainCutIdx,
+        val_end: valCutIdx,
+        embargo_bars: horizonBars,
+      },
     },
   });
 
@@ -643,8 +657,14 @@ export function runAdaptiveHistoricalReplay(input: AdaptiveReplayInput): Adaptiv
             slippage_points: prof.slippage_points,
             latency_bars: prof.latency_bars,
             horizon_bars: horizonBars,
+            embargo_bars: horizonBars,
             swing_lookback: input.swingLookback ?? 3,
             include_variant_comparison: false,
+            split_boundaries: {
+              train_end: trainCutIdx,
+              val_end: valCutIdx,
+              embargo_bars: horizonBars,
+            },
           });
     const wins = sim.trades.filter((t) => t.net_points > 0).length;
     return {

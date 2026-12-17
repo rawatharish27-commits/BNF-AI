@@ -129,6 +129,25 @@ export function resolveConfinedWorkspaceFile(rootDir: string, relOrAbsPath: stri
   if (!resolved.startsWith(base + path.sep) && resolved !== base) {
     return null;
   }
+  try {
+    const realBase = fs.existsSync(base) ? fs.realpathSync(base) : base;
+    if (fs.existsSync(resolved)) {
+      const realResolved = fs.realpathSync(resolved);
+      if (!realResolved.startsWith(realBase + path.sep) && realResolved !== realBase) {
+        return null;
+      }
+      return realResolved;
+    }
+    const parent = path.dirname(resolved);
+    if (fs.existsSync(parent)) {
+      const realParent = fs.realpathSync(parent);
+      if (!realParent.startsWith(realBase + path.sep) && realParent !== realBase) {
+        return null;
+      }
+    }
+  } catch {
+    return null;
+  }
   return resolved;
 }
 

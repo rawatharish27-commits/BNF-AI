@@ -4353,10 +4353,12 @@
           if (wf && wf.profile) {
             $("scen-walkforward-box").innerHTML = `
               Profile: <strong>${esc(wf.profile.profile_id)}</strong> ·
+              Stage: <strong>${esc(wf.calibration_stage || (wf.calibrated ? "CALIBRATED" : "PROVISIONAL"))}</strong> ·
               Source: <strong class="${wf.calibrated ? "tag-bull" : "tag-warn"}">${esc(wf.profile.calibration_source)}</strong> ·
+              Embargo: <strong>${wf.embargo_bars ?? 6} bars</strong> ·
               Disp ATR Mult: <strong>${wf.selected_displacement_mult}x</strong> (tested: ${(wf.candidate_multiples_tested || []).join(", ") || "--"}) ·
               Splits (Train/Val/OOS Test): <strong>${wf.train_trades}/${wf.validation_trades}/${wf.test_trades}</strong> trades ·
-              OOS Test Exp: <strong class="${wf.test_expectancy_pts >= 0 ? "tag-bull" : "tag-bear"}">${fmtNum(wf.test_expectancy_pts)} pts</strong> (${wf.test_win_rate_pct != null ? wf.test_win_rate_pct + "%" : "UNKNOWN"})
+              OOS Test Exp: <strong class="${wf.test_trades ? (wf.test_expectancy_pts >= 0 ? "tag-bull" : "tag-bear") : "tag-muted"}">${wf.test_trades ? fmtNum(wf.test_expectancy_pts) + " pts" : "NO_SAMPLE (--)"}</strong> (${wf.test_win_rate_pct != null ? wf.test_win_rate_pct + "%" : "UNKNOWN"})
               <div style="font-size:10.5px; color:var(--text-muted); margin-top:3px;">${esc(wf.guard_reason || wf.profile.validation_note || "")}</div>
             `;
           } else {
@@ -4484,9 +4486,15 @@
           <div style="display:flex; justify-content:space-between; font-size:11.5px;"><span><strong>${esc(is.type)}</strong>: ${esc(is.detail)}</span><span class="${biasClass(is.severity || is.state)}">${esc(is.severity || is.state || "WARN")}</span></div>
         `).join("") || '<div class="tag-bull">No active Data Quality Gate errors.</div>';
 
-        $("ev-alerts-list").innerHTML = (ledger.records || []).slice(0, 15).map((a) => `
-          <div style="display:flex; justify-content:space-between; gap:8px; font-size:11px;"><span><strong>${esc(a.signal_id)}</strong>${a.alert_category ? ` <span class="tag-muted">[${esc(a.alert_category)}]</span>` : ""} · ${esc(a.detail)}</span><span class="${biasClass(a.state)}">${esc(a.state)}</span></div>
-        `).join("") || '<div class="tag-muted">No alert delivery records yet.</div>';
+        $("ev-alerts-list").innerHTML = (ledger.records || []).slice(0, 15).map((a) => {
+          const st = String(a.state || "");
+          const rowStyle = st === "FAILED"
+            ? "display:flex; justify-content:space-between; gap:8px; font-size:11px; border-left:3px solid var(--bear); background:rgba(240,82,97,0.08); padding:4px 8px; border-radius:4px;"
+            : st === "RETRYING"
+            ? "display:flex; justify-content:space-between; gap:8px; font-size:11px; border-left:3px solid var(--warn); background:rgba(245,158,11,0.08); padding:4px 8px; border-radius:4px;"
+            : "display:flex; justify-content:space-between; gap:8px; font-size:11px;";
+          return `<div style="${rowStyle}"><span><strong>${esc(a.signal_id)}</strong>${a.alert_category ? ` <span class="tag-muted">[${esc(a.alert_category)}]</span>` : ""} · ${esc(a.detail)}</span><span class="${biasClass(a.state)}">${esc(a.state)}</span></div>`;
+        }).join("") || '<div class="tag-muted">No alert delivery records yet.</div>';
 
         const ad = sc.adaptive_decision || state.decision?.adaptive_decision || null;
         if (ad) {
@@ -4547,10 +4555,10 @@
             $("rep-per-scenario-body").innerHTML = (ar.per_scenario_metrics || []).map((m) => `
               <tr>
                 <td><strong>${esc(m.scenario_id)}</strong> · ${esc(m.name)}</td>
-                <td class="num-cell mono">${m.detections} (${m.coverage_pct}%)</td>
+                <td class="num-cell mono">${m.detections} (${m.coverage_pct}% bars)</td>
                 <td class="num-cell mono">${m.precision != null ? Math.round(m.precision * 100) + "%" : "--"} / ${m.recall != null ? Math.round(m.recall * 100) + "%" : "--"}</td>
                 <td class="num-cell mono">${m.invalidation_rate != null ? Math.round(m.invalidation_rate * 100) + "%" : "--"}</td>
-                <td class="num-cell mono ${m.splits?.test?.expectancy_pts > 0 ? "tag-bull" : m.splits?.test?.expectancy_pts < 0 ? "tag-bear" : "tag-muted"}">${m.splits?.test?.trades ? `${m.splits.test.expectancy_pts} (${m.splits.test.trades}t)` : "--"}</td>
+                <td class="num-cell mono ${m.splits?.test?.trades ? (m.splits.test.expectancy_pts > 0 ? "tag-bull" : m.splits.test.expectancy_pts < 0 ? "tag-bear" : "tag-muted") : "tag-muted"}">${m.splits?.test?.trades ? `${m.splits.test.expectancy_pts} (${m.splits.test.trades}t)` : "NO_SAMPLE (--)"}</td>
                 <td class="${biasClass(m.calibration_status)}">${esc(m.calibration_status)}</td>
               </tr>
             `).join("");
@@ -4593,10 +4601,11 @@
         }
         if (evalRes) {
           const sp = evalRes.splits || {};
+          const fmtSplit = (s) => s?.trades ? `${s.trades} trades · Exp ${s.expectancy_pts} pts · Win ${s.win_rate_pct ?? "--"}%${s.profit_factor != null ? ` · PF ${s.profit_factor}` : ""}` : `0 trades · NO_SAMPLE (--)`;
           $("rep-splits-summary").innerHTML = `
-            <div style="display:flex; justify-content:space-between;"><span>Train Split</span><strong class="mono">${sp.train?.trades ?? 0} trades · Exp ${sp.train?.expectancy_pts ?? 0} pts · Win ${sp.train?.win_rate_pct ?? "--"}%</strong></div>
-            <div style="display:flex; justify-content:space-between;"><span>Validation Split</span><strong class="mono">${sp.validation?.trades ?? 0} trades · Exp ${sp.validation?.expectancy_pts ?? 0} pts · Win ${sp.validation?.win_rate_pct ?? "--"}%</strong></div>
-            <div style="display:flex; justify-content:space-between;"><span>Out-of-Sample Test Split</span><strong class="mono">${sp.test?.trades ?? 0} trades · Exp ${sp.test?.expectancy_pts ?? 0} pts · Win ${sp.test?.win_rate_pct ?? "--"}%</strong></div>
+            <div style="display:flex; justify-content:space-between;"><span>Train Split</span><strong class="mono">${fmtSplit(sp.train)}</strong></div>
+            <div style="display:flex; justify-content:space-between;"><span>Validation Split</span><strong class="mono">${fmtSplit(sp.validation)}</strong></div>
+            <div style="display:flex; justify-content:space-between;"><span>Out-of-Sample Test Split</span><strong class="mono">${fmtSplit(sp.test)}</strong></div>
           `;
         }
       }
@@ -4605,22 +4614,24 @@
       function renderPaperWorkspace() {
         const rep = state.activeBacktest;
         if (rep) {
+          const sp = rep.splits || {}, asm = rep.assumptions || {};
+          const costProv = rep.cost_model?.provenance || asm.cost_provenance || "MODEL_ESTIMATED";
+          const fmtSplitShort = (s) => s?.trades ? `${s.trades}t · Exp ${s.expectancy_pts} pts · Win ${s.win_rate_pct ?? "--"}%${s.profit_factor != null ? ` · PF ${s.profit_factor}` : ""}` : `0t · NO_SAMPLE (--)`;
           $("strat-metrics-strip").innerHTML = `
             <div class="metric-cell"><span class="metric-label">Target &amp; Variant</span><span class="metric-val">${esc(rep.instrument || rep.underlying)}</span><span class="metric-sub">${esc(rep.variant)} · ${esc(rep.timeframe)}</span></div>
-            <div class="metric-cell"><span class="metric-label">Sample Size</span><span class="metric-val">${fmtInt(rep.sample_size)}</span><span class="metric-sub">${esc(rep.calibration_status)} · Cov ${rep.coverage_pct}%</span></div>
-            <div class="metric-cell"><span class="metric-label">Expectancy</span><span class="metric-val ${rep.expectancy_pts >= 0 ? "tag-bull" : "tag-bear"}">${fmtNum(rep.expectancy_pts)} pts</span><span class="metric-sub">False pos: ${fmtInt(rep.false_positives)}</span></div>
+            <div class="metric-cell"><span class="metric-label">Sample Size</span><span class="metric-val">${fmtInt(rep.sample_size)}</span><span class="metric-sub">${esc(rep.calibration_status)} · Unique Cov ${rep.coverage_pct}%</span></div>
+            <div class="metric-cell"><span class="metric-label">Expectancy</span><span class="metric-val ${rep.sample_size ? (rep.expectancy_pts >= 0 ? "tag-bull" : "tag-bear") : "tag-muted"}">${rep.sample_size ? fmtNum(rep.expectancy_pts) + " pts" : "NO_SAMPLE"}</span><span class="metric-sub">False pos: ${fmtInt(rep.false_positives)} · ${esc(costProv)}</span></div>
             <div class="metric-cell"><span class="metric-label">Max Drawdown</span><span class="metric-val tag-bear">${fmtNum(rep.max_drawdown_pts)} pts</span><span class="metric-sub">Gap events: ${fmtInt(rep.gap_events_count ?? 0)}</span></div>
           `;
           let eq = 0; const eqVals = [0];
           for (const t of rep.trades || []) { eq += Number(t.net_points || 0); eqVals.push(Math.round(eq * 100) / 100); }
           drawLineSeriesChart("strat-equity-canvas", 220, [{ label: "Cumulative Net Points (Paper)", color: eq >= 0 ? "#18C58B" : "#F05261", values: eqVals }], true);
 
-          const sp = rep.splits || {}, asm = rep.assumptions || {};
           $("strat-splits-list").innerHTML = `
-            <div style="display:flex; justify-content:space-between;"><span>Train</span><strong class="mono">${sp.train?.trades ?? 0}t · Exp ${sp.train?.expectancy_pts ?? 0} pts · Win ${sp.train?.win_rate_pct ?? "--"}%</strong></div>
-            <div style="display:flex; justify-content:space-between;"><span>Validation</span><strong class="mono">${sp.validation?.trades ?? 0}t · Exp ${sp.validation?.expectancy_pts ?? 0} pts · Win ${sp.validation?.win_rate_pct ?? "--"}%</strong></div>
-            <div style="display:flex; justify-content:space-between;"><span>Test (OOS)</span><strong class="mono">${sp.test?.trades ?? 0}t · Exp ${sp.test?.expectancy_pts ?? 0} pts · Win ${sp.test?.win_rate_pct ?? "--"}%</strong></div>
-            <div style="font-size:11px; color:var(--text-secondary);">Spread ${asm.spread_points} + Slip ${asm.slippage_points} + Fee ${asm.fee_points_roundtrip} pts · Horizon ${asm.horizon_bars} bars</div>
+            <div style="display:flex; justify-content:space-between;"><span>Train</span><strong class="mono">${fmtSplitShort(sp.train)}</strong></div>
+            <div style="display:flex; justify-content:space-between;"><span>Validation</span><strong class="mono">${fmtSplitShort(sp.validation)}</strong></div>
+            <div style="display:flex; justify-content:space-between;"><span>Test (OOS)</span><strong class="mono">${fmtSplitShort(sp.test)}</strong></div>
+            <div style="font-size:11px; color:var(--text-secondary);">Cost Provenance: <strong>${esc(costProv)}</strong> · Spread ${asm.spread_points} + Slip ${asm.slippage_points} + Fee ${asm.fee_points_roundtrip} pts · Horizon ${asm.horizon_bars} bars</div>
           `;
           $("paper-variant-list").innerHTML = (rep.variant_comparison || []).map((v) => `
             <div style="display:flex; justify-content:space-between; font-size:12px;"><span><strong>${esc(v.variant)}</strong> (${v.sample_size}t)</span><span class="mono ${v.expectancy_pts >= 0 ? "tag-bull" : "tag-bear"}">Exp ${fmtNum(v.expectancy_pts)} pts · DD ${fmtNum(v.max_drawdown_pts)}</span></div>

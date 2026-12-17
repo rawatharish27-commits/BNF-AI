@@ -1,0 +1,28 @@
+# BNF-AI Implementation Ledger (`IMPLEMENTATION_LEDGER.md`)
+
+**Updated:** 2026-12-17  
+**Platform:** Node.js `v22.24.0` + TypeScript + Express 5 + `node:sqlite` (WAL) + Firebase Firestore (`asia-southeast1`)  
+**Status Taxonomy:** `PENDING` | `IMPLEMENTED` | `TESTED` | `ACCEPTED` | `PARTIAL` | `NOT_CONFIGURED`
+
+---
+
+## Phase-by-Phase Engineering Ledger (Blueprint Phases 0–15)
+
+| Phase | Scope & Core Deliverables | Status | Evidence & Verification | Open Items / Notes |
+|---|---|---|---|---|
+| **Phase 0** | Requirements Freeze & Traceability (`MASTER_REQUIREMENTS.md`, `REQUIREMENTS_TRACEABILITY.csv`, `OPEN_DECISIONS.md`) | `ACCEPTED` | All 29 requirement rows (`REQ-DATA`..`REQ-OPS`) traced across engines, contracts, persistence, API, UI, and tests. | Numerical starter thresholds remain documented in `OPEN_DECISIONS.md`. |
+| **Phase 1** | Repository Audit & Baseline (`IMPLEMENTATION_BASELINE.md`, `SECOND_LEVEL_AUDIT.md`) | `ACCEPTED` | Pre-edit backup manifests + full module/DB/API inventory verified; second-level findings tracked to closure. | SQLite snapshots serve as rollback points. |
+| **Phase 2** | Lightweight Foundation & Operational Core (`logger.ts`, `db.ts`, `bnf-ops.mjs`, `server.ts`) | `ACCEPTED` | `db.ping()`, `writeErrorCount`/`lastError`, symlink-safe `restoreBackup`, API origin/rate-limit/body-limit hardening, redacted logs. | Live Termux/Windows OS scripts remain `NOT_RUNTIME_TESTED` on host hardware. |
+| **Phase 3** | `E00` Instrument Registry (`store.ts`, `universe_master.ts`, `mcx_commodities.ts`) | `ACCEPTED` | Spot/Futures/Options/Equity/MCX isolated; `expiry_status` (`VALID`/`EXPIRED`/`MISSING_EXPIRY`/`UNVERIFIED`); ATM+active expiry option selection. | Live SmartAPI master refresh requires broker session. |
+| **Phase 4** | `E01` Ingestion & Normalization (`smartapi.ts`, `external_feeds.ts`) | `ACCEPTED` | 5-timestamp `RawRow`, WS binary Mode 1/2/3 decoder, REST/historical OHLC geometry & positivity validation, quarantine ledger, symlink-safe external feeds. | Live Angel One & macro feeds `NOT_CONFIGURED` until supplied. |
+| **Phase 5** | `E02` Data Quality & Synchronization (`data_contract.ts`, `reconciliation.ts`, `engines_core.ts`) | `ACCEPTED` | `HEALTHY/DEGRADED/INVALID/UNKNOWN` gates, Spot/Futures reconciliation, OOO/duplicate tick rejection, `assessScopedDataContract` enforced in evidence modules. | Exchange L3 feed not provided by broker. |
+| **Phase 6** | `E03` Multi-Timeframe Bar Engine (`store.ts`, `db.ts`) | `ACCEPTED` | Independent `1m`–`1W` resampling per asset/instrument, incomplete-bar isolation, `bar_revisions` append-only history. | None. |
+| **Phase 7** | `E04–E10` Price, Liquidity & Auction Intelligence (`engines_core.ts`, `store.ts`) | `ACCEPTED` | Protected swings, BOS/CHoCH, separate FVG/OB 7-stage lifecycles, sweep linking, True Range ATR displacement, 20-bin `PROXY` auction profile. | Starter thresholds documented in `OPEN_DECISIONS.md`. |
+| **Phase 8** | `E11–E18` Flow, Positioning & Context (`engines_core.ts`, `mcx_commodities.ts`, `universe_master.ts`) | `ACCEPTED` | Method-labeled CVD (`PROXY`), missing depth=`UNKNOWN`, missing Greeks/`Rho`=`UNKNOWN`, NIFTY 500 breadth, 14 MCX contracts & IST calendar, `causal_claim: false`. | Official NSE weights `PROXY` unless imported via `/universe/nifty500/import`. |
+| **Phase 9** | `E19–E20` Behaviour & Evidence Governance (`evidence_modules.ts`, `evidence_policy.ts`) | `ACCEPTED` | `OBSERVED/DERIVED/PROXY/HYPOTHESIS/UNKNOWN` labels, P1–P6 modules, `EQUITY`/`COMMODITY` P5 `NOT_SUPPORTED` handling, contradiction preservation. | None. |
+| **Phase 10** | `E21–E26` Classification, Lifecycle, Alerts & Dashboard (`decision_engine.ts`, `decision_governance.ts`, `telegram_validator.ts`, `dashboard.html`) | `ACCEPTED` | 4 research families, 3-of-5 policy, contract tick-size rounding, expiry & correlated exposure gates, Telegram `10s` timeout + `429` + 3-attempt queue, 18-tab dashboard. | Live Telegram dispatch requires `BNF_TELEGRAM_BOT_TOKEN` & `BNF_TELEGRAM_CHAT_ID`. |
+| **Phase 11** | Scenario Taxonomy & Registry (`scenario_engine.ts`, `data/inbuilt_scenario_pack.json`) | `ACCEPTED` | 96 `A01–J12` + 6 `VIS` definitions + 15 synthetic condition benchmarks (`SYNTHETIC_BENCHMARK` labeled). | None. |
+| **Phase 12** | `E27–E32` Scenario Intelligence (`scenario_engine.ts`, `scenario_evaluators.ts`, `regime_engine.ts`) | `ACCEPTED` | Relationship graph, deterministic matcher, `PROVISIONAL` novel discovery (never auto-promoted), competing hypotheses side-by-side, regime transition log. | None. |
+| **Phase 13** | `E33–E36` Outcome Attribution & Probability Calibration (`threshold_profiles.ts`, `replay_harness.ts`) | `ACCEPTED` | Append-only outcomes, single-partition embargoed Train/Validation/Test splits, Wilson 95% CI, `calibration_stage`, `NO_SAMPLE` UI, E35 No-Lookahead Auditor & prefix tests. | Empirical Level-5 live market proof requires extended live historical sample accumulation. |
+| **Phase 14** | Paper Simulation & Evaluation (`paper_sim.ts`) | `ACCEPTED` | Signal/Ref/Fill separation, causal cost model (`MODEL_ESTIMATED`), True Range ATR, structural target selection + rejection audit, SL-first intrabar tie-breaking, MCX suite `COMMODITY` fix. | No profitability claim; evaluation assumptions documented per run. |
+| **Phase 15** | Hardening & Deployment (`scripts/bnf-ops.mjs`, `deployment/*`, `server.ts`, `firestore.rules`) | `ACCEPTED` | Bounded queues, log rotation, SQLite backup/restore/compact, `eslint firestore.rules` pass, `0.0.0.0:3000` bind, security origin/rate-limit gates. | Native Android Termux & Windows scripts remain `NOT_RUNTIME_TESTED` in Linux container. |

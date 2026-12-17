@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import WebSocket from "ws";
 import { db } from "./db.js";
+import { logEvent } from "./logger.js";
 import { DATA_DIR, loadConfig, loadHolidays, marketState, resampleBars, ROOT, store } from "./store.js";
 import {
   buildEventIdentitySignalId,
@@ -11,7 +12,7 @@ import {
   type AlertCategory,
   type TelegramValidationInput,
 } from "./telegram_validator.js";
-import { resolveMcxContractsFromMaster } from "./mcx_commodities.js";
+import { normalizeMcxTickSize, resolveMcxContractsFromMaster } from "./mcx_commodities.js";
 import type {
   CredentialsMap,
   DepthLevel,
@@ -67,6 +68,81 @@ let lastAnalysisTickKey = "";
 let lastIdleCycleMs = 0;
 let liveAnalysisInFlight = false;
 let currentFeedState: "STARTING" | "CONNECTED" | "DEGRADED" | "DISCONNECTED" | "RECOVERING" = "STARTING";
+
+const smartApiErrorStats = {
+  rest_quote_errors: 0,
+  background_errors: 0,
+  last_error: null as string | null,
+  last_error_at: null as string | null,
+};
+
+function recordSmartApiError(op: string, err: unknown, kind: "REST" | "BG" = "BG"): void {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (kind === "REST") smartApiErrorStats.rest_quote_errors += 1;
+  else smartApiErrorStats.background_errors += 1;
+  smartApiErrorStats.last_error = `${op}: ${msg.slice(0, 180)}`;
+  smartApiErrorStats.last_error_at = new Date().toISOString();
+  logEvent("WARN", "SMARTAPI_WORKER", `SmartAPI ${op} failed: ${msg.slice(0, 220)}`, { op, kind });
+}
+
+export function getSmartApiErrorStats() {
+  return { ...smartApiErrorStats };
+}
+
+export function normalizeSmartApiTickSize(raw: unknown, fallback: number | null = 0.05): number | null {
+  if (fallback === null) {
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n <= 0) return null;
+    return n >= 1 ? Math.round((n / 100) * 10000) / 10000 : n;
+  }
+  return normalizeMcxTickSize(raw, fallback);
+}
+
+export function validateSmartApiOhlcQuote(q: {
+  instrument: string;
+  last_price: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume?: number | null;
+}): { valid: boolean; reason?: string } {
+  if (!Number.isFinite(q.last_price) || q.last_price <= 0) {
+    return { valid: false, reason: `INVALID_LAST_PRICE:${String(q.last_price)}` };
+  }
+  const hasOhlc = [q.open, q.high, q.low, q.close].some((v) => Number.isFinite(v) && v > 0);
+  if (hasOhlc) {
+    if (![q.open, q.high, q.low, q.close].every((v) => Number.isFinite(v) && v > 0)) {
+      return { valid: false, reason: "PARTIAL_OR_NONPOSITIVE_OHLC" };
+    }
+    if (q.high < q.low || q.high < Math.max(q.open, q.close) || q.low > Math.min(q.open, q.close)) {
+      return { valid: false, reason: `INVALID_OHLC_GEOMETRY:H=${q.high},L=${q.low},O=${q.open},C=${q.close}` };
+    }
+  }
+  if (q.volume != null && (!Number.isFinite(q.volume) || q.volume < 0)) {
+    return { valid: false, reason: `INVALID_VOLUME:${String(q.volume)}` };
+  }
+  return { valid: true };
+}
+
+export function validateSmartApiCandle(c: {
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume?: number | null;
+}): { valid: boolean; reason?: string } {
+  if (![c.open, c.high, c.low, c.close].every((v) => Number.isFinite(v) && v > 0)) {
+    return { valid: false, reason: "NONFINITE_OR_NONPOSITIVE_OHLC" };
+  }
+  if (c.high < c.low || c.high < Math.max(c.open, c.close) || c.low > Math.min(c.open, c.close)) {
+    return { valid: false, reason: `INVALID_OHLC_GEOMETRY:H=${c.high},L=${c.low},O=${c.open},C=${c.close}` };
+  }
+  if (c.volume != null && (!Number.isFinite(c.volume) || c.volume < 0)) {
+    return { valid: false, reason: `INVALID_VOLUME:${String(c.volume)}` };
+  }
+  return { valid: true };
+}
 
 function transitionFeedState(
   nextState: "STARTING" | "CONNECTED" | "DEGRADED" | "DISCONNECTED" | "RECOVERING",
@@ -285,10 +361,31 @@ export function createWsLifecycleMachine(): WsLifecycleMachine {
 
 export const wsLifecycleMachine = new WsLifecycleMachine();
 
+function mapLifecycleToLegacyStreamState(life: WsLifecycleState): string {
+  switch (life) {
+    case "LIVE_CONFIRMED":
+    case "FIRST_VALID_TICK":
+      return "CONNECTED";
+    case "STALE":
+      return "STALE";
+    case "RECONNECTING":
+      return "RECONNECT_WAIT";
+    case "DEGRADED":
+    case "AUTH_FAILED":
+    case "SUBSCRIPTION_FAILED":
+      return "ERROR";
+    case "DISCONNECTED":
+      return stopRequested ? "STOPPED" : "DISCONNECTED";
+    default:
+      return "AWAITING_FIRST_TICK";
+  }
+}
+
 function syncStreamStatusLifecycle() {
   const snap = wsLifecycleMachine.getSnapshot();
   store.streamStatus = {
     ...store.streamStatus,
+    state: mapLifecycleToLegacyStreamState(snap.state),
     ws_lifecycle_state: snap.state,
     ws_lifecycle_detail: snap,
   };
@@ -562,7 +659,28 @@ export async function fetchFullQuotes(exchangeTokens: Record<string, string[]>) 
   const unfetched = (data.unfetched as unknown[]) || [];
   const nowIso = new Date().toISOString();
 
-  const records = fetched.map((q) => {
+  const records: Array<{
+    instrument: string;
+    last_price: number;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+    volume: number | null;
+    oi: number | null;
+    bid: number | null;
+    bid_size: number | null;
+    ask: number | null;
+    ask_size: number | null;
+    bids: DepthLevel[];
+    asks: DepthLevel[];
+    symbol_token: string;
+    exchange: string;
+    received_at: string;
+  }> = [];
+  const rejected: Array<{ instrument: string; exchange: string; symbol_token: string; reason: string }> = [];
+
+  for (const q of fetched) {
     const depth = (q.depth as Record<string, unknown>) || (q[" depth"] as Record<string, unknown>) || {};
     const rawBids = (depth.buy as Array<Record<string, unknown>>) || (depth.bids as Array<Record<string, unknown>>) || [];
     const rawAsks = (depth.sell as Array<Record<string, unknown>>) || (depth.asks as Array<Record<string, unknown>>) || [];
@@ -576,7 +694,7 @@ export async function fetchFullQuotes(exchangeTokens: Record<string, string[]>) 
         .filter((x) => Number.isFinite(x.price) && x.price > 0 && Number.isFinite(x.quantity));
     const bids = mapLevels(rawBids);
     const asks = mapLevels(rawAsks);
-    return {
+    const rec = {
       instrument: String(q.tradingSymbol || q.symbolToken || ""),
       last_price: Number(q.ltp),
       open: Number(q.open),
@@ -595,10 +713,51 @@ export async function fetchFullQuotes(exchangeTokens: Record<string, string[]>) 
       exchange: String(q.exchange || ""),
       received_at: nowIso,
     };
-  });
+    const check = validateSmartApiOhlcQuote(rec);
+    if (!check.valid) {
+      rejected.push({
+        instrument: rec.instrument,
+        exchange: rec.exchange || "UNKNOWN",
+        symbol_token: rec.symbol_token,
+        reason: check.reason || "INVALID_REST_QUOTE",
+      });
+      store.tickTelemetry.rejected_ticks += 1;
+      store.recordTickRejection({
+        rejection_id: `REJ_REST_${rec.symbol_token || rec.instrument}_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        timestamp: nowIso,
+        received_at: nowIso,
+        exchange: rec.exchange || "UNKNOWN",
+        symbol_token: rec.symbol_token,
+        token: rec.symbol_token || null,
+        instrument: rec.instrument || null,
+        reason: check.reason || "INVALID_REST_QUOTE",
+        classification: "INVALID",
+        exchange_timestamp_raw: null,
+        raw_price: Number.isFinite(rec.last_price) ? rec.last_price : null,
+        quality_state: "INVALID",
+        local_sequence: feedSequenceCounter,
+      });
+      continue;
+    }
+    records.push(rec);
+  }
+  if (rejected.length) {
+    db.insertQuarantinedRecords(
+      rejected.map((r, i) => ({
+        quarantine_id: `Q_REST_${r.symbol_token || i}_${Date.now()}`,
+        quarantined_at: nowIso,
+        asset_class: r.exchange === "MCX" ? "COMMODITY" : r.exchange === "NSE" ? "EQUITY" : "FUTURES",
+        instrument: r.instrument,
+        timestamp: nowIso,
+        reason: r.reason,
+        raw_ref: `smartapi:rest:${r.exchange}:${r.symbol_token}`,
+      }))
+    );
+  }
   return {
     records,
     unfetched,
+    rejected,
     received: records.length,
     received_at: nowIso,
   };
@@ -620,12 +779,24 @@ export async function fetchHistoricalCandles(
   );
   const values = obj.data;
   if (values === null || values === undefined) {
-    return { candles: [], received: 0, received_at: new Date().toISOString() };
+    return { candles: [], rejected_count: 0, received: 0, received_at: new Date().toISOString() };
   }
   if (!Array.isArray(values)) {
     throw new SmartAPIError("SmartAPI historical response has an invalid candle list.");
   }
-  const candles = values.map((row, idx) => {
+  const candles: Array<{ timestamp: string; open: number; high: number; low: number; close: number; volume: number | null }> = [];
+  const quarantineBatch: Array<{
+    quarantine_id: string;
+    quarantined_at: string;
+    asset_class: string;
+    instrument: string;
+    timestamp: string | null;
+    reason: string;
+    raw_ref: string;
+  }> = [];
+  const nowIso = new Date().toISOString();
+  for (let idx = 0; idx < values.length; idx++) {
+    const row = values[idx];
     if (!Array.isArray(row) || row.length < 6) {
       throw new SmartAPIError(`Historical candle ${idx + 1} has an invalid shape.`);
     }
@@ -635,15 +806,34 @@ export async function fetchHistoricalCandles(
     const low = Number(row[3]);
     const close = Number(row[4]);
     const volume = row[5] === null || row[5] === "" ? null : Number(row[5]);
-    if (![open, high, low, close].every(Number.isFinite)) {
-      throw new SmartAPIError(`Historical candle ${idx + 1} contains invalid values.`);
+    const check = validateSmartApiCandle({ open, high, low, close, volume });
+    if (!check.valid) {
+      quarantineBatch.push({
+        quarantine_id: `Q_HIST_${exchange}_${symbolToken}_${idx}_${Date.now()}`,
+        quarantined_at: nowIso,
+        asset_class: exchange === "MCX" ? "COMMODITY" : exchange === "NSE" ? "EQUITY" : "FUTURES",
+        instrument: `${exchange}:${symbolToken}`,
+        timestamp: timestamp || null,
+        reason: check.reason || "INVALID_CANDLE_OHLC",
+        raw_ref: `smartapi:historical:${exchange}:${symbolToken}:${interval}`,
+      });
+      continue;
     }
-    return { timestamp, open, high, low, close, volume };
-  });
+    candles.push({ timestamp, open, high, low, close, volume });
+  }
+  if (quarantineBatch.length) {
+    db.insertQuarantinedRecords(quarantineBatch);
+    logEvent("WARN", "SMARTAPI_HISTORICAL", `Quarantined ${quarantineBatch.length} invalid historical candle(s)`, {
+      exchange,
+      symbolToken,
+      interval,
+    });
+  }
   return {
     candles,
+    rejected_count: quarantineBatch.length,
     received: candles.length,
-    received_at: new Date().toISOString(),
+    received_at: nowIso,
   };
 }
 
@@ -933,7 +1123,7 @@ async function resolveUnderlyingSuite(
     asset_class: "FUTURES",
     underlying,
     expiry: futExpIso,
-    tick_size: Number(fut.tick_size) ? Number(fut.tick_size) / 100 : null,
+    tick_size: normalizeSmartApiTickSize(fut.tick_size, null),
     lot_size: Number(fut.lotsize) || null,
   };
 
@@ -945,7 +1135,7 @@ async function resolveUnderlyingSuite(
       asset_class: "FUTURES",
       underlying,
       expiry: nextExpIso,
-      tick_size: Number(nextFut.tick_size) ? Number(nextFut.tick_size) / 100 : null,
+      tick_size: normalizeSmartApiTickSize(nextFut.tick_size, null),
       lot_size: Number(nextFut.lotsize) || null,
     };
   }
@@ -964,7 +1154,7 @@ async function resolveUnderlyingSuite(
       expiry: optExpIso,
       strike: k,
       option_type: typ,
-      tick_size: Number(x.tick_size) ? Number(x.tick_size) / 100 : null,
+      tick_size: normalizeSmartApiTickSize(x.tick_size, null),
       lot_size: Number(x.lotsize) || null,
     };
   }
@@ -1026,7 +1216,7 @@ export function resolveEquityStocksFromMaster(
       exchange: "NSE",
       asset_class: "EQUITY",
       underlying: cleanSym,
-      tick_size: Number(match.tick_size) ? Number(match.tick_size) / 100 : 0.05,
+      tick_size: normalizeSmartApiTickSize(match.tick_size, 0.05) ?? 0.05,
       lot_size: 1,
     };
   }
@@ -1431,7 +1621,8 @@ async function pollRestQuoteSnapshot(): Promise<number> {
     let q: Awaited<ReturnType<typeof fetchFullQuotes>>;
     try {
       q = await fetchFullQuotes(flat);
-    } catch {
+    } catch (err) {
+      recordSmartApiError("pollRestQuoteSnapshot", err, "REST");
       continue;
     }
     totalReceived += q.received;
@@ -1493,11 +1684,22 @@ async function pollRestQuoteSnapshot(): Promise<number> {
 export async function sendTelegramAlert(
   message: string,
   signalId = "MANUAL",
-  opts?: { alert_category?: AlertCategory; validation?: TelegramValidationInput }
-): Promise<{ status: string; error?: string; blocked_reasons?: string[] }> {
+  opts?: {
+    alert_category?: AlertCategory;
+    validation?: TelegramValidationInput;
+    timeout_ms?: number;
+    max_attempts?: number;
+    retry_base_delay_ms?: number;
+    max_retry_wait_ms?: number;
+  }
+): Promise<{ status: string; attempts?: number; error?: string; blocked_reasons?: string[] }> {
   const nowIso = new Date().toISOString();
   const alertId = `${signalId}_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
   const alertCategory: AlertCategory = opts?.alert_category || "RESEARCH_EVENT";
+  const timeoutMs = Math.max(25, opts?.timeout_ms ?? 10_000);
+  const maxAttempts = Math.min(5, Math.max(1, opts?.max_attempts ?? 3));
+  const retryBaseDelayMs = Math.max(10, opts?.retry_base_delay_ms ?? 400);
+  const maxRetryWaitMs = Math.max(20, opts?.max_retry_wait_ms ?? 10_000);
 
   if (opts?.validation) {
     const valRes = validateTelegramAlertPayload({
@@ -1598,78 +1800,76 @@ export async function sendTelegramAlert(
     if (signalId !== "MANUAL") store.sentSignalIds.add(signalId);
     return { status: "SUPPRESSED_DUPLICATE" };
   }
-  if (signalId !== "MANUAL") {
-    store.sentSignalIds.add(signalId);
-  }
 
-  const attemptDispatch = async (): Promise<{ ok: boolean; detail: string }> => {
-    const resp = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ chat_id: chatId, text: message }),
-    });
-    const obj = (await resp.json()) as Record<string, unknown>;
-    return {
-      ok: resp.ok && obj?.ok === true,
-      detail: obj?.ok === true ? "Delivered to Telegram" : String(obj?.description || `HTTP ${resp.status}`),
-    };
+  const attemptDispatch = async (): Promise<{ ok: boolean; statusCode?: number; retryAfterMs?: number; detail: string }> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const resp = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ chat_id: chatId, text: message }),
+        signal: controller.signal,
+      });
+      let obj: Record<string, unknown> = {};
+      try {
+        obj = (await resp.json()) as Record<string, unknown>;
+      } catch {
+        obj = {};
+      }
+      const params = (obj.parameters && typeof obj.parameters === "object" ? obj.parameters : {}) as Record<string, unknown>;
+      const retryAfterSec = Number(params.retry_after ?? resp.headers.get("retry-after") ?? 0);
+      const retryAfterMs =
+        resp.status === 429 && Number.isFinite(retryAfterSec) && retryAfterSec > 0
+          ? Math.min(maxRetryWaitMs, Math.max(20, Math.round(retryAfterSec * 1000)))
+          : undefined;
+      return {
+        ok: resp.ok && obj?.ok === true,
+        statusCode: resp.status,
+        retryAfterMs,
+        detail:
+          obj?.ok === true
+            ? "Delivered to Telegram"
+            : String(obj?.description || `HTTP ${resp.status}${retryAfterMs ? ` (retry_after ${retryAfterSec}s)` : ""}`),
+      };
+    } catch (err) {
+      const isAbort = err instanceof Error && err.name === "AbortError";
+      return {
+        ok: false,
+        detail: isAbort ? `Telegram request timed out after ${timeoutMs}ms` : err instanceof Error ? err.message : String(err),
+      };
+    } finally {
+      clearTimeout(timer);
+    }
   };
 
-  try {
-    const first = await attemptDispatch();
-    if (first.ok) {
-      db.finalizeAlertReservation(signalId, "TELEGRAM", "SENT", alertId, new Date().toISOString(), first.detail, alertCategory);
-      store.recordLifecycleTransition("ALERT", signalId, "PENDING", "SENT", "Telegram alert delivered", nowIso);
-      return { status: "SENT" };
+  let lastDetail = "Telegram delivery failed";
+  let prevState: "PENDING" | "RETRYING" = "PENDING";
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const res = await attemptDispatch();
+    lastDetail = res.detail;
+    if (res.ok) {
+      db.finalizeAlertReservation(signalId, "TELEGRAM", "SENT", alertId, new Date().toISOString(), res.detail, alertCategory);
+      store.recordLifecycleTransition("ALERT", signalId, prevState, "SENT", "Telegram alert delivered", new Date().toISOString());
+      if (signalId !== "MANUAL") store.sentSignalIds.add(signalId);
+      return { status: "SENT", attempts: attempt };
     }
 
-    db.finalizeAlertReservation(signalId, "TELEGRAM", "FAILED", alertId, new Date().toISOString(), first.detail, alertCategory);
-    store.recordLifecycleTransition("ALERT", signalId, "PENDING", "FAILED", first.detail, nowIso);
-    db.finalizeAlertReservation(
-      signalId,
-      "TELEGRAM",
-      "RETRYING",
-      alertId,
-      new Date().toISOString(),
-      `Retrying Telegram dispatch (${signalId})`,
-      alertCategory
-    );
-    store.recordLifecycleTransition("ALERT", signalId, "FAILED", "RETRYING", "Retrying Telegram alert delivery", new Date().toISOString());
-
-    await new Promise((r) => setTimeout(r, 400));
-    const retry = await attemptDispatch();
-    const retryState = retry.ok ? "SENT" : "FAILED";
-    db.finalizeAlertReservation(signalId, "TELEGRAM", retryState, alertId, new Date().toISOString(), retry.detail, alertCategory);
-    store.recordLifecycleTransition("ALERT", signalId, "RETRYING", retryState, retry.detail, new Date().toISOString());
-    return retry.ok ? { status: "SENT" } : { status: "FAILED", error: retry.detail };
-  } catch (err) {
-    const errMsg = err instanceof Error ? err.message : "Error";
-    db.finalizeAlertReservation(signalId, "TELEGRAM", "FAILED", alertId, new Date().toISOString(), errMsg, alertCategory);
-    store.recordLifecycleTransition("ALERT", signalId, "PENDING", "FAILED", errMsg, nowIso);
-    db.finalizeAlertReservation(
-      signalId,
-      "TELEGRAM",
-      "RETRYING",
-      alertId,
-      new Date().toISOString(),
-      `Retrying after transport error: ${errMsg}`,
-      alertCategory
-    );
-    store.recordLifecycleTransition("ALERT", signalId, "FAILED", "RETRYING", errMsg, new Date().toISOString());
-    try {
-      await new Promise((r) => setTimeout(r, 400));
-      const retry = await attemptDispatch();
-      const retryState = retry.ok ? "SENT" : "FAILED";
-      db.finalizeAlertReservation(signalId, "TELEGRAM", retryState, alertId, new Date().toISOString(), retry.detail, alertCategory);
-      store.recordLifecycleTransition("ALERT", signalId, "RETRYING", retryState, retry.detail, new Date().toISOString());
-      return retry.ok ? { status: "SENT" } : { status: "FAILED", error: retry.detail };
-    } catch (retryErr) {
-      const retryMsg = retryErr instanceof Error ? retryErr.message : errMsg;
-      db.finalizeAlertReservation(signalId, "TELEGRAM", "FAILED", alertId, new Date().toISOString(), retryMsg, alertCategory);
-      store.recordLifecycleTransition("ALERT", signalId, "RETRYING", "FAILED", retryMsg, new Date().toISOString());
-      return { status: "FAILED", error: retryMsg };
+    if (attempt < maxAttempts) {
+      const backoffMs = Math.min(maxRetryWaitMs, res.retryAfterMs ?? retryBaseDelayMs * attempt);
+      const retryNote = `Attempt ${attempt}/${maxAttempts} failed (${res.detail}); retrying in ${backoffMs}ms`;
+      db.finalizeAlertReservation(signalId, "TELEGRAM", "RETRYING", alertId, new Date().toISOString(), retryNote, alertCategory);
+      store.recordLifecycleTransition("ALERT", signalId, prevState, "RETRYING", retryNote, new Date().toISOString());
+      prevState = "RETRYING";
+      await new Promise((r) => setTimeout(r, backoffMs));
     }
   }
+
+  db.finalizeAlertReservation(signalId, "TELEGRAM", "FAILED", alertId, new Date().toISOString(), lastDetail, alertCategory);
+  store.recordLifecycleTransition("ALERT", signalId, prevState, "FAILED", lastDetail, new Date().toISOString());
+  if (signalId !== "MANUAL") store.sentSignalIds.delete(signalId);
+  recordSmartApiError("sendTelegramAlert", lastDetail, "BG");
+  return { status: "FAILED", attempts: maxAttempts, error: lastDetail };
 }
 
 async function runLiveAnalysisCycle() {
@@ -1696,8 +1896,8 @@ async function runLiveAnalysisCycle() {
     lastLiveCandleFlushMs = nowMs;
     try {
       store.flushLiveCandlesToDb();
-    } catch {
-      // non-fatal
+    } catch (err) {
+      recordSmartApiError("flushLiveCandlesToDb", err, "BG");
     }
   }
   if (nowMs - lastScenarioSyncMs >= 120_000) {
@@ -1706,8 +1906,8 @@ async function runLiveAnalysisCycle() {
       store.syncScenariosFromHistoryAndLive("BANKNIFTY", "5m");
       store.syncScenariosFromHistoryAndLive("NIFTY", "5m");
       store.runNifty500QueuedBatch({ batchSize: 25, syncScenarios: true });
-    } catch {
-      // non-fatal
+    } catch (err) {
+      recordSmartApiError("scenarioAndNifty500Sync", err, "BG");
     }
   }
 
@@ -1865,7 +2065,9 @@ async function runLiveAnalysisCycle() {
         if (tgState === "BLOCKED_VALIDATOR") {
           continue;
         }
-        store.sentSignalIds.add(sigId);
+        if (tgState !== "FAILED") {
+          store.sentSignalIds.add(sigId);
+        }
         const sigRecord = {
           signal_id: sigId,
           underlying: sym,
@@ -1990,7 +2192,9 @@ async function runLiveAnalysisCycle() {
         if (tgState === "BLOCKED_VALIDATOR") {
           continue;
         }
-        store.sentSignalIds.add(optSigId);
+        if (tgState !== "FAILED") {
+          store.sentSignalIds.add(optSigId);
+        }
         const optRecord = {
           signal_id: optSigId,
           underlying: sym,
@@ -2093,7 +2297,9 @@ async function runLiveAnalysisCycle() {
         if (tgState === "BLOCKED_VALIDATOR") {
           continue;
         }
-        store.sentSignalIds.add(eqSigId);
+        if (tgState !== "FAILED") {
+          store.sentSignalIds.add(eqSigId);
+        }
         const eqRecord = {
           signal_id: eqSigId,
           underlying: eq.starter_weight_bnf_pct > 0 ? "BANKNIFTY" : "NIFTY",
@@ -2260,7 +2466,7 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
     }
     transitionFeedState("CONNECTED", "SmartAPI WebSocket connected & subscribed");
     store.streamStatus = {
-      state: "CONNECTED",
+      state: mapLifecycleToLegacyStreamState(wsLifecycleMachine.getState()),
       ws_lifecycle_state: wsLifecycleMachine.getState(),
       ws_lifecycle_detail: wsLifecycleMachine.getSnapshot(),
       updated_at: new Date().toISOString(),
@@ -2324,7 +2530,7 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
       const actualMode = Number(tick.subscription_mode || subscriptionModeByKey.get(key) || 3);
       count += 1;
       store.streamStatus = {
-        state: "CONNECTED",
+        state: mapLifecycleToLegacyStreamState(wsLifecycleMachine.getState()),
         ws_lifecycle_state: wsLifecycleMachine.getState(),
         ws_lifecycle_detail: wsLifecycleMachine.getSnapshot(),
         updated_at: nowIso,
@@ -2599,8 +2805,8 @@ function startLiveCollector() {
         await pollRestQuoteSnapshot();
       }
       await runLiveAnalysisCycle();
-    } catch {
-      // keep loop alive
+    } catch (err) {
+      recordSmartApiError("liveAnalysisLoop", err, "BG");
     }
   }, 5000);
 }

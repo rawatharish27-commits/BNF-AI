@@ -59,7 +59,7 @@ export const SCENARIO_EVIDENCE_POLICIES: Record<AdaptiveScenarioId, ScenarioEvid
     mandatory_groups: ["E1_STRUCTURE_LIQUIDITY"],
     min_affirmative_groups: 3,
     neutral_regime_only: false,
-    policy_note: "Bullish Reversal requires SSL/CHoCH trigger (E1) + 3-of-5 affirmative evidence groups (scaling gracefully when SPOT omits E5).",
+    policy_note: "Bullish Reversal requires SSL/CHoCH trigger (E1) + 3-of-5 affirmative evidence groups (SPOT omits E5 while preserving the strict 3-group affirmative bar).",
   },
   S02: {
     scenario_id: "S02",
