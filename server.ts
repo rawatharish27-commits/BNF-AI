@@ -284,6 +284,9 @@ app.get("/signals", (_req, res) => {
   const activeSignals = signals.filter(
     (row) =>
       row.state !== "SL_HIT" &&
+      row.state !== "INITIAL_SL_HIT" &&
+      row.state !== "TRAILED_STOP_HIT" &&
+      row.state !== "GAP_EXIT" &&
       row.state !== "TARGET_3_HIT" &&
       row.state !== "EXPIRED" &&
       !(row.exit_time && row.outcome !== "PENDING")

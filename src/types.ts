@@ -98,6 +98,49 @@ export interface RiskSettings {
   quantity_sizing: "ENABLED" | "DISABLED";
 }
 
+export type SharedRiskSizingStatus =
+  | "SIZED"
+  | "DISABLED_SETTINGS_INCOMPLETE"
+  | "DISABLED_LOT_SIZE_UNAVAILABLE"
+  | "DISABLED_INVALID_PRICE_GEOMETRY"
+  | "DISABLED_INVALID_COST_BASIS"
+  | "RISK_LIMIT_TOO_SMALL";
+
+export interface SharedRiskSizingResult {
+  status: SharedRiskSizingStatus;
+  asset_class: "EQUITY" | "FUTURES" | "OPTIONS";
+  quantity: number | null;
+  lots: number | null;
+  units: number | null;
+  lot_size: number | null;
+  risk_budget: number | null;
+  per_unit_price_risk: number | null;
+  gross_risk_amount: number | null;
+  estimated_cost_amount: number | null;
+  estimated_net_risk_amount: number | null;
+  per_lot_gross_risk: number | null;
+  per_lot_estimated_net_risk: number | null;
+}
+
+export type SignalEligibilityStatus =
+  | "PAPER_SIMULATION_ELIGIBLE"
+  | "RESEARCH_SIGNAL"
+  | "NOT_ELIGIBLE";
+
+export type PerInstrumentFreshnessState =
+  | "LIVE_FRESH"
+  | "LIVE_STALE"
+  | "HISTORICAL_RESEARCH"
+  | "UNAVAILABLE";
+
+export interface SignalStopTransition {
+  timestamp: string;
+  from_sl: number;
+  to_sl: number;
+  reason: string;
+  price?: number;
+}
+
 export interface CredentialsMap {
   ANGEL_API_KEY: string;
   ANGEL_CLIENT_CODE: string;
@@ -191,16 +234,40 @@ export interface SignalRecord {
   stop_loss: number;
   initial_stop_loss?: number | null;
   trailing_stop_active?: boolean;
+  stop_transitions?: SignalStopTransition[];
   targets: number[];
   risk_points: number;
   reward_ratio: number;
   zone: string;
   depth_status: string;
-  state: "ACTIVE" | "TARGET_1_HIT" | "TARGET_2_HIT" | "TARGET_3_HIT" | "SL_HIT" | "EXPIRED";
-  outcome: "PENDING" | "TARGET_HIT" | "SL_HIT" | "EXPIRED";
+  state:
+    | "ACTIVE"
+    | "TARGET_1_HIT"
+    | "TARGET_2_HIT"
+    | "TARGET_3_HIT"
+    | "SL_HIT"
+    | "INITIAL_SL_HIT"
+    | "TRAILED_STOP_HIT"
+    | "GAP_EXIT"
+    | "EXPIRED";
+  outcome:
+    | "PENDING"
+    | "TARGET_HIT"
+    | "SL_HIT"
+    | "INITIAL_SL_HIT"
+    | "TRAILED_STOP_HIT"
+    | "GAP_EXIT"
+    | "EXPIRED";
+  exit_classification?: "TARGET_HIT" | "INITIAL_SL_HIT" | "TRAILED_STOP_HIT" | "GAP_EXIT" | "EXPIRED" | null;
   exit_price?: number | null;
   exit_time?: string | null;
   pnl_points?: number | null;
+  gross_pnl_points?: number | null;
+  estimated_cost_points?: number | null;
+  net_pnl_points?: number | null;
+  unrealized_pnl_points?: number | null;
+  signal_eligibility?: SignalEligibilityStatus;
+  eligibility_reasons?: string[];
   telegram_status?: string;
   rationale?: string;
 }
@@ -214,9 +281,35 @@ export interface SignalAnalytics {
   t2_hits: number;
   t3_hits: number;
   sl_hits: number;
+  initial_sl_hits?: number;
+  trailed_stop_hits?: number;
+  gap_exits?: number;
+  expired_count?: number;
   win_rate_pct: number | null;
   net_points: number;
+  realized_gross_points?: number;
+  realized_net_points?: number;
+  total_estimated_cost_points?: number;
+  unrealized_mtm_points?: number;
   avg_rr: number | null;
+}
+
+export interface DecisionReconciliation {
+  legacy_verdict: "BUY" | "SELL" | "WAIT" | "UNAVAILABLE";
+  legacy_direction: "BULLISH" | "BEARISH" | null;
+  adaptive_status: AdaptiveDecisionStatus;
+  adaptive_primary_scenario: AdaptiveScenarioId | null;
+  adaptive_primary_direction: "BULLISH" | "BEARISH" | "NEUTRAL" | null;
+  adaptive_threshold_profile_id: string;
+  reconciliation_state:
+    | "ALIGNED"
+    | "CONFLICTING_DIRECTION"
+    | "ADAPTIVE_WAIT_OR_BLOCKED"
+    | "LEGACY_WAIT_ADAPTIVE_ACTIVE"
+    | "BOTH_WAIT";
+  aligned: boolean;
+  reconciled_verdict: "BUY" | "SELL" | "WAIT" | "UNAVAILABLE";
+  conflict_notes: string[];
 }
 
 export interface CompiledDecision {
@@ -251,6 +344,9 @@ export interface CompiledDecision {
     atr_buffer: number | null;
     quantity_status: string;
     lots: number | null;
+    gross_risk_amount?: number | null;
+    estimated_net_risk_amount?: number | null;
+    estimated_cost_amount?: number | null;
   };
   pillars: DecisionPillar[];
   scenario_context?: {
@@ -278,9 +374,12 @@ export interface CompiledDecision {
     gate_adjustment: "BOOSTED" | "NEUTRAL" | "CONFLICT_BLOCKED" | "CONFLICT_WARNING";
     summary: string;
   };
+  signal_eligibility?: SignalEligibilityStatus;
+  eligibility_reasons?: string[];
   rationale: string;
   telegram_eligible: boolean;
   adaptive_decision?: AdaptiveDecisionReport;
+  decision_reconciliation?: DecisionReconciliation;
 }
 
 // =====================================================================
@@ -490,11 +589,14 @@ export interface ProbabilityCalibrationSummary {
   min_required_samples: number;
   probability_status: "CALIBRATED" | "UNKNOWN";
   empirical_frequency: number | null;
+  calibrated_probability?: number | null;
+  oos_validated?: boolean;
   uncertainty_interval_95: [number, number] | null;
   calibration_error: number | null;
   regime_coverage: string[];
   documented_horizon?: string;
   split_hit_rates?: { train: number | null; validation: number | null; test: number | null };
+  split_counts?: { train: number; validation: number; test: number };
   note: string;
 }
 
@@ -537,6 +639,8 @@ export interface PaperSimulationTrade {
   net_points: number;
   outcome: "TARGET" | "INVALIDATED" | "HORIZON_CLOSE";
   split: "TRAIN" | "VALIDATION" | "TEST";
+  scenario_id?: string;
+  intrabar_ambiguous?: boolean;
 }
 
 export interface PaperSimulationVariantSummary {
@@ -566,6 +670,7 @@ export interface PaperSimulationReport {
     horizon_bars: number;
     target_selection_rule: string;
     no_backfill_enforced: boolean;
+    intrabar_tie_breaker?: "CONSERVATIVE_SL_FIRST";
   };
   splits: {
     train: { trades: number; expectancy_pts: number; win_rate_pct: number | null; max_drawdown_pts: number };
@@ -579,6 +684,8 @@ export interface PaperSimulationReport {
   calibration_status: "CALIBRATED" | "UNKNOWN";
   coverage_pct: number;
   gap_events_count?: number;
+  ambiguous_bars_count?: number;
+  intrabar_tie_breaker?: "CONSERVATIVE_SL_FIRST";
   variant_comparison?: PaperSimulationVariantSummary[];
   trades: PaperSimulationTrade[];
   limitations: string[];
@@ -676,6 +783,54 @@ export interface BehaviourHypothesisRecord {
   timestamp: string;
 }
 
+export type OptionSpreadQuality = "TIGHT" | "MODERATE" | "WIDE" | "INVALID_CROSSED" | "UNAVAILABLE";
+
+export type OptionLiquidityStatus =
+  | "LIQUID"
+  | "THIN_PREMIUM"
+  | "ILLIQUID_ZERO_VOL_OI"
+  | "ILLIQUID_WIDE_SPREAD"
+  | "UNKNOWN";
+
+export type OptionExpiryStatus =
+  | "MATCHED_NEAREST"
+  | "MISMATCH_NEAREST"
+  | "EXPIRED"
+  | "MISSING_EXPIRY";
+
+export type OptionProvenanceTag = "BROKER_OBSERVED" | "SYNTHETIC" | "UNVERIFIED" | "UNKNOWN";
+
+export interface OptionsChainValidationSummary {
+  underlying: UnderlyingSymbol;
+  nearest_expiry: string | null;
+  total_quotes_seen: number;
+  valid_contracts_count: number;
+  rejected_contracts_count: number;
+  rejected_contracts: Array<{ instrument: string; reason: string }>;
+  token_missing_count: number;
+  expiry_missing_count: number;
+  expiry_mismatch_count: number;
+  expired_count: number;
+  fresh_quotes_count: number;
+  stale_quotes_count: number;
+  unavailable_quotes_count: number;
+  bid_ask_available_count: number;
+  wide_or_crossed_spread_count: number;
+  liquid_contracts_count: number;
+  oi_observed_count: number;
+  volume_observed_count: number;
+  greeks_source: string | null;
+  greeks_timestamp: string | null;
+  greeks_age_seconds: number | null;
+  greeks_fresh: boolean;
+  greeks_underlying_matched: boolean;
+  greeks_expiry_matched: boolean;
+  iv_available_count: number;
+  lot_size_available: boolean;
+  lot_size: number | null;
+  warnings: string[];
+}
+
 export interface OptionsRiskSummary {
   expiry: string | null;
   expiry_proximity_days: number | null;
@@ -686,6 +841,10 @@ export interface OptionsRiskSummary {
   gamma_delta_exposure: string;
   theta_decay_note: string;
   spread_liquidity_note: string;
+  lot_size?: number | null;
+  lot_size_available?: boolean;
+  cost_basis_status?: "CONFIGURED" | "LOT_SIZE_UNAVAILABLE";
+  validation_summary?: OptionsChainValidationSummary;
 }
 
 export interface CandleAttributionRecord {
@@ -802,6 +961,26 @@ export interface ConstituentStockSnapshot {
   active_scenario?: string | null;
   scenario_state?: string | null;
   signal_verdict?: "BUY" | "SELL" | "WAIT" | "WATCH" | "UNAVAILABLE";
+  quote_freshness?: PerInstrumentFreshnessState;
+  research_mode?: "LIVE" | "HISTORICAL" | "UNAVAILABLE";
+  quote_timestamp?: string | null;
+  quote_age_seconds?: number | null;
+  signal_eligibility?: SignalEligibilityStatus;
+  eligibility_reasons?: string[];
+  qualifying_evidence?: Array<{
+    type: string;
+    direction: "BULLISH" | "BEARISH";
+    timeframe: string;
+    time: string;
+    price?: number;
+  }>;
+  contradictory_evidence?: Array<{
+    type: string;
+    direction: "BULLISH" | "BEARISH";
+    timeframe: string;
+    time: string;
+    reason: string;
+  }>;
   signal_plan?: {
     direction: "BULLISH" | "BEARISH";
     entry: number;
@@ -812,6 +991,12 @@ export interface ConstituentStockSnapshot {
     risk_points: number;
     reward_ratio: number;
     shares: number;
+    quantity_status?: SharedRiskSizingStatus;
+    gross_risk_amount?: number | null;
+    estimated_net_risk_amount?: number | null;
+    estimated_cost_amount?: number | null;
+    evidence_timestamp?: string | null;
+    evidence_timeframe?: string;
     rationale: string;
   } | null;
   status: "OBSERVED" | "UNKNOWN";
@@ -1454,6 +1639,10 @@ export interface AdaptiveReplayReport {
   per_scenario_metrics: AdaptiveScenarioMetrics[];
   per_regime_metrics: AdaptiveRegimeMetrics[];
   paper_simulation_oos: PaperSimulationReport;
+  adaptive_oos_simulation?: PaperSimulationReport & {
+    scenarios_traded: AdaptiveScenarioId[];
+    blocked_bars_count: number;
+  };
   regime_warnings: string[];
   sensitivity_matrix?: ReplaySensitivityScenario[];
   benchmark_comparison?: ReplayBenchmarkEntry[];

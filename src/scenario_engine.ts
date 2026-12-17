@@ -963,6 +963,7 @@ export interface ScenarioMatcherInput {
   externalGiftNiftyDeltaPct?: number | null;
   activeCalendarEventsCount?: number;
   macroObservedCount?: number;
+  includeSynthetic?: boolean;
 }
 
 export function matchScenariosAndCompete(input: ScenarioMatcherInput): {
@@ -970,7 +971,9 @@ export function matchScenariosAndCompete(input: ScenarioMatcherInput): {
   competing_hypotheses: ScenarioMatchCandidate[];
   calibrations: ProbabilityCalibrationSummary[];
 } {
-  const calibrations = computeProbabilityCalibrations(input.attributions);
+  const calibrations = computeProbabilityCalibrations(input.attributions, 10, {
+    includeSynthetic: input.includeSynthetic ?? false,
+  });
   const calMap = new Map(calibrations.map((c) => [c.scenario_id, c]));
 
   const lastSweep = input.sweeps[input.sweeps.length - 1];
@@ -1044,7 +1047,7 @@ export function matchScenariosAndCompete(input: ScenarioMatcherInput): {
       evidence_completeness: completeness,
       confirmation_count: sup.length,
       probability_status: cal?.probability_status || "UNKNOWN",
-      calibrated_probability: cal?.empirical_frequency ?? null,
+      calibrated_probability: cal?.calibrated_probability ?? cal?.empirical_frequency ?? null,
       invalidation_ref: invalidationRef,
       detected_at: input.nowIso,
       limitations: def.limitations,
@@ -1929,19 +1932,32 @@ export function computeProbabilityCalibrations(
     const n = rows.length;
     const horizon = rows[0]?.outcome_window_bars ? `${rows[0].outcome_window_bars} bars` : "12 bars";
     const regimes = Array.from(new Set(rows.map((r) => r.regime_tag || "INTRADAY_5M")));
-    if (n < minRequiredSamples) {
+    const trainCut = Math.floor(n * 0.5);
+    const valCut = Math.floor(n * 0.75);
+    const trainRows = rows.slice(0, trainCut);
+    const valRows = rows.slice(trainCut, valCut);
+    const testRows = rows.slice(valCut);
+    const oosReady = n >= minRequiredSamples && valRows.length >= 2 && testRows.length >= 2;
+
+    if (!oosReady) {
       summaries.push({
         scenario_id: scenarioId,
         sample_size: n,
         min_required_samples: minRequiredSamples,
         probability_status: "UNKNOWN",
         empirical_frequency: null,
+        calibrated_probability: null,
+        oos_validated: false,
         uncertainty_interval_95: null,
         calibration_error: null,
         regime_coverage: regimes,
         documented_horizon: horizon,
         split_hit_rates: { train: null, validation: null, test: null },
-        note: `Insufficient out-of-sample observations (${n}/${minRequiredSamples}); returning UNKNOWN instead of fabricated percentage.`,
+        split_counts: { train: trainRows.length, validation: valRows.length, test: testRows.length },
+        note:
+          n < minRequiredSamples
+            ? `Insufficient out-of-sample observations (${n}/${minRequiredSamples}); returning UNKNOWN instead of fabricated percentage.`
+            : `Insufficient validation/test OOS split observations (val=${valRows.length}, test=${testRows.length}); returning UNKNOWN.`,
       });
       continue;
     }
@@ -1953,30 +1969,42 @@ export function computeProbabilityCalibrations(
     const center = (p + (z * z) / (2 * n)) / denom;
     const half = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / denom;
 
-    const trainCut = Math.floor(n * 0.5);
-    const valCut = Math.floor(n * 0.75);
     const splitRate = (slice: OutcomeAttributionRecord[]) =>
       slice.length ? Math.round((slice.filter((r) => r.outcome_label === "FAVORABLE").length / slice.length) * 1000) / 10 : null;
+
+    const empiricalFreq = Math.round(p * 1000) / 10;
+    const oosRows = [...valRows, ...testRows];
+    const oosWins = oosRows.filter((r) => r.outcome_label === "FAVORABLE").length;
+    // OOS-validated Bayesian Laplace shrinkage probability (distinct from pooled empirical hit rate)
+    const calibratedProb = Math.round(((oosWins + 1) / (oosRows.length + 2)) * 1000) / 10;
+    const calibrationErr = Math.round(Math.max(half * 100, Math.abs(empiricalFreq - calibratedProb)) * 10) / 10;
 
     summaries.push({
       scenario_id: scenarioId,
       sample_size: n,
       min_required_samples: minRequiredSamples,
       probability_status: "CALIBRATED",
-      empirical_frequency: Math.round(p * 1000) / 10,
+      empirical_frequency: empiricalFreq,
+      calibrated_probability: calibratedProb,
+      oos_validated: true,
       uncertainty_interval_95: [
         Math.max(0, Math.round((center - half) * 1000) / 10),
         Math.min(100, Math.round((center + half) * 1000) / 10),
       ],
-      calibration_error: Math.round(half * 1000) / 10,
+      calibration_error: calibrationErr,
       regime_coverage: regimes.length ? regimes : ["INTRADAY_5M"],
       documented_horizon: horizon,
       split_hit_rates: {
-        train: splitRate(rows.slice(0, trainCut)),
-        validation: splitRate(rows.slice(trainCut, valCut)),
-        test: splitRate(rows.slice(valCut)),
+        train: splitRate(trainRows),
+        validation: splitRate(valRows),
+        test: splitRate(testRows),
       },
-      note: "Empirical frequency with Wilson 95% interval from chronological train/validation/test attribution.",
+      split_counts: {
+        train: trainRows.length,
+        validation: valRows.length,
+        test: testRows.length,
+      },
+      note: "OOS-validated Laplace-calibrated probability (validation+test) paired with pooled empirical frequency & Wilson 95% interval.",
     });
   }
   return summaries;
@@ -2712,6 +2740,8 @@ export function runComprehensiveScenarioMatrix(params?: {
       nowMs: Date.parse(scanSlice[scanSlice.length - 1].timestamp),
     });
 
+    const lastAttrIdxByScenario = new Map<string, number>();
+
     for (let idx = startIdx; idx <= maxEnd; idx += step) {
       const prefix = scanSlice.slice(0, idx + 1);
       const struct = evaluateStructureWithProtectedSwings(prefix, lb);
@@ -2733,10 +2763,18 @@ export function runComprehensiveScenarioMatrix(params?: {
       const hi = Math.max(...prefix.map((b) => b.high ?? b.close));
       const lo = Math.min(...prefix.map((b) => b.low ?? b.close));
       const lastC = prefix[prefix.length - 1];
+      const lastCMs = Date.parse(lastC.timestamp);
       const posPct = hi > lo ? Math.round(((lastC.close - lo) / (hi - lo)) * 10000) / 100 : 50;
       const earlyClose = prefix[Math.max(0, prefix.length - 15)].close;
       const htfGuess: "BULLISH" | "BEARISH" | "NEUTRAL" =
         lastC.close > earlyClose * 1.0012 ? "BULLISH" : lastC.close < earlyClose * 0.9988 ? "BEARISH" : "NEUTRAL";
+
+      const causalAttribs = allAttributions
+        .filter((a) => {
+          const rMs = Date.parse(a.resolved_at);
+          return Number.isFinite(rMs) && Number.isFinite(lastCMs) && rMs <= lastCMs;
+        })
+        .slice(-500);
 
       const ctx = entry.context || {};
       const matched = matchScenariosAndCompete({
@@ -2774,7 +2812,8 @@ export function runComprehensiveScenarioMatrix(params?: {
         cvdSlope: ctx.cvdSlope ?? 0,
         priceChangeWindow: Math.round((lastC.close - prefix[Math.max(0, prefix.length - 6)].close) * 100) / 100,
         rangePosPct: posPct,
-        attributions: allAttributions.slice(-500),
+        attributions: causalAttribs,
+        includeSynthetic: entry.provenance === "SYNTHETIC_BENCHMARK",
         protectedHigh: struct.latest_protected_high?.price ?? null,
         protectedLow: struct.latest_protected_low?.price ?? null,
         oiRegime: ctx.oiRegime,
@@ -2817,14 +2856,20 @@ export function runComprehensiveScenarioMatrix(params?: {
           ],
         };
 
-        const attr = attributeCaseOutcome(testedCand, scanSlice, horizon, regimeTag);
         allCases.push(testedCand);
         if (entry.provenance === "SYNTHETIC_BENCHMARK") synthCount++;
         else histLiveCount++;
 
-        if (attr && attr.outcome_label !== "UNRESOLVED") {
-          newAttributions.push(attr);
-          allAttributions.push(attr);
+        // Enforce non-overlapping attribution spacing (>= horizon bars per series+scenario)
+        const attrKey = `${entry.label}:${cand.scenario_id}`;
+        const prevAttrIdx = lastAttrIdxByScenario.get(attrKey) ?? Number.NEGATIVE_INFINITY;
+        if (idx - prevAttrIdx >= horizon) {
+          const attr = attributeCaseOutcome(testedCand, scanSlice, horizon, regimeTag);
+          if (attr && attr.outcome_label !== "UNRESOLVED") {
+            lastAttrIdxByScenario.set(attrKey, idx);
+            newAttributions.push(attr);
+            allAttributions.push(attr);
+          }
         }
       }
     }
@@ -2856,7 +2901,7 @@ export function runComprehensiveScenarioMatrix(params?: {
       return {
         ...c,
         probability_status: "CALIBRATED" as const,
-        calibrated_probability: cal.empirical_frequency,
+        calibrated_probability: cal.calibrated_probability ?? cal.empirical_frequency,
       };
     }
     return c;

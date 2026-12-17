@@ -69,7 +69,7 @@ function resolveCalibration(
     return { prob: null, status: "UNKNOWN", sampleSize: c?.sample_size ?? 0 };
   }
   return {
-    prob: c.empirical_frequency,
+    prob: c.calibrated_probability ?? c.empirical_frequency,
     status: "CALIBRATED",
     sampleSize: c.sample_size,
   };
@@ -241,6 +241,8 @@ export function evaluateParallelScenarios(input: ParallelScenarioInput): Adaptiv
       : [];
 
   const results: AdaptiveScenarioEvaluation[] = [];
+  const profFor = (id: AdaptiveScenarioId): ThresholdProfile =>
+    input.scenarioThresholdProfiles?.[id] ?? thresholdProfile;
 
   // Helper to finalize each scenario score + ranking
   const pushScenario = (cfg: {
@@ -408,7 +410,7 @@ export function evaluateParallelScenarios(input: ParallelScenarioInput): Adaptiv
       hardInvalidated: sslFailedDown && !hasBullChoch,
       invalidation_level: invLvl,
       invalidation_condition: "Confirmed close below swept SSL extreme or protected Low",
-      expiry_condition: `${thresholdProfile.expiry_bars} bars without follow-through break higher`,
+      expiry_condition: `${profFor("S01").expiry_bars} bars without follow-through break higher`,
       raw_score: score,
       regime_compat: compat,
       linked_blueprint_ids: ["C01", "B01", "E02"],
@@ -462,7 +464,7 @@ export function evaluateParallelScenarios(input: ParallelScenarioInput): Adaptiv
       hardInvalidated: bslFailedUp && !hasBearChoch,
       invalidation_level: invLvl,
       invalidation_condition: "Confirmed close above swept BSL extreme or protected High",
-      expiry_condition: `${thresholdProfile.expiry_bars} bars without follow-through break lower`,
+      expiry_condition: `${profFor("S02").expiry_bars} bars without follow-through break lower`,
       raw_score: score,
       regime_compat: compat,
       linked_blueprint_ids: ["C02", "B02", "E02"],
@@ -518,7 +520,7 @@ export function evaluateParallelScenarios(input: ParallelScenarioInput): Adaptiv
       hardInvalidated: hardInv,
       invalidation_level: invLvl,
       invalidation_condition: "Confirmed close below protected Higher Low",
-      expiry_condition: `${thresholdProfile.expiry_bars * 2} bars or HL structural break`,
+      expiry_condition: `${profFor("S03").expiry_bars * 2} bars or HL structural break`,
       raw_score: score,
       regime_compat: compat,
       linked_blueprint_ids: ["D01", "A01"],
@@ -574,7 +576,7 @@ export function evaluateParallelScenarios(input: ParallelScenarioInput): Adaptiv
       hardInvalidated: hardInv,
       invalidation_level: invLvl,
       invalidation_condition: "Confirmed close above protected Lower High",
-      expiry_condition: `${thresholdProfile.expiry_bars * 2} bars or LH structural break`,
+      expiry_condition: `${profFor("S04").expiry_bars * 2} bars or LH structural break`,
       raw_score: score,
       regime_compat: compat,
       linked_blueprint_ids: ["D02", "A02"],
@@ -658,7 +660,7 @@ export function evaluateParallelScenarios(input: ParallelScenarioInput): Adaptiv
       hardInvalidated: regimeTags.includes("FAILED_BREAKOUT"),
       invalidation_level: input.orHigh ?? protectedLow ?? null,
       invalidation_condition: "Close back inside broken range high / ORH",
-      expiry_condition: `${thresholdProfile.expiry_bars} bars`,
+      expiry_condition: `${profFor("S06").expiry_bars} bars`,
       raw_score: score,
       regime_compat: bo ? 92 : 30,
       linked_blueprint_ids: ["E03", "F01", "I07"],
@@ -693,7 +695,7 @@ export function evaluateParallelScenarios(input: ParallelScenarioInput): Adaptiv
       hardInvalidated: regimeTags.includes("FAILED_BREAKDOWN"),
       invalidation_level: input.orLow ?? protectedHigh ?? null,
       invalidation_condition: "Close back inside broken range low / ORL",
-      expiry_condition: `${thresholdProfile.expiry_bars} bars`,
+      expiry_condition: `${profFor("S07").expiry_bars} bars`,
       raw_score: score,
       regime_compat: bd ? 92 : 30,
       linked_blueprint_ids: ["E03", "F02", "I07"],
@@ -726,7 +728,7 @@ export function evaluateParallelScenarios(input: ParallelScenarioInput): Adaptiv
       hardInvalidated: false,
       invalidation_level: activeBslSweep?.reference_level ?? protectedHigh ?? null,
       invalidation_condition: "Fresh closing breakout above failed trap high",
-      expiry_condition: `${thresholdProfile.expiry_bars} bars`,
+      expiry_condition: `${profFor("S08").expiry_bars} bars`,
       raw_score: score,
       regime_compat: fbo ? 94 : 25,
       linked_blueprint_ids: ["B02", "E02", "E03"],
@@ -759,7 +761,7 @@ export function evaluateParallelScenarios(input: ParallelScenarioInput): Adaptiv
       hardInvalidated: false,
       invalidation_level: activeSslSweep?.reference_level ?? protectedLow ?? null,
       invalidation_condition: "Fresh closing breakdown below failed trap low",
-      expiry_condition: `${thresholdProfile.expiry_bars} bars`,
+      expiry_condition: `${profFor("S09").expiry_bars} bars`,
       raw_score: score,
       regime_compat: fbd ? 94 : 25,
       linked_blueprint_ids: ["B01", "E02", "E03"],
@@ -792,7 +794,7 @@ export function evaluateParallelScenarios(input: ParallelScenarioInput): Adaptiv
       hardInvalidated: false,
       invalidation_level: null,
       invalidation_condition: "ATR ratio contracts below 1.0x",
-      expiry_condition: `${thresholdProfile.expiry_bars} bars`,
+      expiry_condition: `${profFor("S10").expiry_bars} bars`,
       raw_score: score,
       regime_compat: exp ? 88 : 30,
       linked_blueprint_ids: ["F01", "F02", "H10"],

@@ -6,9 +6,9 @@
   "scripts": {
     "dev": "tsx server.ts",
     "build": "tsc",
-    "start": "node server.ts",
+    "start": "node dist/server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test tests/blueprint.test.ts tests/adaptive_engine.test.ts tests/scenario_coverage.test.ts tests/decision_governance.test.ts tests/phase_c_regressions.test.ts tests/phase_d_e.test.ts tests/phase_f_replay.test.ts",
+    "test": "tsx --test tests/blueprint.test.ts tests/adaptive_engine.test.ts tests/scenario_coverage.test.ts tests/decision_governance.test.ts tests/phase_c_regressions.test.ts tests/phase_d_e.test.ts tests/phase_f_replay.test.ts tests/phase_b_integrity.test.ts tests/phase_c_options.test.ts tests/phase_d_alignment.test.ts tests/phase_e_calibration.test.ts tests/phase_f_alerts.test.ts tests/phase_g_replay_sim.test.ts",
     "ops": "node scripts/bnf-ops.mjs"
   },
   "dependencies": {

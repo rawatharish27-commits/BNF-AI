@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { assessScopedDataContract } from "./data_contract.js";
 import { runAdaptiveDecisionEngine } from "./decision_engine.js";
 import { CODE_VERSION } from "./engines_core.js";
-import { runChronologicalPaperSimulation } from "./paper_sim.js";
+import { runAdaptiveSignalsPaperSimulation, runChronologicalPaperSimulation } from "./paper_sim.js";
 import type {
   AdaptiveRegimeMetrics,
   AdaptiveReplayReport,
@@ -93,6 +93,11 @@ interface BarStepSnapshot {
   primary_regime: MarketRegimeTag;
   overall_status: string;
   top_scenario_id: AdaptiveScenarioId | null;
+  top_direction: "BULLISH" | "BEARISH" | "NEUTRAL" | null;
+  top_status: string | null;
+  top_invalidation_level: number | null;
+  ref_high: number;
+  ref_low: number;
   top_score: number;
   active_ids: AdaptiveScenarioId[];
   evaluations: Array<{
@@ -195,6 +200,12 @@ function runCausalPass(
       .filter((s) => s.status === "CONFIRMED_AS_RESEARCH" || s.status === "CANDIDATE")
       .map((s) => s.scenario_id);
 
+    const refWindow = prefix.slice(Math.max(0, prefix.length - 12));
+    const refHigh = Math.max(...refWindow.map((b) => b.high ?? b.close));
+    const refLow = Math.min(...refWindow.map((b) => b.low ?? b.close));
+    const primarySig = dec.primary_signal;
+    const primaryEval = primarySig ? dec.ranked_scenarios.find((s) => s.scenario_id === primarySig.scenario_id) : undefined;
+
     snapshots.push({
       index: i,
       timestamp: curBar.timestamp,
@@ -202,8 +213,13 @@ function runCausalPass(
       atr20: Number.isFinite(atr20) && atr20 > 0 ? atr20 : Math.max(1, curBar.close * 0.002),
       primary_regime: dec.market_regime.primary_regime,
       overall_status: dec.overall_status,
-      top_scenario_id: dec.primary_signal?.scenario_id ?? null,
-      top_score: dec.primary_signal?.evidence_score ?? 0,
+      top_scenario_id: primarySig?.scenario_id ?? null,
+      top_direction: primarySig?.direction ?? null,
+      top_status: primarySig?.status ?? null,
+      top_invalidation_level: primaryEval?.invalidation_level ?? null,
+      ref_high: refHigh,
+      ref_low: refLow,
+      top_score: primarySig?.evidence_score ?? 0,
       active_ids: activeIds,
       evaluations: dec.ranked_scenarios.map((s) => ({
         scenario_id: s.scenario_id,
@@ -270,6 +286,35 @@ export function runAdaptiveHistoricalReplay(input: AdaptiveReplayInput): Adaptiv
     horizon_bars: horizonBars,
     swing_lookback: input.swingLookback ?? 3,
     include_variant_comparison: false,
+  });
+
+  const adaptiveOosSim = runAdaptiveSignalsPaperSimulation({
+    sortedBars: sorted,
+    signalSnapshots: snaps.map((s) => ({
+      index: s.index,
+      timestamp: s.timestamp,
+      atr20: s.atr20,
+      overall_status: s.overall_status,
+      top_scenario_id: s.top_scenario_id,
+      top_direction: s.top_direction,
+      top_status: s.top_status,
+      invalidation_level: s.top_invalidation_level,
+      reference_high: s.ref_high,
+      reference_low: s.ref_low,
+    })),
+    opts: {
+      underlying: input.underlying,
+      instrument: input.instrument,
+      asset_class: assetClass,
+      timeframe: input.timeframe,
+      variant: "CLOSE_CONFIRMATION",
+      spread_points: spreadPts,
+      fee_points_roundtrip: feePts,
+      slippage_points: slippagePts,
+      latency_bars: latencyBars,
+      horizon_bars: horizonBars,
+      swing_lookback: input.swingLookback ?? 3,
+    },
   });
 
   // Ground-truth ex-post forward outcome for evaluated bars where a full forward window exists
@@ -689,6 +734,7 @@ export function runAdaptiveHistoricalReplay(input: AdaptiveReplayInput): Adaptiv
     per_scenario_metrics: perScenarioMetrics,
     per_regime_metrics: perRegimeMetrics,
     paper_simulation_oos: paperOos,
+    adaptive_oos_simulation: adaptiveOosSim,
     regime_warnings: regimeWarnings,
     sensitivity_matrix: sensitivityMatrix,
     benchmark_comparison: benchmarkComparison,

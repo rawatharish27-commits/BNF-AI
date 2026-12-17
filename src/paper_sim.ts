@@ -1,4 +1,5 @@
 import type {
+  AdaptiveScenarioId,
   PaperSimulationReport,
   PaperSimulationTrade,
   PaperSimulationVariantSummary,
@@ -54,6 +55,126 @@ function summarizeSplit(trades: PaperSimulationTrade[]) {
   };
 }
 
+function resolveSimulatedTradeExit(params: {
+  sorted: RawRow[];
+  fillIdx: number;
+  endIdx: number;
+  direction: "BULLISH" | "BEARISH";
+  invalidationRef: number;
+  targetRef: number;
+  halfSpread: number;
+  slippage: number;
+}): {
+  exitPrice: number;
+  exitTime: string;
+  exitIdx: number;
+  outcome: PaperSimulationTrade["outcome"];
+  gapEventsIncrement: number;
+  ambiguousBarsIncrement: number;
+  intrabarAmbiguous: boolean;
+} {
+  const { sorted, fillIdx, endIdx, direction, invalidationRef, targetRef, halfSpread, slippage } = params;
+  let exitPrice = sorted[endIdx].close;
+  let exitTime = sorted[endIdx].timestamp;
+  let exitIdx = endIdx;
+  let outcome: PaperSimulationTrade["outcome"] = "HORIZON_CLOSE";
+  let gapEventsIncrement = 0;
+  let ambiguousBarsIncrement = 0;
+  let intrabarAmbiguous = false;
+
+  for (let k = fillIdx; k <= endIdx; k++) {
+    const b = sorted[k];
+    const bHi = b.high ?? b.close;
+    const bLo = b.low ?? b.close;
+    const bOp = b.open ?? b.close;
+    if (direction === "BULLISH") {
+      if (bOp <= invalidationRef) {
+        gapEventsIncrement++;
+        exitPrice = round2(bOp - halfSpread - slippage);
+        exitTime = b.timestamp;
+        exitIdx = k;
+        outcome = "INVALIDATED";
+        break;
+      }
+      if (bOp >= targetRef) {
+        gapEventsIncrement++;
+        exitPrice = round2(bOp - halfSpread);
+        exitTime = b.timestamp;
+        exitIdx = k;
+        outcome = "TARGET";
+        break;
+      }
+      const hitSl = bLo <= invalidationRef;
+      const hitTarget = bHi >= targetRef;
+      if (hitSl && hitTarget) {
+        ambiguousBarsIncrement++;
+        intrabarAmbiguous = true;
+      }
+      if (hitSl) {
+        exitPrice = round2(invalidationRef - halfSpread - slippage);
+        exitTime = b.timestamp;
+        exitIdx = k;
+        outcome = "INVALIDATED";
+        break;
+      }
+      if (hitTarget) {
+        exitPrice = round2(targetRef - halfSpread);
+        exitTime = b.timestamp;
+        exitIdx = k;
+        outcome = "TARGET";
+        break;
+      }
+    } else {
+      if (bOp >= invalidationRef) {
+        gapEventsIncrement++;
+        exitPrice = round2(bOp + halfSpread + slippage);
+        exitTime = b.timestamp;
+        exitIdx = k;
+        outcome = "INVALIDATED";
+        break;
+      }
+      if (bOp <= targetRef) {
+        gapEventsIncrement++;
+        exitPrice = round2(bOp + halfSpread);
+        exitTime = b.timestamp;
+        exitIdx = k;
+        outcome = "TARGET";
+        break;
+      }
+      const hitSl = bHi >= invalidationRef;
+      const hitTarget = bLo <= targetRef;
+      if (hitSl && hitTarget) {
+        ambiguousBarsIncrement++;
+        intrabarAmbiguous = true;
+      }
+      if (hitSl) {
+        exitPrice = round2(invalidationRef + halfSpread + slippage);
+        exitTime = b.timestamp;
+        exitIdx = k;
+        outcome = "INVALIDATED";
+        break;
+      }
+      if (hitTarget) {
+        exitPrice = round2(targetRef + halfSpread);
+        exitTime = b.timestamp;
+        exitIdx = k;
+        outcome = "TARGET";
+        break;
+      }
+    }
+  }
+
+  return {
+    exitPrice,
+    exitTime,
+    exitIdx,
+    outcome,
+    gapEventsIncrement,
+    ambiguousBarsIncrement,
+    intrabarAmbiguous,
+  };
+}
+
 export function runChronologicalPaperSimulation(
   bars: RawRow[],
   opts: PaperSimOptions
@@ -76,6 +197,7 @@ export function runChronologicalPaperSimulation(
 
   const trades: PaperSimulationTrade[] = [];
   let gapEventsCount = 0;
+  let ambiguousBarsCount = 0;
   const totalBars = sorted.length;
   const trainCut = Math.floor(totalBars * 0.5);
   const valCut = Math.floor(totalBars * 0.75);
@@ -166,71 +288,21 @@ export function runChronologicalPaperSimulation(
     );
     const endIdx = Math.min(sorted.length - 1, fillIdx + horizonBars);
 
-    let exitPrice = sorted[endIdx].close;
-    let exitTime = sorted[endIdx].timestamp;
-    let outcome: PaperSimulationTrade["outcome"] = "HORIZON_CLOSE";
-
-    for (let k = fillIdx; k <= endIdx; k++) {
-      const b = sorted[k];
-      const bHi = b.high ?? b.close;
-      const bLo = b.low ?? b.close;
-      const bOp = b.open ?? b.close;
-      if (direction === "BULLISH") {
-        if (bOp <= invalidationRef) {
-          gapEventsCount++;
-          exitPrice = round2(bOp - halfSpread - slippage);
-          exitTime = b.timestamp;
-          outcome = "INVALIDATED";
-          break;
-        }
-        if (bOp >= targetRef) {
-          gapEventsCount++;
-          exitPrice = round2(bOp - halfSpread);
-          exitTime = b.timestamp;
-          outcome = "TARGET";
-          break;
-        }
-        if (bLo <= invalidationRef) {
-          exitPrice = round2(invalidationRef - halfSpread - slippage);
-          exitTime = b.timestamp;
-          outcome = "INVALIDATED";
-          break;
-        }
-        if (bHi >= targetRef) {
-          exitPrice = round2(targetRef - halfSpread);
-          exitTime = b.timestamp;
-          outcome = "TARGET";
-          break;
-        }
-      } else {
-        if (bOp >= invalidationRef) {
-          gapEventsCount++;
-          exitPrice = round2(bOp + halfSpread + slippage);
-          exitTime = b.timestamp;
-          outcome = "INVALIDATED";
-          break;
-        }
-        if (bOp <= targetRef) {
-          gapEventsCount++;
-          exitPrice = round2(bOp + halfSpread);
-          exitTime = b.timestamp;
-          outcome = "TARGET";
-          break;
-        }
-        if (bHi >= invalidationRef) {
-          exitPrice = round2(invalidationRef + halfSpread + slippage);
-          exitTime = b.timestamp;
-          outcome = "INVALIDATED";
-          break;
-        }
-        if (bLo <= targetRef) {
-          exitPrice = round2(targetRef + halfSpread);
-          exitTime = b.timestamp;
-          outcome = "TARGET";
-          break;
-        }
-      }
-    }
+    const exitRes = resolveSimulatedTradeExit({
+      sorted,
+      fillIdx,
+      endIdx,
+      direction,
+      invalidationRef,
+      targetRef,
+      halfSpread,
+      slippage,
+    });
+    gapEventsCount += exitRes.gapEventsIncrement;
+    ambiguousBarsCount += exitRes.ambiguousBarsIncrement;
+    const exitPrice = exitRes.exitPrice;
+    const exitTime = exitRes.exitTime;
+    const outcome = exitRes.outcome;
 
     const gross = round2(direction === "BULLISH" ? exitPrice - rawFill : rawFill - exitPrice);
     const net = round2(
@@ -265,6 +337,7 @@ export function runChronologicalPaperSimulation(
       net_points: net,
       outcome,
       split,
+      intrabar_ambiguous: exitRes.intrabarAmbiguous,
     });
 
     cooldownUntil = endIdx + 1;
@@ -324,6 +397,7 @@ export function runChronologicalPaperSimulation(
       horizon_bars: horizonBars,
       target_selection_rule: TARGET_SELECTION_RULE_VERSION,
       no_backfill_enforced: true,
+      intrabar_tie_breaker: "CONSERVATIVE_SL_FIRST",
     },
     splits: {
       train: summarizeSplit(trades.filter((t) => t.split === "TRAIN")),
@@ -337,16 +411,196 @@ export function runChronologicalPaperSimulation(
     calibration_status: trades.length >= 10 ? "CALIBRATED" : "UNKNOWN",
     coverage_pct: Math.min(100, coveragePct),
     gap_events_count: gapEventsCount,
+    ambiguous_bars_count: ambiguousBarsCount,
+    intrabar_tie_breaker: "CONSERVATIVE_SL_FIRST",
     ...(variantComparison ? { variant_comparison: variantComparison } : {}),
     trades: trades.slice(-40),
     limitations: [
       "Paper research simulation only — zero broker order execution.",
       "Separates signal_price, reference_entry_price, and simulated_fill_price; never backfills unreachable fills.",
-      "Models spread, fees, slippage, latency, gaps, expiry context, and multi-reference targets without assuming one variant is superior.",
+      "Models spread, fees, slippage, latency, gaps, expiry context, and conservative SL-first tie-breaking on ambiguous intrabar SL/target bars.",
       trades.length < 10
         ? `Sample size (${trades.length}) < 10: calibration_status stays UNKNOWN.`
         : "Walk-forward chronological split evaluation completed; starter parameters remain subject to ongoing validation.",
     ],
   };
 }
+
+export interface AdaptiveSimSnapshotInput {
+  index: number;
+  timestamp: string;
+  atr20: number;
+  overall_status: string;
+  top_scenario_id: AdaptiveScenarioId | null;
+  top_direction: "BULLISH" | "BEARISH" | "NEUTRAL" | null;
+  top_status: string | null;
+  invalidation_level: number | null;
+  reference_high: number;
+  reference_low: number;
+}
+
+export function runAdaptiveSignalsPaperSimulation(params: {
+  sortedBars: RawRow[];
+  signalSnapshots: AdaptiveSimSnapshotInput[];
+  opts: PaperSimOptions;
+}): PaperSimulationReport & {
+  scenarios_traded: AdaptiveScenarioId[];
+  blocked_bars_count: number;
+} {
+  const { sortedBars, signalSnapshots, opts } = params;
+  const lastClose = sortedBars.length ? sortedBars[sortedBars.length - 1].close : 0;
+  const isLowNominal = lastClose > 0 && lastClose < 10000;
+  const spread = opts.spread_points ?? (isLowNominal ? Math.max(0.2, round2(lastClose * 0.0004)) : opts.underlying === "BANKNIFTY" ? 2.5 : 1.0);
+  const feePts = opts.fee_points_roundtrip ?? (isLowNominal ? Math.max(0.4, round2(lastClose * 0.0006)) : opts.underlying === "BANKNIFTY" ? 3.5 : 1.5);
+  const slippage = opts.slippage_points ?? (isLowNominal ? Math.max(0.15, round2(lastClose * 0.0003)) : opts.underlying === "BANKNIFTY" ? 2.0 : 1.0);
+  const latencyBars = Math.max(1, opts.latency_bars ?? 1);
+  const horizonBars = Math.max(4, opts.horizon_bars ?? 12);
+  const expiryContext = opts.expiry_context || "EXPIRY_UNSPECIFIED";
+  const halfSpread = spread / 2;
+
+  const totalBars = sortedBars.length;
+  const trainCut = Math.floor(totalBars * 0.5);
+  const valCut = Math.floor(totalBars * 0.75);
+
+  const trades: PaperSimulationTrade[] = [];
+  const scenariosTradedSet = new Set<AdaptiveScenarioId>();
+  let blockedBarsCount = 0;
+  let gapEventsCount = 0;
+  let ambiguousBarsCount = 0;
+  let cooldownUntil = 0;
+
+  for (const snap of signalSnapshots) {
+    if (snap.overall_status === "BLOCKED") {
+      blockedBarsCount++;
+      continue;
+    }
+    if (snap.index < cooldownUntil) continue;
+    const sid = snap.top_scenario_id;
+    const dir = snap.top_direction;
+    if (!sid || sid === "S15") continue;
+    if (snap.top_status !== "CONFIRMED_AS_RESEARCH") continue;
+    if (dir !== "BULLISH" && dir !== "BEARISH") continue;
+
+    const fillIdx = snap.index + latencyBars;
+    if (fillIdx >= sortedBars.length - 1) break;
+    const curBar = sortedBars[snap.index];
+    const fillBar = sortedBars[fillIdx];
+    const rawFill = fillBar.open ?? fillBar.close;
+    const simFill = round2(dir === "BULLISH" ? rawFill + halfSpread + slippage : rawFill - halfSpread - slippage);
+
+    let invalidationRef = snap.invalidation_level;
+    const validCustomSl =
+      invalidationRef != null &&
+      Number.isFinite(invalidationRef) &&
+      ((dir === "BULLISH" && invalidationRef < simFill - Math.max(1, snap.atr20 * 0.25)) ||
+        (dir === "BEARISH" && invalidationRef > simFill + Math.max(1, snap.atr20 * 0.25)));
+    if (!validCustomSl) {
+      invalidationRef = round2(dir === "BULLISH" ? simFill - snap.atr20 * 1.2 : simFill + snap.atr20 * 1.2);
+    }
+    const riskPts = dir === "BULLISH" ? simFill - invalidationRef! : invalidationRef! - simFill;
+    if (riskPts <= 0) continue;
+
+    const targetRef = round2(dir === "BULLISH" ? simFill + riskPts * 2.0 : simFill - riskPts * 2.0);
+    const opposingLiquidityRef = round2(
+      dir === "BULLISH" ? Math.max(snap.reference_high, simFill + riskPts * 1.5) : Math.min(snap.reference_low, simFill - riskPts * 1.5)
+    );
+    const htfTargetRef = round2(dir === "BULLISH" ? simFill + riskPts * 3.0 : simFill - riskPts * 3.0);
+    const endIdx = Math.min(sortedBars.length - 1, fillIdx + horizonBars);
+
+    const exitRes = resolveSimulatedTradeExit({
+      sorted: sortedBars,
+      fillIdx,
+      endIdx,
+      direction: dir,
+      invalidationRef: invalidationRef!,
+      targetRef,
+      halfSpread,
+      slippage,
+    });
+    gapEventsCount += exitRes.gapEventsIncrement;
+    ambiguousBarsCount += exitRes.ambiguousBarsIncrement;
+    const gross = round2(dir === "BULLISH" ? exitRes.exitPrice - rawFill : rawFill - exitRes.exitPrice);
+    const net = round2((dir === "BULLISH" ? exitRes.exitPrice - simFill : simFill - exitRes.exitPrice) - feePts);
+    const split: PaperSimulationTrade["split"] =
+      snap.index < trainCut ? "TRAIN" : snap.index < valCut ? "VALIDATION" : "TEST";
+
+    scenariosTradedSet.add(sid);
+    trades.push({
+      trade_id: `ADAPT_${sid}_${opts.underlying}_${snap.index}_${curBar.timestamp.slice(11, 16)}`,
+      underlying: opts.underlying,
+      direction: dir,
+      variant: "CLOSE_CONFIRMATION",
+      signal_time: curBar.timestamp,
+      fill_time: fillBar.timestamp,
+      exit_time: exitRes.exitTime,
+      signal_price: round2(curBar.close),
+      reference_entry_price: round2(curBar.close),
+      simulated_fill_price: simFill,
+      invalidation_ref: round2(invalidationRef!),
+      target_ref: targetRef,
+      opposing_liquidity_ref: opposingLiquidityRef,
+      next_structural_ref: targetRef,
+      htf_target_ref: htfTargetRef,
+      target_selection_rule: TARGET_SELECTION_RULE_VERSION,
+      expiry_context: curBar.expiry || expiryContext,
+      exit_price: round2(exitRes.exitPrice),
+      spread_cost: spread,
+      fee_cost: feePts,
+      slippage_cost: slippage * 2,
+      gross_points: gross,
+      net_points: net,
+      outcome: exitRes.outcome,
+      split,
+      scenario_id: sid,
+      intrabar_ambiguous: exitRes.intrabarAmbiguous,
+    });
+    cooldownUntil = exitRes.exitIdx + 1;
+  }
+
+  const allSummary = summarizeSplit(trades);
+  const falsePositives = trades.filter((t) => t.outcome === "INVALIDATED").length;
+  const coveragePct = totalBars > 0 ? round2((trades.length * horizonBars * 100) / totalBars) : 0;
+
+  return {
+    generated_at: new Date().toISOString(),
+    underlying: opts.underlying,
+    instrument: opts.instrument,
+    asset_class: opts.asset_class,
+    timeframe: opts.timeframe,
+    variant: "CLOSE_CONFIRMATION",
+    expiry_context: expiryContext,
+    assumptions: {
+      spread_points: spread,
+      fee_points_roundtrip: feePts,
+      slippage_points: slippage,
+      latency_bars: latencyBars,
+      horizon_bars: horizonBars,
+      target_selection_rule: TARGET_SELECTION_RULE_VERSION,
+      no_backfill_enforced: true,
+      intrabar_tie_breaker: "CONSERVATIVE_SL_FIRST",
+    },
+    splits: {
+      train: summarizeSplit(trades.filter((t) => t.split === "TRAIN")),
+      validation: summarizeSplit(trades.filter((t) => t.split === "VALIDATION")),
+      test: summarizeSplit(trades.filter((t) => t.split === "TEST")),
+    },
+    sample_size: trades.length,
+    expectancy_pts: allSummary.expectancy_pts,
+    false_positives: falsePositives,
+    max_drawdown_pts: allSummary.max_drawdown_pts,
+    calibration_status: trades.length >= 10 ? "CALIBRATED" : "UNKNOWN",
+    coverage_pct: Math.min(100, coveragePct),
+    gap_events_count: gapEventsCount,
+    ambiguous_bars_count: ambiguousBarsCount,
+    intrabar_tie_breaker: "CONSERVATIVE_SL_FIRST",
+    trades: trades.slice(-40),
+    scenarios_traded: Array.from(scenariosTradedSet),
+    blocked_bars_count: blockedBarsCount,
+    limitations: [
+      "Chronological S01-S15 adaptive signal paper simulation only — zero broker order execution.",
+      "Blocks trades when adaptive overall_status is BLOCKED and resolves ambiguous SL/target bars conservatively (SL-first).",
+    ],
+  };
+}
+
 

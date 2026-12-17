@@ -200,6 +200,15 @@ class ResearchDatabase {
           created_at TEXT NOT NULL,
           detail TEXT NOT NULL
         );
+        CREATE INDEX IF NOT EXISTS idx_alert_ledger_sig ON alert_ledger(signal_id, state);
+
+        CREATE TABLE IF NOT EXISTS alert_dedupe (
+          signal_id TEXT PRIMARY KEY,
+          channel TEXT NOT NULL,
+          state TEXT NOT NULL,
+          alert_id TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
 
         CREATE TABLE IF NOT EXISTS regime_transitions (
           transition_id TEXT PRIMARY KEY,
@@ -335,6 +344,15 @@ class ResearchDatabase {
     safeAlter("ALTER TABLE raw_events ADD COLUMN option_type TEXT");
     safeAlter("ALTER TABLE raw_events ADD COLUMN iv REAL");
     safeAlter("ALTER TABLE outcome_attributions ADD COLUMN regime_tag TEXT");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN initial_stop_loss REAL");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN stop_transitions_json TEXT");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN gross_pnl_points REAL");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN estimated_cost_points REAL");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN net_pnl_points REAL");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN unrealized_pnl_points REAL");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN exit_classification TEXT");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN eligibility_status TEXT");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN eligibility_reasons_json TEXT");
   }
 
   ping(): {
@@ -831,9 +849,11 @@ class ResearchDatabase {
         .prepare(
           `INSERT OR REPLACE INTO active_signals (
             signal_id, underlying, asset_class, instrument, expiry, direction, timeframe, signal_time,
-            entry, stop_loss, targets_json, risk_points, reward_ratio, zone, depth_status,
-            state, outcome, exit_price, exit_time, pnl_points, telegram_status, rationale
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            entry, stop_loss, initial_stop_loss, stop_transitions_json, targets_json, risk_points, reward_ratio,
+            zone, depth_status, state, outcome, exit_classification, exit_price, exit_time,
+            pnl_points, gross_pnl_points, estimated_cost_points, net_pnl_points, unrealized_pnl_points,
+            eligibility_status, eligibility_reasons_json, telegram_status, rationale
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           String(sig.signal_id),
@@ -846,6 +866,8 @@ class ResearchDatabase {
           String(sig.signal_time || new Date().toISOString()),
           Number(sig.entry || 0),
           Number(sig.stop_loss || 0),
+          sig.initial_stop_loss != null ? Number(sig.initial_stop_loss) : Number(sig.stop_loss || 0),
+          JSON.stringify(Array.isArray(sig.stop_transitions) ? sig.stop_transitions : []),
           JSON.stringify(sig.targets || []),
           sig.risk_points != null ? Number(sig.risk_points) : null,
           sig.reward_ratio != null ? Number(sig.reward_ratio) : null,
@@ -853,9 +875,16 @@ class ResearchDatabase {
           sig.depth_status ? String(sig.depth_status) : null,
           String(sig.state || "ACTIVE"),
           String(sig.outcome || "PENDING"),
+          sig.exit_classification ? String(sig.exit_classification) : null,
           sig.exit_price != null ? Number(sig.exit_price) : null,
           sig.exit_time ? String(sig.exit_time) : null,
           sig.pnl_points != null ? Number(sig.pnl_points) : null,
+          sig.gross_pnl_points != null ? Number(sig.gross_pnl_points) : null,
+          sig.estimated_cost_points != null ? Number(sig.estimated_cost_points) : null,
+          sig.net_pnl_points != null ? Number(sig.net_pnl_points) : null,
+          sig.unrealized_pnl_points != null ? Number(sig.unrealized_pnl_points) : null,
+          sig.signal_eligibility ? String(sig.signal_eligibility) : null,
+          JSON.stringify(Array.isArray(sig.eligibility_reasons) ? sig.eligibility_reasons : []),
           sig.telegram_status ? String(sig.telegram_status) : null,
           sig.rationale ? String(sig.rationale) : null
         );
@@ -899,6 +928,8 @@ class ResearchDatabase {
           signal_time: r.signal_time,
           entry: Number(r.entry),
           stop_loss: Number(r.stop_loss),
+          initial_stop_loss: r.initial_stop_loss != null ? Number(r.initial_stop_loss) : Number(r.stop_loss),
+          stop_transitions: r.stop_transitions_json ? JSON.parse(String(r.stop_transitions_json)) : [],
           targets: JSON.parse(String(r.targets_json || "[]")),
           risk_points: r.risk_points != null ? Number(r.risk_points) : null,
           reward_ratio: r.reward_ratio != null ? Number(r.reward_ratio) : null,
@@ -906,9 +937,16 @@ class ResearchDatabase {
           depth_status: r.depth_status,
           state: r.state,
           outcome: r.outcome || "PENDING",
+          exit_classification: r.exit_classification ?? null,
           exit_price: r.exit_price != null ? Number(r.exit_price) : null,
           exit_time: r.exit_time ?? null,
           pnl_points: r.pnl_points != null ? Number(r.pnl_points) : null,
+          gross_pnl_points: r.gross_pnl_points != null ? Number(r.gross_pnl_points) : null,
+          estimated_cost_points: r.estimated_cost_points != null ? Number(r.estimated_cost_points) : null,
+          net_pnl_points: r.net_pnl_points != null ? Number(r.net_pnl_points) : null,
+          unrealized_pnl_points: r.unrealized_pnl_points != null ? Number(r.unrealized_pnl_points) : null,
+          signal_eligibility: r.eligibility_status ?? undefined,
+          eligibility_reasons: r.eligibility_reasons_json ? JSON.parse(String(r.eligibility_reasons_json)) : undefined,
           telegram_status: r.telegram_status ?? null,
           rationale: r.rationale ?? null,
         };
@@ -1381,11 +1419,136 @@ class ResearchDatabase {
           "INSERT OR REPLACE INTO alert_ledger (alert_id, signal_id, channel, state, created_at, detail) VALUES (?, ?, ?, ?, ?, ?)"
         )
         .run(record.alert_id, record.signal_id, record.channel, record.state, record.created_at, record.detail);
+      if (record.signal_id && record.signal_id !== "MANUAL") {
+        if (record.state === "SENT" || record.state === "PENDING" || record.state === "RETRYING") {
+          this.db
+            .prepare(
+              "INSERT OR REPLACE INTO alert_dedupe (signal_id, channel, state, alert_id, updated_at) VALUES (?, ?, ?, ?, ?)"
+            )
+            .run(record.signal_id, record.channel, record.state, record.alert_id, record.created_at);
+        } else if (record.state === "FAILED") {
+          this.db
+            .prepare(
+              "UPDATE alert_dedupe SET state = 'FAILED', alert_id = ?, updated_at = ? WHERE signal_id = ? AND state IN ('PENDING', 'RETRYING')"
+            )
+            .run(record.alert_id, record.created_at, record.signal_id);
+        }
+      }
       this.db.exec(
         "DELETE FROM alert_ledger WHERE rowid NOT IN (SELECT rowid FROM alert_ledger ORDER BY rowid DESC LIMIT 2000)"
       );
     } catch {
       // non-fatal
+    }
+  }
+
+  isAlertDuplicate(signalId: string): boolean {
+    if (!this.db || !signalId || signalId === "MANUAL") return false;
+    try {
+      const dedupeRow = this.db
+        .prepare("SELECT state FROM alert_dedupe WHERE signal_id = ? AND state IN ('SENT', 'PENDING', 'RETRYING') LIMIT 1")
+        .get(signalId) as { state?: string } | undefined;
+      if (dedupeRow?.state) return true;
+      const ledgerRow = this.db
+        .prepare("SELECT state FROM alert_ledger WHERE signal_id = ? AND state IN ('SENT', 'PENDING', 'RETRYING') LIMIT 1")
+        .get(signalId) as { state?: string } | undefined;
+      return Boolean(ledgerRow?.state);
+    } catch {
+      return false;
+    }
+  }
+
+  reserveAlertDispatch(
+    signalId: string,
+    channel: "TELEGRAM",
+    alertId: string,
+    nowIso: string,
+    detail: string
+  ): { reserved: boolean; existing_state?: string } {
+    if (!this.db || !signalId || signalId === "MANUAL") {
+      if (this.db) {
+        this.recordAlertAttempt({
+          alert_id: alertId,
+          signal_id: signalId,
+          channel,
+          state: "PENDING",
+          created_at: nowIso,
+          detail,
+        });
+      }
+      return { reserved: true };
+    }
+    try {
+      this.db.exec("BEGIN IMMEDIATE");
+      try {
+        const existingDedupe = this.db
+          .prepare("SELECT state FROM alert_dedupe WHERE signal_id = ? AND state IN ('SENT', 'PENDING', 'RETRYING') LIMIT 1")
+          .get(signalId) as { state?: string } | undefined;
+        const existingLedger = existingDedupe?.state
+          ? existingDedupe
+          : (this.db
+              .prepare("SELECT state FROM alert_ledger WHERE signal_id = ? AND state IN ('SENT', 'PENDING', 'RETRYING') LIMIT 1")
+              .get(signalId) as { state?: string } | undefined);
+        if (existingLedger?.state) {
+          this.db.exec("COMMIT");
+          return { reserved: false, existing_state: String(existingLedger.state) };
+        }
+        this.db
+          .prepare(
+            "INSERT OR REPLACE INTO alert_dedupe (signal_id, channel, state, alert_id, updated_at) VALUES (?, ?, 'PENDING', ?, ?)"
+          )
+          .run(signalId, channel, alertId, nowIso);
+        this.db
+          .prepare(
+            "INSERT OR REPLACE INTO alert_ledger (alert_id, signal_id, channel, state, created_at, detail) VALUES (?, ?, ?, 'PENDING', ?, ?)"
+          )
+          .run(alertId, signalId, channel, nowIso, detail);
+        this.db.exec("COMMIT");
+        return { reserved: true };
+      } catch (err) {
+        try {
+          this.db.exec("ROLLBACK");
+        } catch {
+          // ignore
+        }
+        throw err;
+      }
+    } catch {
+      return { reserved: true };
+    }
+  }
+
+  finalizeAlertReservation(
+    signalId: string,
+    channel: "TELEGRAM",
+    state: "SENT" | "FAILED" | "RETRYING" | "SUPPRESSED_DUPLICATE",
+    alertId: string,
+    nowIso: string,
+    detail: string
+  ): void {
+    this.recordAlertAttempt({
+      alert_id: alertId,
+      signal_id: signalId,
+      channel,
+      state,
+      created_at: nowIso,
+      detail,
+    });
+  }
+
+  loadPersistedAlertSignalIds(): string[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare(
+          "SELECT DISTINCT signal_id FROM alert_dedupe WHERE state IN ('SENT', 'PENDING', 'RETRYING') UNION SELECT DISTINCT signal_id FROM alert_ledger WHERE state IN ('SENT', 'PENDING', 'RETRYING')"
+        )
+        .all() as Array<{ signal_id?: unknown }>;
+      return rows
+        .map((r) => String(r.signal_id || "").trim())
+        .filter((id) => id.length > 0 && id !== "MANUAL");
+    } catch {
+      return [];
     }
   }
 
