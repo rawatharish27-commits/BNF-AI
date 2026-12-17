@@ -1,0 +1,29 @@
+{
+  "calendar_id": "MCX_2026",
+  "exchange": "MCX",
+  "year": 2026,
+  "timezone": "Asia/Kolkata",
+  "source": "CONFIGURED_MCX_CALENDAR_2026",
+  "valid_from": "2026-01-01",
+  "valid_until": "2026-12-31",
+  "note": "Configured MCX 2026 exchange holiday and special session calendar. Verify against official MCX circulars before live market research.",
+  "holidays": [
+    { "date": "2026-01-01", "name": "New Year Day (Evening Open)", "morning_closed": true, "evening_closed": false, "full_day": false },
+    { "date": "2026-01-26", "name": "Republic Day", "morning_closed": true, "evening_closed": true, "full_day": true },
+    { "date": "2026-03-03", "name": "Holi (Morning Closed / Evening Open)", "morning_closed": true, "evening_closed": false, "full_day": false },
+    { "date": "2026-03-26", "name": "Shri Ram Navami (Morning Closed / Evening Open)", "morning_closed": true, "evening_closed": false, "full_day": false },
+    { "date": "2026-03-31", "name": "Shri Mahavir Jayanti (Morning Closed / Evening Open)", "morning_closed": true, "evening_closed": false, "full_day": false },
+    { "date": "2026-04-03", "name": "Good Friday", "morning_closed": true, "evening_closed": true, "full_day": true },
+    { "date": "2026-04-14", "name": "Dr. Baba Saheb Ambedkar Jayanti (Morning Closed / Evening Open)", "morning_closed": true, "evening_closed": false, "full_day": false },
+    { "date": "2026-05-01", "name": "Maharashtra Day (Morning Closed / Evening Open)", "morning_closed": true, "evening_closed": false, "full_day": false },
+    { "date": "2026-05-28", "name": "Bakri Id (Morning Closed / Evening Open)", "morning_closed": true, "evening_closed": false, "full_day": false },
+    { "date": "2026-06-26", "name": "Muharram (Morning Closed / Evening Open)", "morning_closed": true, "evening_closed": false, "full_day": false },
+    { "date": "2026-09-14", "name": "Ganesh Chaturthi (Morning Closed / Evening Open)", "morning_closed": true, "evening_closed": false, "full_day": false },
+    { "date": "2026-10-02", "name": "Mahatma Gandhi Jayanti", "morning_closed": true, "evening_closed": true, "full_day": true },
+    { "date": "2026-10-20", "name": "Dussehra (Morning Closed / Evening Open)", "morning_closed": true, "evening_closed": false, "full_day": false },
+    { "date": "2026-11-10", "name": "Diwali Balipratipada (Morning Closed / Evening Open)", "morning_closed": true, "evening_closed": false, "full_day": false },
+    { "date": "2026-11-24", "name": "Guru Nanak Jayanti (Morning Closed / Evening Open)", "morning_closed": true, "evening_closed": false, "full_day": false },
+    { "date": "2026-12-25", "name": "Christmas", "morning_closed": true, "evening_closed": true, "full_day": true }
+  ],
+  "special_sessions": []
+}

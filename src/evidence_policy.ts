@@ -208,13 +208,13 @@ export function evaluateScenarioEvidencePolicy(params: {
   for (const gId of policy.applicable_groups) {
     const modId = GROUP_TO_MODULE[gId];
     const mod = modMap.get(modId);
-    if (!mod || mod.status === "NOT_SUPPORTED") {
+    if (mod?.status === "NOT_SUPPORTED") {
       groupResults.push({
         group_id: gId,
         module_id: modId,
         state: "NOT_APPLICABLE",
-        direction: mod?.direction ?? "UNKNOWN",
-        detail: mod?.missing_data_reason || `${modId} explicitly not supported on this instrument`,
+        direction: mod.direction ?? "UNKNOWN",
+        detail: mod.missing_data_reason || `${modId} explicitly not supported on this instrument`,
       });
       if (policy.mandatory_groups.includes(gId)) {
         mandatoryMet = false;
@@ -222,16 +222,16 @@ export function evaluateScenarioEvidencePolicy(params: {
       continue;
     }
 
-    // Missing (UNKNOWN) groups stay applicable so missing data never shrinks applicable pool or weakens policy
+    // Missing (UNKNOWN or omitted) groups stay applicable so missing data never shrinks applicable pool or weakens policy
     groupsApplicable++;
 
-    if (mod.status === "UNKNOWN") {
+    if (!mod || mod.status === "UNKNOWN") {
       groupResults.push({
         group_id: gId,
         module_id: modId,
         state: "MISSING",
         direction: "UNKNOWN",
-        detail: mod.missing_data_reason || `${modId} unavailable`,
+        detail: mod?.missing_data_reason || `${modId} unavailable`,
       });
       if (policy.mandatory_groups.includes(gId)) mandatoryMet = false;
       continue;

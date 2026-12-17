@@ -67,6 +67,7 @@ import {
 import {
   buildNifty500CoverageAndBreadth,
   loadConfiguredNifty500Universe,
+  validateAndNormalizeNifty500Members,
 } from "./universe_master.js";
 import {
   analyzeMcxContract,
@@ -106,6 +107,7 @@ import type {
   Nifty500MemberRecord,
   Nifty500MembershipHistoryRecord,
   Nifty500UniverseBreadthReport,
+  Nifty500UniverseValidation,
   OptionExpiryStatus,
   OptionLiquidityStatus,
   OptionProvenanceTag,
@@ -257,6 +259,7 @@ const DEFAULT_CONFIG: ResearchConfig = {
   threshold_profile: "STARTER_DEFAULTS_REVIEW_REQUIRED",
   nifty500_universe_file: "config/nifty500_universe.example.json",
   mcx_contracts_file: "config/mcx_contracts.example.json",
+  mcx_holidays_file: "config/mcx_holidays_2026.json",
   storage_policy: {
     spot_fut_raw_tick_ms: 1000,
     options_raw_tick_ms: 5000,
@@ -708,6 +711,24 @@ function engineStatusFor(code: string, d: Record<string, unknown>): [EngineStatu
   return ["PASS", "Pipeline output present; inspect source coverage and engine limitations."];
 }
 
+export interface EngineTelemetryState {
+  executions: number;
+  failures: number;
+  cache_hits: number;
+  retries: number;
+  lastSuccess: string | null;
+  lastRunAt: string | null;
+  lastStartTime: string | null;
+  lastEndTime: string | null;
+  lastDurationMs: number | null;
+  lastError: string | null;
+  lastInvocationId: string | null;
+  lastInstrumentId: string | null;
+  lastAssetClass: string | null;
+  lastTimeframe: string | null;
+  lastOutcome: "EXECUTED" | "CACHE_HIT" | "SKIPPED_NO_DATA" | "FAILED" | "NOT_EXECUTED";
+}
+
 export function buildEngineReport(data?: Record<string, unknown>): EngineReport {
   const d = data || {};
   const nowIso = new Date().toISOString();
@@ -738,7 +759,7 @@ export function buildEngineReport(data?: Record<string, unknown>): EngineReport 
     extension_total: 10,
   };
 
-  const engTelemetry = (d.engine_telemetry as Record<string, { executions?: number; failures?: number; lastSuccess?: string | null }>) || {};
+  const engTelemetry = (d.engine_telemetry as Record<string, Partial<EngineTelemetryState>>) || {};
 
   const engines: EngineEntry[] = ENGINE_SPECS.map(([id, engine, module, key]) => {
     const num = Number(id.slice(1));
@@ -754,6 +775,19 @@ export function buildEngineReport(data?: Record<string, unknown>): EngineReport 
     } else {
       [status, detail] = engineStatusFor(id, d);
     }
+
+    const telem = engTelemetry[id];
+    const execCount = typeof telem?.executions === "number" ? telem.executions : 0;
+    const failCount = typeof telem?.failures === "number" ? telem.failures : 0;
+    const cacheHits = typeof telem?.cache_hits === "number" ? telem.cache_hits : 0;
+    const retryCount = typeof telem?.retries === "number" ? telem.retries : 0;
+    const executed = execCount > 0 || failCount > 0;
+
+    if (telem?.lastOutcome === "FAILED") {
+      status = "FAILED";
+      detail = telem.lastError || detail || `${id} execution failed.`;
+    }
+
     const executionState = mapExecState(status);
     executionCounts[executionState]++;
 
@@ -764,13 +798,9 @@ export function buildEngineReport(data?: Record<string, unknown>): EngineReport 
         ? barAgeSec <= 180
           ? "LIVE_FRESH"
           : "HISTORICAL_RESEARCH"
-        : status === "PASS"
+        : executed && status === "PASS"
         ? "LIVE_FRESH"
         : "UNAVAILABLE";
-
-    const telem = engTelemetry[id];
-    const execCount = typeof telem?.executions === "number" ? telem.executions : status === "PASS" || status === "PARTIAL" ? 1 : 0;
-    const failCount = typeof telem?.failures === "number" ? telem.failures : status === "FAILED" ? 1 : 0;
 
     return {
       id,
@@ -786,10 +816,17 @@ export function buildEngineReport(data?: Record<string, unknown>): EngineReport 
       dependencies: contract?.dependencies || [],
       output_availability: status === "PASS" ? "AVAILABLE" : status === "PARTIAL" ? "PARTIAL" : "NONE",
       error_or_blocker: status === "PASS" ? "" : detail,
-      last_successful_execution: telem?.lastSuccess ?? (status === "PASS" ? nowIso : null),
+      last_successful_execution: telem?.lastSuccess ?? null,
       source_and_config_version: `${CODE_VERSION}@${cfgVersion}`,
       execution_count: execCount,
       failure_count: failCount,
+      executed,
+      cache_hits: cacheHits,
+      retry_count: retryCount,
+      last_duration_ms: telem?.lastDurationMs ?? null,
+      last_outcome: telem?.lastOutcome ?? (executed ? (status === "FAILED" ? "FAILED" : "EXECUTED") : "NOT_EXECUTED"),
+      last_invocation_id: telem?.lastInvocationId ?? null,
+      last_instrument_id: telem?.lastInstrumentId ?? null,
     };
   });
 
@@ -803,9 +840,16 @@ export function buildEngineReport(data?: Record<string, unknown>): EngineReport 
   for (const e of engines) {
     counts[e.status]++;
   }
+  const registeredCount = engines.length;
+  const executedCount = engines.filter((e) => e.executed).length;
+  const failedCount = engines.filter((e) => (e.failure_count ?? 0) > 0 || e.status === "FAILED").length;
   return {
     generated_at: nowIso,
-    engine_count: engines.length,
+    engine_count: registeredCount,
+    registered_engines_count: registeredCount,
+    executed_engines_count: executedCount,
+    unexecuted_engines_count: registeredCount - executedCount,
+    failed_engines_count: failedCount,
     counts,
     execution_counts: executionCounts,
     engines,
@@ -1478,6 +1522,7 @@ class MemoryStore {
   nifty500UniverseVersion = "2026.12-bundled-500";
   nifty500UniverseSource = "BUNDLED_NIFTY_500_UNIVERSE";
   nifty500WeightDisclosure = "";
+  nifty500Validation: Nifty500UniverseValidation | undefined = undefined;
   mcxContracts: McxContractMeta[] = [];
   mcxContractsSource = "BUNDLED_MCX_DEFAULT_SPECS";
   tickTelemetry: TickTelemetryCounters = {
@@ -1514,7 +1559,8 @@ class MemoryStore {
     depth_entitlement_claimed: false,
     note: "Awaiting SmartAPI token resolution and subscription activation.",
   };
-  engineExecutionCounts: Record<string, { executions: number; failures: number; lastSuccess: string | null }> = {};
+  engineExecutionCounts: Record<string, EngineTelemetryState> = {};
+  private pendingEngineLedgerQueue: EngineExecutionLedgerRecord[] = [];
   nifty500MembershipHistory: Nifty500MembershipHistoryRecord[] = [];
   sectorIndexWeights: SectorIndexWeightRecord[] = [];
   commoditySessionMetadata: CommoditySessionMetadataRecord[] = [];
@@ -1526,7 +1572,10 @@ class MemoryStore {
   nifty500EvaluatedByInstrument = new Map<string, { evaluated_at: string; snapshot: ConstituentStockSnapshot }>();
   nifty500LastBatchRun: Nifty500BatchRunSummary | null = null;
   private lastCrossAssetAuditByUnderlying = new Map<string, { tsMs: number; key: string }>();
-  lastAcceptedQuoteStateByInstrument = new Map<string, { epochMs: number; seq: number | null; price: number }>();
+  lastAcceptedQuoteStateByInstrument = new Map<
+    string,
+    { epochMs: number; seq: number | null; price: number; volume?: number | null; oi?: number | null }
+  >();
   greeksHistoryBySym: Record<
     string,
     Array<{
@@ -1772,7 +1821,14 @@ class MemoryStore {
     this.nifty500UniverseVersion = uLoad.version;
     this.nifty500UniverseSource = uLoad.source;
     this.nifty500WeightDisclosure = uLoad.weight_disclosure;
-    db.saveUniverseMembers(this.nifty500Members, this.nifty500UniverseVersion);
+    this.nifty500Validation = uLoad.validation;
+    db.saveUniverseMembers(this.nifty500Members, this.nifty500UniverseVersion, {
+      source: this.nifty500UniverseSource,
+      checksum_sha256: uLoad.validation.checksum_sha256,
+      source_timestamp: uLoad.validation.source_timestamp,
+      imported_at: uLoad.validation.imported_at,
+      official_source_verified: uLoad.validation.official_source_verified,
+    });
     this.persistNifty500MembershipAndSectorWeights("INITIAL");
 
     const mcxLoad = loadConfiguredMcxContracts(ROOT, cfgForUniverse.mcx_contracts_file);
@@ -1782,7 +1838,22 @@ class MemoryStore {
     this.persistCommoditySessionsMetadata();
     this.refreshFeedEntitlements();
 
-    // Populate initial E00-E36 engine matrix report when historical/research rows are hydrated
+    this.noteEngineExecution("E00", true, {
+      instrument_id: `${Object.keys(this.instrumentMap).length}_CONTRACTS|N500:${this.nifty500Members.length}|MCX:${this.mcxContracts.length}`,
+      asset_class: "SYSTEM",
+      timeframe: "INIT",
+      dependency_status: "ACTIVE",
+    });
+    const initIntegrity = db.integrityCheck();
+    this.noteEngineExecution("E26", initIntegrity.ok, {
+      instrument_id: cfgForUniverse.version,
+      asset_class: "SYSTEM",
+      timeframe: "INIT",
+      dependency_status: initIntegrity.ok ? "SQLITE_OK" : "SQLITE_ERROR",
+      error: initIntegrity.ok ? undefined : initIntegrity.result,
+    });
+
+    // Populate initial E00-E36 engine registry & persist ONLY genuinely executed ledger records
     this.refreshStartupEngineReport();
   }
 
@@ -1948,6 +2019,7 @@ class MemoryStore {
       universeVersion: this.nifty500UniverseVersion,
       universeSource: this.nifty500UniverseSource,
       weightDisclosure: this.nifty500WeightDisclosure,
+      validation: this.nifty500Validation,
       liveLatest: this.liveLatest,
       mtfHistory: this.mtfHistory as Record<string, Record<string, RawRow[]>>,
       instrumentTokensByInstrument: tokenByInst,
@@ -1958,36 +2030,87 @@ class MemoryStore {
   }
 
   importNifty500Universe(
-    members: Nifty500MemberRecord[],
-    meta?: { version?: string; source?: string; weight_disclosure?: string }
-  ): { count: number; version: string; source: string } {
+    rawOrNormalizedMembers: Array<Record<string, unknown>> | Nifty500MemberRecord[],
+    meta?: {
+      version?: string;
+      source?: string;
+      weight_disclosure?: string;
+      source_timestamp?: string;
+      official_verified?: boolean;
+    }
+  ): {
+    count: number;
+    version: string;
+    source: string;
+    weight_source: Nifty500UniverseBreadthReport["weight_source"];
+    validation: Nifty500UniverseValidation;
+  } {
+    const version = meta?.version || `imported-${new Date().toISOString().slice(0, 10)}`;
+    const source = meta?.source || "USER_IMPORTED_NIFTY500";
+    const { members, validation } = validateAndNormalizeNifty500Members(
+      rawOrNormalizedMembers as Array<Record<string, unknown>>,
+      {
+        version,
+        source,
+        source_timestamp: meta?.source_timestamp,
+        official_verified: meta?.official_verified,
+      }
+    );
     this.nifty500Members = members;
-    this.nifty500UniverseVersion = meta?.version || `imported-${new Date().toISOString().slice(0, 10)}`;
-    this.nifty500UniverseSource = meta?.source || "USER_IMPORTED_NIFTY500";
+    this.nifty500UniverseVersion = version;
+    this.nifty500UniverseSource = source;
+    this.nifty500Validation = validation;
+    const hasProxy = members.some((m) => m.weight_source === "PROXY");
+    const hasUnknown = members.some((m) => m.weight_source === "UNKNOWN");
     this.nifty500WeightDisclosure =
       meta?.weight_disclosure ||
-      (members.some((m) => m.weight_source === "PROXY")
-        ? "Contains PROXY weights; supply official NSE NIFTY 500 weights for exact index contribution."
-        : "Official NIFTY 500 constituent weights active.");
-    db.saveUniverseMembers(this.nifty500Members, this.nifty500UniverseVersion);
+      (validation.official_source_verified
+        ? `Verified OFFICIAL NIFTY 500 weights active (sum=${validation.total_weight_sum ?? "--"}%).`
+        : hasProxy
+        ? "Contains PROXY weights; supply verified official NSE NIFTY 500 weights for exact index contribution."
+        : hasUnknown
+        ? "Weight provenance is UNKNOWN/unverified; weighted breadth cannot be treated as OFFICIAL."
+        : "Imported NIFTY 500 universe active.");
+    db.saveUniverseMembers(this.nifty500Members, this.nifty500UniverseVersion, {
+      replaceExisting: true,
+      source: this.nifty500UniverseSource,
+      checksum_sha256: validation.checksum_sha256,
+      source_timestamp: validation.source_timestamp,
+      imported_at: validation.imported_at,
+      official_source_verified: validation.official_source_verified,
+    });
     this.persistNifty500MembershipAndSectorWeights("UPDATED");
     this.nifty500BatchCursor = 0;
     this.nifty500EvaluatedByInstrument.clear();
     this.invalidateEngineCaches(false);
+    const weightSource: Nifty500UniverseBreadthReport["weight_source"] = validation.official_source_verified
+      ? "OFFICIAL"
+      : hasProxy && !members.some((m) => m.weight_source === "OFFICIAL")
+      ? "PROXY"
+      : members.some((m) => m.weight_source === "OFFICIAL")
+      ? "MIXED"
+      : hasProxy
+      ? "PROXY"
+      : "UNKNOWN";
     return {
       count: this.nifty500Members.length,
       version: this.nifty500UniverseVersion,
       source: this.nifty500UniverseSource,
+      weight_source: weightSource,
+      validation,
     };
   }
 
   getMcxMarketReport(): McxMarketReport {
+    const cfg = loadConfig();
     return buildMcxMarketReport({
       contracts: this.mcxContracts,
       liveLatest: this.liveLatest,
       mtfHistory: this.mtfHistory as Record<string, Record<string, RawRow[]>>,
       externalMacro: (this.externalFeedPayload?.macro || null) as Record<string, unknown> | null,
       staleAfterSeconds: STALE_AFTER_SECONDS,
+      calendarFile: cfg.mcx_holidays_file,
+      rootDir: ROOT,
     });
   }
 
@@ -1998,11 +2121,14 @@ class MemoryStore {
         (c) => c.instrument.toUpperCase() === clean || c.symbol.toUpperCase() === clean
       ) || null;
     if (!contract) return null;
+    const cfg = loadConfig();
     const snap = analyzeMcxContract({
       contract,
       liveLatest: this.liveLatest,
       mtfHistory: this.mtfHistory as Record<string, Record<string, RawRow[]>>,
       staleAfterSeconds: STALE_AFTER_SECONDS,
+      calendarFile: cfg.mcx_holidays_file,
+      rootDir: ROOT,
     });
     const hist5m = this.mtfHistory[contract.instrument]?.["5m"] || [];
     const hist1d = this.mtfHistory[contract.instrument]?.["1D"] || [];
@@ -2019,33 +2145,40 @@ class MemoryStore {
     daily_vs_intraday: DailyVsIntradayContext;
   } {
     const cfg = loadConfig();
-    const futBars = this.getBarsForTimeframe(underlying, "FUTURES", tf);
+    const nearFutResolved = this.resolveNearFuturesContract(underlying);
+    const nearFutMeta = nearFutResolved.meta;
+    const futBars = this.getBarsForTimeframe(underlying, "FUTURES", tf, nearFutResolved.instrument);
     const spotBars = this.getBarsForTimeframe(underlying, "SPOT", tf);
     const spot1dBars = this.getBarsForTimeframe(underlying, "SPOT", "1D");
-    const fut1dBars = this.getBarsForTimeframe(underlying, "FUTURES", "1D");
+    const fut1dBars = this.getBarsForTimeframe(underlying, "FUTURES", "1D", nearFutResolved.instrument);
     const spotQuote =
       this.liveLatest.find(
         (q) => q.asset_class === "SPOT" && String(q.instrument || "") === `${underlying}-SPOT`
       ) ?? null;
     const futQuote =
       this.liveLatest.find(
-        (q) =>
-          q.asset_class === "FUTURES" &&
-          String(q.instrument || "").startsWith(`${underlying}-FUT`) &&
-          !String(q.instrument || "").includes("-FUT-NEXT-")
-      ) ?? null;
-    const nextFutQuote =
-      this.liveLatest.find(
-        (q) => q.asset_class === "FUTURES" && String(q.instrument || "").startsWith(`${underlying}-FUT-NEXT-`)
-      ) ?? null;
-    const nearFutMeta =
-      Object.values(this.instrumentMap).find(
-        (m) => m.asset_class === "FUTURES" && m.underlying === underlying && !m.instrument.includes("-FUT-NEXT-")
-      ) ?? null;
+        (q) => q.asset_class === "FUTURES" && String(q.instrument || "") === nearFutResolved.instrument
+      ) ??
+      (nearFutResolved.instrument === `${underlying}-FUT`
+        ? this.liveLatest.find(
+            (q) =>
+              q.asset_class === "FUTURES" &&
+              String(q.instrument || "").startsWith(`${underlying}-FUT`) &&
+              !String(q.instrument || "").includes("-FUT-NEXT-")
+          ) ?? null
+        : null);
     const nextFutMeta =
       Object.values(this.instrumentMap).find(
         (m) => m.asset_class === "FUTURES" && m.underlying === underlying && m.instrument.includes("-FUT-NEXT-")
       ) ?? null;
+    const nextFutQuote =
+      (nextFutMeta
+        ? this.liveLatest.find(
+            (q) => q.asset_class === "FUTURES" && String(q.instrument || "") === nextFutMeta.instrument
+          )
+        : this.liveLatest.find(
+            (q) => q.asset_class === "FUTURES" && String(q.instrument || "").startsWith(`${underlying}-FUT-NEXT-`)
+          )) ?? null;
     const reconciliation = reconcileUnderlyingPrices({
       underlying,
       spotQuote,
@@ -2060,18 +2193,20 @@ class MemoryStore {
     });
     const { holidays } = loadHolidays();
     const mStateReconcile = marketState(new Date(), holidays);
-    const preferredIntradayAsset = futBars.length >= 6 ? "FUTURES" : "SPOT";
+    const preferredIntradayAsset = !nearFutResolved.expired && futBars.length >= 6 ? "FUTURES" : "SPOT";
     const daily_vs_intraday = buildDailyVsIntradayContext({
       underlying,
       dailySpotBars: spot1dBars,
       dailyFuturesBars: fut1dBars,
       spotLtp: reconciliation.spot_ltp,
+      futuresLtp: reconciliation.futures_ltp,
       intradaySpotBars: spotBars,
       intradayFuturesBars: futBars,
       selectedAsset: preferredIntradayAsset,
       selectedAssetBars: preferredIntradayAsset === "FUTURES" ? futBars : spotBars,
       intradayTimeframe: tf,
       marketState: mStateReconcile,
+      maxSkewSeconds: Math.max(cfg.max_timestamp_skew_seconds, 900),
     });
     const nowMs = Date.now();
     const auditKey = `${reconciliation.basis_classification}|${reconciliation.basis_status}|${reconciliation.spot_ltp ?? "null"}|${reconciliation.futures_ltp ?? "null"}`;
@@ -2084,15 +2219,174 @@ class MemoryStore {
     return { reconciliation, daily_vs_intraday };
   }
 
-  noteEngineExecution(engineId: string, succeeded: boolean): void {
-    const prev = this.engineExecutionCounts[engineId] || { executions: 0, failures: 0, lastSuccess: null };
-    prev.executions += 1;
-    if (succeeded) {
-      prev.lastSuccess = new Date().toISOString();
+  noteEngineExecution(
+    engineId: string,
+    succeeded: boolean,
+    meta?: {
+      instrument_id?: string;
+      asset_class?: string;
+      timeframe?: string;
+      asset_universe?: string;
+      duration_ms?: number;
+      start_time?: string;
+      end_time?: string;
+      invocation_id?: string;
+      input_event_ids?: string[];
+      output_event_ids?: string[];
+      dependency_status?: string;
+      error?: string;
+      cache_hit?: boolean;
+      is_retry?: boolean;
+      outcome?: "EXECUTED" | "CACHE_HIT" | "SKIPPED_NO_DATA" | "FAILED";
+      persist?: boolean;
+    }
+  ): void {
+    const endIso = meta?.end_time || new Date().toISOString();
+    const startIso = meta?.start_time || endIso;
+    const prev: EngineTelemetryState = this.engineExecutionCounts[engineId] || {
+      executions: 0,
+      failures: 0,
+      cache_hits: 0,
+      retries: 0,
+      lastSuccess: null,
+      lastRunAt: null,
+      lastStartTime: null,
+      lastEndTime: null,
+      lastDurationMs: null,
+      lastError: null,
+      lastInvocationId: null,
+      lastInstrumentId: null,
+      lastAssetClass: null,
+      lastTimeframe: null,
+      lastOutcome: "NOT_EXECUTED",
+    };
+
+    if (meta?.cache_hit) {
+      prev.cache_hits += 1;
+      prev.lastRunAt = endIso;
+      prev.lastOutcome = "CACHE_HIT";
+    } else if (meta?.is_retry) {
+      prev.retries += 1;
+      if (!succeeded) {
+        prev.failures += 1;
+        prev.lastError = meta?.error || "Retry failed";
+        prev.lastOutcome = "FAILED";
+      } else {
+        prev.lastSuccess = endIso;
+        prev.lastError = null;
+        prev.lastOutcome = meta?.outcome || "EXECUTED";
+      }
     } else {
-      prev.failures += 1;
+      prev.executions += 1;
+      prev.lastRunAt = endIso;
+      prev.lastStartTime = startIso;
+      prev.lastEndTime = endIso;
+      if (typeof meta?.duration_ms === "number" && Number.isFinite(meta.duration_ms)) {
+        prev.lastDurationMs = Math.max(0, Math.round(meta.duration_ms));
+      }
+      if (meta?.instrument_id) prev.lastInstrumentId = meta.instrument_id;
+      if (meta?.asset_class) prev.lastAssetClass = meta.asset_class;
+      if (meta?.timeframe) prev.lastTimeframe = meta.timeframe;
+      const invId = meta?.invocation_id || `${engineId}@${endIso}#${prev.executions}`;
+      prev.lastInvocationId = invId;
+      if (succeeded) {
+        prev.lastSuccess = endIso;
+        prev.lastError = null;
+        prev.lastOutcome = meta?.outcome || "EXECUTED";
+      } else {
+        prev.failures += 1;
+        prev.lastError = meta?.error || `${engineId} execution failed`;
+        prev.lastOutcome = "FAILED";
+      }
+
+      const cfg = loadConfig();
+      const rec: EngineExecutionLedgerRecord = {
+        ledger_id: invId,
+        recorded_at: endIso,
+        engine_id: engineId,
+        asset_universe:
+          meta?.asset_universe ||
+          (meta?.asset_class === "COMMODITY"
+            ? "MCX_COMMODITY"
+            : meta?.asset_class === "EQUITY"
+            ? "NIFTY_500"
+            : "INDEX"),
+        execution_state: succeeded ? "IMPLEMENTED" : "BLOCKED",
+        execution_count: prev.executions,
+        failure_count: prev.failures,
+        error_or_blocker: succeeded ? "" : (prev.lastError || ""),
+        instrument_id: meta?.instrument_id,
+        asset_class: meta?.asset_class,
+        timeframe: meta?.timeframe,
+        invocation_id: invId,
+        input_event_ids: meta?.input_event_ids || [],
+        output_event_ids: meta?.output_event_ids || [],
+        start_time: startIso,
+        end_time: endIso,
+        duration_ms: prev.lastDurationMs,
+        cache_hit: false,
+        retry_count: prev.retries,
+        executed: true,
+        dependency_status: meta?.dependency_status || (succeeded ? "AVAILABLE" : "FAILED"),
+        configuration_version: cfg.version,
+        code_version: CODE_VERSION,
+      };
+      this.pendingEngineLedgerQueue.push(rec);
+      if (this.pendingEngineLedgerQueue.length > 300) {
+        this.pendingEngineLedgerQueue = this.pendingEngineLedgerQueue.slice(-300);
+      }
+      if (!succeeded || meta?.persist) {
+        db.saveEngineExecutionLedger([rec]);
+        this.engineExecutionLedger = db.loadEngineExecutionLedger(200);
+      }
     }
     this.engineExecutionCounts[engineId] = prev;
+  }
+
+  runTrackedEngine<T>(
+    engineId: string,
+    ctx: {
+      instrument_id?: string;
+      asset_class?: string;
+      timeframe?: string;
+      asset_universe?: string;
+      dependency_status?: string;
+      persist?: boolean;
+    },
+    fn: () => T
+  ): T {
+    const t0 = Date.now();
+    const startIso = new Date(t0).toISOString();
+    try {
+      const result = fn();
+      const t1 = Date.now();
+      this.noteEngineExecution(engineId, true, {
+        ...ctx,
+        start_time: startIso,
+        end_time: new Date(t1).toISOString(),
+        duration_ms: t1 - t0,
+      });
+      return result;
+    } catch (err) {
+      const t1 = Date.now();
+      this.noteEngineExecution(engineId, false, {
+        ...ctx,
+        start_time: startIso,
+        end_time: new Date(t1).toISOString(),
+        duration_ms: t1 - t0,
+        error: err instanceof Error ? err.message : String(err),
+        persist: true,
+      });
+      throw err;
+    }
+  }
+
+  flushEngineExecutionLedger(): number {
+    if (!this.pendingEngineLedgerQueue.length) return 0;
+    const batch = this.pendingEngineLedgerQueue.splice(0, this.pendingEngineLedgerQueue.length);
+    const saved = db.saveEngineExecutionLedger(batch);
+    this.engineExecutionLedger = db.loadEngineExecutionLedger(200);
+    return saved;
   }
 
   getMultiAssetEngineCoverage(): {
@@ -3484,27 +3778,129 @@ class MemoryStore {
       scenario_registry: { status: "OK", count: SCENARIO_CATALOGUE.length },
     };
 
-    const report = buildEngineReport(pipelineData);
+    const report = buildEngineReport({
+      ...pipelineData,
+      engine_telemetry: this.engineExecutionCounts,
+    });
+    const pipeInst = analysisBars[0]?.instrument || numbered[0]?.instrument || "UNKNOWN";
+    const pipeAsset = analysisBars[0]?.asset_class || numbered[0]?.asset_class || "SPOT";
+    const pipeTf = isHistory ? "5m" : "5m";
+    const pipeNow = new Date().toISOString();
+    const recordPipeEngine = (id: string, cond: boolean) => {
+      if (cond) {
+        this.noteEngineExecution(id, true, {
+          instrument_id: pipeInst,
+          asset_class: pipeAsset,
+          timeframe: pipeTf,
+          end_time: pipeNow,
+          dependency_status: "PIPELINE_INPUT_AVAILABLE",
+        });
+      }
+    };
+    recordPipeEngine("E01", numbered.length > 0);
+    recordPipeEngine("E02", numbered.length > 0);
+    recordPipeEngine("E03", analysisBars.length > 0);
+    recordPipeEngine("E04", analysisBars.length >= 2);
+    recordPipeEngine("E05", depthSnapshots.length > 0);
+    recordPipeEngine("E06", analysisBars.length >= 4);
+    recordPipeEngine("E07", analysisBars.length >= 3);
+    recordPipeEngine("E08", analysisBars.length >= 3);
+    recordPipeEngine("E09", analysisBars.length >= 2);
+    recordPipeEngine("E10", analysisBars.length > 0);
+    recordPipeEngine("E11", executionObservations.length > 0);
+    recordPipeEngine("E12", microstructure.length > 0);
+    recordPipeEngine("E13", marketImpact.length > 0);
+    recordPipeEngine("E14", analysisBars.length > 0);
+    recordPipeEngine("E15", positioning.length > 0);
+    recordPipeEngine("E16", optionsRows.length > 0);
+    recordPipeEngine("E17", basisObservations.length > 0);
+    recordPipeEngine("E18", true);
+    recordPipeEngine("E19", participantHypotheses.length > 0);
+    recordPipeEngine("E20", numbered.length > 0);
+    recordPipeEngine("E21", analysisBars.length >= 4);
+    recordPipeEngine("E23", attributionRecords.length > 0);
+
+    const updatedReport = buildEngineReport({
+      ...pipelineData,
+      engine_telemetry: this.engineExecutionCounts,
+    });
     if (isHistory) {
       this.historyResearchExports = sections;
-      this.historyEngineReport = report;
+      this.historyEngineReport = updatedReport;
     } else {
       this.researchExports = sections;
-      this.engineReport = report;
+      this.engineReport = updatedReport;
     }
   }
 
-  private resolveTargetInstrument(
+  resolveNearFuturesContract(
+    underlying: UnderlyingSymbol,
+    customInstrument?: string
+  ): {
+    meta: InstrumentMeta | null;
+    instrument: string;
+    expiry: string | null;
+    expired: boolean;
+  } {
+    const todayIst = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+    if (customInstrument) {
+      const customMeta =
+        Object.values(this.instrumentMap).find((m) => m.instrument === customInstrument) ?? null;
+      const customExp = normalizeExpiryIso(customMeta?.expiry);
+      return {
+        meta: customMeta,
+        instrument: customInstrument,
+        expiry: customMeta?.expiry ?? null,
+        expired: Boolean(customExp && customExp < todayIst),
+      };
+    }
+    const candidates = Object.values(this.instrumentMap).filter(
+      (m) => m.asset_class === "FUTURES" && m.underlying === underlying && !m.instrument.includes("-FUT-NEXT-")
+    );
+    if (!candidates.length) {
+      return {
+        meta: null,
+        instrument: `${underlying}-FUT`,
+        expiry: null,
+        expired: false,
+      };
+    }
+    const sorted = [...candidates].sort((a, b) => {
+      const expA = normalizeExpiryIso(a.expiry);
+      const expB = normalizeExpiryIso(b.expiry);
+      const activeA = !expA || expA >= todayIst ? 0 : 1;
+      const activeB = !expB || expB >= todayIst ? 0 : 1;
+      if (activeA !== activeB) return activeA - activeB;
+      if (activeA === 0) {
+        if (expA && expB) return expA.localeCompare(expB);
+        return expA ? -1 : expB ? 1 : 0;
+      }
+      if (expA && expB) return expB.localeCompare(expA);
+      return expA ? -1 : expB ? 1 : 0;
+    });
+    const best = sorted[0];
+    const bestExp = normalizeExpiryIso(best.expiry);
+    return {
+      meta: best,
+      instrument: best.instrument,
+      expiry: best.expiry ?? null,
+      expired: Boolean(bestExp && bestExp < todayIst),
+    };
+  }
+
+  resolveTargetInstrument(
     underlying: UnderlyingSymbol,
     assetClass: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | "COMMODITY",
     customInstrument?: string
   ): string {
     if (customInstrument) return customInstrument;
     if (assetClass === "FUTURES") {
-      const futMeta = Object.values(this.instrumentMap).find(
-        (m) => m.asset_class === "FUTURES" && m.underlying === underlying && !m.instrument.includes("-FUT-NEXT-")
-      );
-      if (futMeta) return futMeta.instrument;
+      return this.resolveNearFuturesContract(underlying).instrument;
     } else if (assetClass === "OPTIONS") {
       const optInst = Object.keys(this.mtfHistory).find(
         (k) => k.startsWith(`${underlying}-`) && (k.includes("-CE-") || k.includes("-PE-"))
@@ -3531,11 +3927,16 @@ class MemoryStore {
     targetInst: string,
     customInstrument?: string
   ): RawRow[] {
+    const isSpecificFuturesContract =
+      assetClass === "FUTURES" && targetInst !== `${underlying}-FUT`;
     const matchesInst = (inst: string, asset: string) => {
       if (asset !== assetClass) return false;
       if (customInstrument) return inst === customInstrument;
       if (assetClass === "SPOT") return inst === `${underlying}-SPOT`;
-      if (assetClass === "FUTURES") return inst.startsWith(`${underlying}-FUT`) && !inst.includes("-FUT-NEXT-");
+      if (assetClass === "FUTURES") {
+        if (isSpecificFuturesContract) return inst === targetInst;
+        return inst === targetInst || (inst.startsWith(`${underlying}-FUT`) && !inst.includes("-FUT-NEXT-"));
+      }
       return inst === targetInst;
     };
 
@@ -3607,11 +4008,15 @@ class MemoryStore {
         if (d1.length) histBars = tf === "1W" ? resampleBars(d1, 7 * 24 * 60) : d1;
       }
       if (!histBars.length) {
+        const matchingFuturesHistory =
+          underlying === "BANKNIFTY" && assetClass === "FUTURES" && !targetInst.includes("-FUT-NEXT-")
+            ? this.futuresHistoryCandles.filter((c) => !c.instrument || c.instrument === targetInst)
+            : [];
         const base5 =
           this.mtfHistory[targetInst]?.["5m"] ||
           db.loadHistoryCandles(targetInst, "FIVE_MINUTE")?.candles ||
           (underlying === "BANKNIFTY" && assetClass === "SPOT" ? this.historyPayload?.candles : undefined) ||
-          (underlying === "BANKNIFTY" && assetClass === "FUTURES" && !targetInst.includes("-FUT-NEXT-") ? this.futuresHistoryCandles : undefined) ||
+          (matchingFuturesHistory.length ? matchingFuturesHistory : undefined) ||
           [];
         if (base5.length && tf !== "1m") {
           histBars = tf === "5m" ? base5 : resampleBars(base5, tfMinutes[tf]);
@@ -4350,12 +4755,21 @@ class MemoryStore {
     options?: { researchFallback?: boolean }
   ) {
     const cfg = loadConfig();
-    const futBars = this.getBarsForTimeframe(underlying, "FUTURES", tf);
+    const nearFutResolved = this.resolveNearFuturesContract(
+      underlying,
+      chartAsset === "FUTURES" ? customInstrument : undefined
+    );
+    const futBars = this.getBarsForTimeframe(
+      underlying,
+      "FUTURES",
+      tf,
+      chartAsset === "FUTURES" ? customInstrument : nearFutResolved.instrument
+    );
     const spotBars = this.getBarsForTimeframe(underlying, "SPOT", tf);
     const selectionExplicit = Boolean(chartAsset);
     const researchFallbackAllowed = options?.researchFallback === true;
     let researchFallbackUsed = false;
-    let selectionReason = selectionExplicit ? `EXPLICIT_${chartAsset}` : "AUTO_PREFERRED_FUTURES_THEN_SPOT";
+    let selectionReason = selectionExplicit ? `EXPLICIT_${chartAsset}` : "AUTO_ACTIVE_FUTURES_OR_SPOT";
 
     let requestedAsset: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | "COMMODITY";
     let isolatedAssetBars: RawRow[];
@@ -4377,8 +4791,19 @@ class MemoryStore {
       requestedAsset = chartAsset;
       isolatedAssetBars = this.getBarsForTimeframe(underlying, requestedAsset, tf, customInstrument);
     } else {
-      requestedAsset = futBars.length >= 6 ? "FUTURES" : "SPOT";
-      isolatedAssetBars = requestedAsset === "FUTURES" ? futBars : spotBars;
+      if (futBars.length >= 6 && !nearFutResolved.expired) {
+        requestedAsset = "FUTURES";
+        isolatedAssetBars = futBars;
+        selectionReason = "AUTO_ACTIVE_FUTURES";
+      } else if (spotBars.length > 0) {
+        requestedAsset = "SPOT";
+        isolatedAssetBars = spotBars;
+        selectionReason = nearFutResolved.expired ? "AUTO_SPOT_FUTURES_EXPIRED" : "AUTO_SPOT_DEFAULT";
+      } else {
+        requestedAsset = futBars.length >= 6 ? "FUTURES" : "SPOT";
+        isolatedAssetBars = requestedAsset === "FUTURES" ? futBars : spotBars;
+        selectionReason = requestedAsset === "FUTURES" ? "AUTO_FUTURES_AVAILABLE" : "AUTO_SPOT_DEFAULT";
+      }
     }
 
     const primaryAsset: "FUTURES" | "SPOT" =
@@ -4386,7 +4811,7 @@ class MemoryStore {
         ? "SPOT"
         : requestedAsset === "FUTURES"
         ? "FUTURES"
-        : futBars.length >= 6
+        : futBars.length >= 6 && !nearFutResolved.expired
         ? "FUTURES"
         : "SPOT";
     const analyticsSourceStatus: "AVAILABLE" | "UNKNOWN" =
@@ -4664,25 +5089,29 @@ class MemoryStore {
     const volumeSpike = rvol != null && rvol >= 1.5;
 
     // Spot, Futures, Next-Month Calendar Spread & Central Price Reconciliation
-    const spotQuote = this.liveLatest.find((q) => q.asset_class === "SPOT" && String(q.instrument || "") === `${underlying}-SPOT`);
-    const futQuote = this.liveLatest.find(
-      (q) =>
-        q.asset_class === "FUTURES" &&
-        String(q.instrument || "").startsWith(`${underlying}-FUT`) &&
-        !String(q.instrument || "").includes("-FUT-NEXT-")
-    );
-    const nextFutQuote = this.liveLatest.find(
-      (q) => q.asset_class === "FUTURES" && String(q.instrument || "").startsWith(`${underlying}-FUT-NEXT-`)
-    );
-    const vixQuote = this.liveLatest.find((q) => String(q.instrument || "") === "INDIA-VIX");
-    const nearFutMeta =
-      Object.values(this.instrumentMap).find(
-        (m) => m.asset_class === "FUTURES" && m.underlying === underlying && !m.instrument.includes("-FUT-NEXT-")
-      ) ?? null;
+    const nearFutMeta = nearFutResolved.meta;
+    const nearFutTargetInst = nearFutResolved.instrument;
     const nextFutMeta =
       Object.values(this.instrumentMap).find(
         (m) => m.asset_class === "FUTURES" && m.underlying === underlying && m.instrument.includes("-FUT-NEXT-")
       ) ?? null;
+    const spotQuote = this.liveLatest.find((q) => q.asset_class === "SPOT" && String(q.instrument || "") === `${underlying}-SPOT`);
+    const futQuote =
+      this.liveLatest.find((q) => q.asset_class === "FUTURES" && String(q.instrument || "") === nearFutTargetInst) ??
+      (nearFutTargetInst === `${underlying}-FUT`
+        ? this.liveLatest.find(
+            (q) =>
+              q.asset_class === "FUTURES" &&
+              String(q.instrument || "").startsWith(`${underlying}-FUT`) &&
+              !String(q.instrument || "").includes("-FUT-NEXT-")
+          )
+        : undefined);
+    const nextFutQuote = nextFutMeta
+      ? this.liveLatest.find((q) => q.asset_class === "FUTURES" && String(q.instrument || "") === nextFutMeta.instrument)
+      : this.liveLatest.find(
+          (q) => q.asset_class === "FUTURES" && String(q.instrument || "").startsWith(`${underlying}-FUT-NEXT-`)
+        );
+    const vixQuote = this.liveLatest.find((q) => String(q.instrument || "") === "INDIA-VIX");
     const reconciliation = reconcileUnderlyingPrices({
       underlying,
       spotQuote: spotQuote ?? null,
@@ -5334,18 +5763,27 @@ class MemoryStore {
       : null;
 
     // Futures Depth & Imbalance
-    const futDepthEntry = this.liveDepth.find(
-      (d) => d.instrument.startsWith(`${underlying}-FUT`) && !d.instrument.includes("-FUT-NEXT-")
-    );
+    const futDepthEntry =
+      this.liveDepth.find((d) => d.instrument === nearFutTargetInst) ||
+      (nearFutTargetInst === `${underlying}-FUT`
+        ? this.liveDepth.find(
+            (d) => d.instrument.startsWith(`${underlying}-FUT`) && !d.instrument.includes("-FUT-NEXT-")
+          )
+        : undefined);
     const latestDepth = futDepthEntry?.snapshots[futDepthEntry.snapshots.length - 1] || null;
     const bidSum = latestDepth ? latestDepth.bids.reduce((a, b) => a + b.quantity, 0) : 0;
     const askSum = latestDepth ? latestDepth.asks.reduce((a, b) => a + b.quantity, 0) : 0;
     const depthImbalance = bidSum + askSum > 0 ? round2((bidSum - askSum) / (bidSum + askSum)) : null;
 
     // Futures Price + OI Regime & Time Series
-    const futOiSeries = this.liveSeries.find(
-      (s) => s.asset_class === "FUTURES" && s.instrument.startsWith(`${underlying}-FUT`) && !s.instrument.includes("-FUT-NEXT-")
-    )?.points || [];
+    const futOiSeries =
+      this.liveSeries.find((s) => s.asset_class === "FUTURES" && s.instrument === nearFutTargetInst)?.points ||
+      (nearFutTargetInst === `${underlying}-FUT`
+        ? this.liveSeries.find(
+            (s) => s.asset_class === "FUTURES" && s.instrument.startsWith(`${underlying}-FUT`) && !s.instrument.includes("-FUT-NEXT-")
+          )?.points
+        : undefined) ||
+      [];
     let oiRegime = "NEUTRAL";
     let oiDelta = 0;
     if (futOiSeries.length >= 2) {
@@ -5823,7 +6261,7 @@ class MemoryStore {
       cfg
     );
     const spot1dBars = this.getBarsForTimeframe(underlying, "SPOT", "1D");
-    const fut1dBars = this.getBarsForTimeframe(underlying, "FUTURES", "1D");
+    const fut1dBars = this.getBarsForTimeframe(underlying, "FUTURES", "1D", nearFutTargetInst);
     const { holidays: idxHolidays } = loadHolidays();
     const idxMarketState = marketState(new Date(), idxHolidays);
     const dailyVsIntraday = buildDailyVsIntradayContext({
@@ -5831,19 +6269,26 @@ class MemoryStore {
       dailySpotBars: spot1dBars,
       dailyFuturesBars: fut1dBars,
       spotLtp,
+      futuresLtp: futLtp,
       intradaySpotBars: spotBars,
       intradayFuturesBars: futBars,
       selectedAsset: requestedAsset,
       selectedAssetBars: bars,
       intradayTimeframe: tf,
       marketState: idxMarketState,
+      maxSkewSeconds: Math.max(cfg.max_timestamp_skew_seconds, 900),
     });
     const resolvedInstrument =
       requestedAsset === "SPOT"
         ? `${underlying}-SPOT`
         : requestedAsset === "FUTURES"
-        ? bars[0]?.instrument || nearFutMeta?.instrument || `${underlying}-FUT`
+        ? nearFutMeta?.instrument || nearFutTargetInst || `${underlying}-FUT`
         : bars[0]?.instrument || customInstrument || `${underlying}-${requestedAsset}`;
+    const futuresContractStatus: "VALID" | "EXPIRED" | "UNAVAILABLE" = nearFutResolved.expired
+      ? "EXPIRED"
+      : futBars.length > 0 || Boolean(futQuote)
+      ? "VALID"
+      : "UNAVAILABLE";
 
     return {
       underlying,
@@ -5856,6 +6301,10 @@ class MemoryStore {
       research_fallback_used: researchFallbackUsed,
       analytics_source_status: analyticsSourceStatus,
       analytics_missing_reason: analyticsMissingReason,
+      spot_instrument: `${underlying}-SPOT`,
+      futures_instrument: nearFutMeta?.instrument || nearFutTargetInst,
+      futures_expiry: nearFutResolved.expiry,
+      futures_contract_status: futuresContractStatus,
       data_availability: {
         spot_bars: spotBars.length,
         futures_bars: futBars.length,
@@ -6723,16 +7172,24 @@ class MemoryStore {
     ].join("|");
     const cachedDec = this.decisionCache.get(underlying);
     if (cachedDec && cachedDec.key === decCacheKey && now.getTime() - cachedDec.cachedAtMs < 2000) {
+      this.noteEngineExecution("E20", true, {
+        instrument_id: cachedDec.value.instrument ?? undefined,
+        asset_class: cachedDec.value.selected_asset || "SPOT",
+        timeframe: "5m",
+        cache_hit: true,
+      });
       return cachedDec.value;
     }
 
-    // Pick primary Futures live series for requested underlying (strictly separate from Spot & Next-Month)
+    // Pick primary Futures live series for requested underlying (strictly matched to active near-month contract)
+    const nearFutResolved = this.resolveNearFuturesContract(underlying);
     const futLiveSeries = this.liveSeries
       .filter(
         (s) =>
           s.asset_class === "FUTURES" &&
-          s.instrument.startsWith(`${underlying}-FUT`) &&
-          !s.instrument.includes("-FUT-NEXT-") &&
+          (nearFutResolved.meta
+            ? s.instrument === nearFutResolved.instrument
+            : s.instrument.startsWith(`${underlying}-FUT`) && !s.instrument.includes("-FUT-NEXT-")) &&
           s.points.length > 0
       )
       .sort(
@@ -6742,12 +7199,15 @@ class MemoryStore {
           b.points.length - a.points.length
       )[0];
 
-    const hasLiveFutures = Boolean(futLiveSeries && futLiveSeries.points.length >= 1);
+    const hasLiveFutures = Boolean(futLiveSeries && futLiveSeries.points.length >= 1 && !nearFutResolved.expired);
     const scopedFutFreshness = futLiveSeries ? this.getInstrumentFreshness(futLiveSeries.instrument, now.getTime()) : null;
-    const hasFreshLive = this.streamStatus.state === "CONNECTED" && scopedFutFreshness?.freshness === "LIVE_FRESH";
-    const fut5m = this.getBarsForTimeframe(underlying, "FUTURES", "5m");
+    const hasFreshLive =
+      this.streamStatus.state === "CONNECTED" &&
+      !nearFutResolved.expired &&
+      scopedFutFreshness?.freshness === "LIVE_FRESH";
+    const fut5m = this.getBarsForTimeframe(underlying, "FUTURES", "5m", nearFutResolved.instrument);
     const spot5m = this.getBarsForTimeframe(underlying, "SPOT", "5m");
-    const hasHistory = fut5m.length >= 6 || spot5m.length >= 6;
+    const hasHistory = (!nearFutResolved.expired && fut5m.length >= 6) || spot5m.length >= 6;
 
     const activeMode: CompiledDecision["execution_mode"] =
       mState === "OPEN" && hasFreshLive && hasLiveFutures
@@ -6759,7 +7219,15 @@ class MemoryStore {
         : "AWAITING_DATA";
 
     const useHistory = activeMode !== "LIVE_FUTURES_CONFIRMED";
-    const assetClass: "FUTURES" | "SPOT" = !useHistory || fut5m.length >= 6 ? "FUTURES" : "SPOT";
+    const assetClass: "FUTURES" | "SPOT" =
+      !useHistory || (!nearFutResolved.expired && fut5m.length >= 6) ? "FUTURES" : "SPOT";
+    const decisionSelectionReason = !useHistory
+      ? "LIVE_ACTIVE_FUTURES"
+      : assetClass === "FUTURES"
+      ? "HISTORICAL_ACTIVE_FUTURES"
+      : nearFutResolved.expired
+      ? "FUTURES_CONTRACT_EXPIRED_FALLBACK_SPOT"
+      : "FUTURES_UNAVAILABLE_USE_SPOT";
     const mtfRows = this.evaluateMtfMatrix(underlying, assetClass);
 
     // Higher-Timeframe Trend Confirmation (30m, 1h, 1D, 1W)
@@ -6775,9 +7243,10 @@ class MemoryStore {
       : "NEUTRAL";
 
     // Core 15m & 5m & 3m analytics directly from underlying's explicitly selected asset
-    const analytics15m = this.getIndexAnalytics(underlying, "15m", assetClass);
-    const analytics5m = this.getIndexAnalytics(underlying, "5m", assetClass);
-    const analytics3m = this.getIndexAnalytics(underlying, "3m", assetClass);
+    const explicitFutCustom = assetClass === "FUTURES" ? nearFutResolved.instrument : undefined;
+    const analytics15m = this.getIndexAnalytics(underlying, "15m", assetClass, explicitFutCustom);
+    const analytics5m = this.getIndexAnalytics(underlying, "5m", assetClass, explicitFutCustom);
+    const analytics3m = this.getIndexAnalytics(underlying, "3m", assetClass, explicitFutCustom);
 
     const sourceSeries =
       !useHistory && futLiveSeries
@@ -6789,7 +7258,7 @@ class MemoryStore {
       !useHistory && futLiveSeries
         ? futLiveSeries.instrument
         : assetClass === "FUTURES" && fut5m.length
-        ? this.resolveTargetInstrument(underlying, "FUTURES")
+        ? nearFutResolved.instrument
         : `${underlying}-SPOT`;
 
     if (!sourceSeries.length) {
@@ -7046,13 +7515,7 @@ class MemoryStore {
       }
     }
 
-    const futMeta =
-      Object.values(this.instrumentMap).find(
-        (m) => m.instrument === activeInstrument && m.asset_class === "FUTURES"
-      ) ||
-      Object.values(this.instrumentMap).find(
-        (m) => m.asset_class === "FUTURES" && m.underlying === underlying && !m.instrument.includes("-FUT-NEXT-")
-      );
+    const futMeta = nearFutResolved.meta;
     const futLotSize = futMeta?.lot_size != null && futMeta.lot_size > 0 ? futMeta.lot_size : null;
     const sizing =
       entry && stopLoss
@@ -7511,6 +7974,15 @@ class MemoryStore {
       instrument: activeInstrument,
       selected_asset: assetClass,
       selected_instrument: activeInstrument,
+      spot_instrument: `${underlying}-SPOT`,
+      futures_instrument: nearFutResolved.instrument,
+      futures_expiry: nearFutResolved.expiry,
+      futures_contract_status: nearFutResolved.expired
+        ? "EXPIRED"
+        : fut5m.length > 0 || hasLiveFutures
+        ? "VALID"
+        : "UNAVAILABLE",
+      selection_reason: decisionSelectionReason,
       source_label: useHistory
         ? `Angel One Historical · ${underlying} ${assetClass === "FUTURES" ? "Futures" : "Spot"}`
         : `Angel One Live · ${underlying} Futures`,
@@ -7596,6 +8068,12 @@ class MemoryStore {
         freshness: futFreshness,
       },
     };
+    this.noteEngineExecution("E20", true, {
+      instrument_id: activeInstrument,
+      asset_class: assetClass,
+      timeframe: "5m",
+      dependency_status: adaptiveReport.overall_status,
+    });
     this.decisionCache.set(underlying, {
       key: decCacheKey,
       cachedAtMs: Date.now(),
@@ -7703,23 +8181,33 @@ class MemoryStore {
         : customInstrument?.endsWith("-EQ")
         ? "NIFTY_500_EQUITY"
         : "INDEX");
-    const targetAsset =
+    const nearFutCal = effectiveCohort === "INDEX" ? this.resolveNearFuturesContract(underlying) : null;
+    const targetAsset: "SPOT" | "FUTURES" | "EQUITY" | "COMMODITY" =
       effectiveCohort === "MCX_COMMODITY"
         ? "COMMODITY"
         : effectiveCohort === "NIFTY_500_EQUITY"
         ? "EQUITY"
-        : undefined;
+        : customInstrument?.includes("-SPOT")
+        ? "SPOT"
+        : customInstrument?.includes("-FUT")
+        ? "FUTURES"
+        : !nearFutCal?.expired &&
+          this.getBarsForTimeframe(underlying, "FUTURES", tf, nearFutCal?.instrument).length >= 6
+        ? "FUTURES"
+        : "SPOT";
     const defaultInstrument =
       effectiveCohort === "MCX_COMMODITY"
         ? this.mcxContracts[0]?.instrument || "MCX-GOLD"
         : effectiveCohort === "NIFTY_500_EQUITY"
         ? `${this.nifty500Members[0]?.nse_symbol || "RELIANCE"}-EQ`
-        : undefined;
+        : targetAsset === "FUTURES"
+        ? nearFutCal?.instrument
+        : `${underlying}-SPOT`;
     const resolvedInst = customInstrument || defaultInstrument;
     const an = this.getIndexAnalytics(underlying, tf, targetAsset, resolvedInst);
     const bars = this.getBarsForTimeframe(
       underlying,
-      targetAsset || an.primary_asset,
+      targetAsset,
       tf,
       resolvedInst
     );
@@ -8041,6 +8529,13 @@ class MemoryStore {
     }
     this.lastObjectState.set(`${objectType}:${objectId}`, nextState);
     db.appendLifecycleTransitions([rec]);
+    this.noteEngineExecution("E22", true, {
+      instrument_id: objectId,
+      asset_class: objectType,
+      timeframe: "EVENT",
+      end_time: nowIso,
+      output_event_ids: [rec.transition_id],
+    });
   }
 
   emitStateChangeTransition(
@@ -8078,6 +8573,12 @@ class MemoryStore {
     ].join("|");
     const cachedIntel = this.scenarioIntelCache.get(`${underlying}:${tf}`);
     if (cachedIntel && cachedIntel.key === intelKey && Date.now() - cachedIntel.cachedAtMs < 2500) {
+      this.noteEngineExecution("E36", true, {
+        instrument_id: underlying,
+        asset_class: "INDEX",
+        timeframe: tf,
+        cache_hit: true,
+      });
       return cachedIntel.value as never;
     }
     const dec = this.compileTradeDecision(underlying);
@@ -8643,6 +9144,28 @@ class MemoryStore {
         UNKNOWN: "Missing/unentitled data (Unconfigured GIFT NIFTY/Macro/Calendar, Rho, small-sample IV%/probability)",
       },
     };
+    const intelInst = an.instrument || `${underlying}-${an.primary_asset}`;
+    const intelEndIso = new Date().toISOString();
+    this.noteEngineExecution("E02", true, { instrument_id: intelInst, asset_class: an.primary_asset, timeframe: tf, end_time: intelEndIso });
+    this.noteEngineExecution("E21", true, { instrument_id: intelInst, asset_class: an.primary_asset, timeframe: tf, end_time: intelEndIso });
+    this.noteEngineExecution("E28", true, { instrument_id: intelInst, asset_class: an.primary_asset, timeframe: tf, end_time: intelEndIso });
+    this.noteEngineExecution("E29", true, { instrument_id: intelInst, asset_class: an.primary_asset, timeframe: tf, end_time: intelEndIso });
+    if (this.provisionalPatterns.length > 0) {
+      this.noteEngineExecution("E30", true, { instrument_id: intelInst, asset_class: an.primary_asset, timeframe: tf, end_time: intelEndIso });
+    }
+    this.noteEngineExecution("E31", true, { instrument_id: intelInst, asset_class: an.primary_asset, timeframe: tf, end_time: intelEndIso });
+    this.noteEngineExecution("E32", true, { instrument_id: intelInst, asset_class: an.primary_asset, timeframe: tf, end_time: intelEndIso });
+    this.noteEngineExecution("E33", true, { instrument_id: intelInst, asset_class: an.primary_asset, timeframe: tf, end_time: intelEndIso });
+    this.noteEngineExecution("E34", true, { instrument_id: intelInst, asset_class: an.primary_asset, timeframe: tf, end_time: intelEndIso });
+    this.noteEngineExecution("E35", audit.passed, {
+      instrument_id: intelInst,
+      asset_class: an.primary_asset,
+      timeframe: tf,
+      end_time: intelEndIso,
+      error: audit.passed ? undefined : `No-lookahead violations: ${audit.violations.length}`,
+    });
+    this.noteEngineExecution("E36", true, { instrument_id: intelInst, asset_class: an.primary_asset, timeframe: tf, end_time: intelEndIso });
+
     this.scenarioIntelCache.set(`${underlying}:${tf}`, {
       key: intelKey,
       cachedAtMs: Date.now(),
@@ -8744,6 +9267,22 @@ class MemoryStore {
       swingLookback: cfg.swing_lookback,
       slippagePoints: this.riskSettings.slippage_per_unit ?? (underlying === "BANKNIFTY" ? 2.0 : 1.0),
     });
+    const replayInst = futBars.length >= 10 ? this.resolveTargetInstrument(underlying, "FUTURES") : `${underlying}-SPOT`;
+    const replayAssetCls = futBars.length >= 10 ? "FUTURES" : "SPOT";
+    if (bars.length > 0) {
+      this.noteEngineExecution("E25", replay.deterministic, {
+        instrument_id: replayInst,
+        asset_class: replayAssetCls,
+        timeframe: tf,
+        error: replay.deterministic ? undefined : "Non-deterministic replay divergence",
+      });
+      this.noteEngineExecution("E35", audit.passed, {
+        instrument_id: replayInst,
+        asset_class: replayAssetCls,
+        timeframe: tf,
+        error: audit.passed ? undefined : `No-lookahead audit violations (${audit.violations.length})`,
+      });
+    }
     return {
       generated_at: new Date().toISOString(),
       underlying,
@@ -10140,6 +10679,15 @@ class MemoryStore {
       confirmed_count: dbSummary.confirmed_count,
       no_lookahead_passed: batch.no_lookahead_passed,
     });
+    const suiteNow = new Date().toISOString();
+    for (const eid of ["E23", "E27", "E28", "E29", "E30", "E31", "E32", "E33", "E34", "E35"]) {
+      this.noteEngineExecution(eid, eid === "E35" ? batch.no_lookahead_passed : true, {
+        instrument_id: "SCENARIO_MATRIX",
+        asset_class: "MULTI_ASSET",
+        timeframe: "5m",
+        end_time: suiteNow,
+      });
+    }
     return {
       total_tested: dbSummary.total_cases,
       confirmed_count: dbSummary.confirmed_count,
@@ -10153,6 +10701,11 @@ class MemoryStore {
 
   ensureMinimumScenarioSuite(minCases = 320): void {
     const summary = db.getScenarioSummary();
+    this.noteEngineExecution("E27", true, {
+      instrument_id: `CATALOGUE_${SCENARIO_CATALOGUE.length}`,
+      asset_class: "SYSTEM",
+      timeframe: "INIT",
+    });
     if (summary.total_cases < minCases || summary.confirmed_count < 80) {
       this.runComprehensiveScenarioSuite(true);
     }
@@ -10257,7 +10810,6 @@ class MemoryStore {
   }
 
   refreshStartupEngineReport(): EngineReport {
-    const startIso = new Date().toISOString();
     const bars5m = this.getBarsForTimeframe("BANKNIFTY", "FUTURES", "5m").length >= 10
       ? this.getBarsForTimeframe("BANKNIFTY", "FUTURES", "5m")
       : this.getBarsForTimeframe("BANKNIFTY", "SPOT", "5m");
@@ -10276,39 +10828,8 @@ class MemoryStore {
       engine_telemetry: this.engineExecutionCounts,
       asset_coverage: assetCoverage,
     });
-    const endIso = this.engineReport.generated_at || new Date().toISOString();
-    const inputEventIds = this.rawEvents
-      .slice(-5)
-      .map((r) => r.event_id)
-      .filter((id): id is string => typeof id === "string" && id.length > 0);
-    const outputEventIds = this.researchEvents
-      .slice(-5)
-      .map((e) => e.event_id)
-      .filter((id): id is string => typeof id === "string" && id.length > 0);
-    const primaryInst = bars5m[0]?.instrument || "BANKNIFTY-FUT";
-    const primaryAsset = bars5m[0]?.asset_class || "FUTURES";
-    const ledgerEntries: EngineExecutionLedgerRecord[] = this.engineReport.engines.map((eng) => ({
-      ledger_id: `${eng.id}@${endIso}`,
-      recorded_at: endIso,
-      engine_id: eng.id,
-      asset_universe: eng.id === "E06" ? "INDEX+NIFTY_500+MCX" : "INDEX+MULTI_ASSET",
-      execution_state: eng.execution_state,
-      execution_count: eng.execution_count ?? 0,
-      failure_count: eng.failure_count ?? 0,
-      error_or_blocker: eng.error_or_blocker || "",
-      instrument_id: primaryInst,
-      asset_class: primaryAsset,
-      timeframe: "5m",
-      invocation_id: `${eng.id}@${endIso}`,
-      input_event_ids: inputEventIds,
-      output_event_ids: outputEventIds,
-      start_time: startIso,
-      end_time: endIso,
-      dependency_status: eng.input_freshness || eng.execution_state,
-      configuration_version: cfg.version,
-      code_version: CODE_VERSION,
-    }));
-    db.saveEngineExecutionLedger(ledgerEntries);
+    // Persist ONLY genuinely executed or failed engine invocations to SQLite execution ledger
+    this.flushEngineExecutionLedger();
     this.engineExecutionLedger = db.loadEngineExecutionLedger(200);
     return this.engineReport;
   }

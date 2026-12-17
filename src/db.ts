@@ -31,20 +31,29 @@ import type {
 
 const ROOT = process.cwd();
 const DATA_DIR = path.join(ROOT, "data");
-export const DB_PATH = path.join(DATA_DIR, "bnf_research.sqlite");
+export const DB_PATH = process.env.BNF_DB_PATH
+  ? path.resolve(ROOT, process.env.BNF_DB_PATH)
+  : path.join(DATA_DIR, "bnf_research.sqlite");
 
-class ResearchDatabase {
+export class ResearchDatabase {
   private db: DatabaseSync | null = null;
   private initError: string | null = null;
+  private lastError: string | null = null;
+  readonly dbPath: string;
 
-  constructor() {
+  constructor(customPath?: string) {
+    this.dbPath = customPath ? path.resolve(customPath) : DB_PATH;
     this.connect();
+  }
+
+  getLastError(): string | null {
+    return this.lastError || this.initError;
   }
 
   private connect(): void {
     try {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-      const db = new DatabaseSync(DB_PATH);
+      fs.mkdirSync(path.dirname(this.dbPath), { recursive: true });
+      const db = new DatabaseSync(this.dbPath);
       db.exec(`
         PRAGMA journal_mode = WAL;
         PRAGMA synchronous = NORMAL;
@@ -463,7 +472,7 @@ class ResearchDatabase {
       `);
       this.migrateTables(db);
       try {
-        fs.chmodSync(DB_PATH, 0o600);
+        fs.chmodSync(this.dbPath, 0o600);
       } catch {
         // ignore chmod failures on restricted filesystems
       }
@@ -472,6 +481,7 @@ class ResearchDatabase {
     } catch (err) {
       this.db = null;
       this.initError = err instanceof Error ? err.message : String(err);
+      this.lastError = this.initError;
     }
   }
 
@@ -545,17 +555,26 @@ class ResearchDatabase {
         ["2026-12-17-001-universe-mcx", "Add NIFTY 500 universe, MCX contract master, and tick audit tables", "DROP TABLE IF EXISTS telegram_regression_ledger;"],
         ["2026-12-17-002-raw-timestamps", "Add 5-timestamp Blueprint provenance columns on raw_events", ""],
         ["2026-12-17-003-engine-ledger-provenance", "Add payload_json invocation provenance column to engine_execution_ledger", ""],
+        ["2026-12-17-004-purge-unexecuted-engine-ledger", "Remove legacy unexecuted zero-count startup rows from engine_execution_ledger", ""],
       ];
-      const stmt = db.prepare(
-        `INSERT OR IGNORE INTO schema_migrations (migration_id, description, applied_at, status, rollback_sql)
-         VALUES (?, ?, ?, 'APPLIED', ?)`
-      );
-      const nowIso = new Date().toISOString();
-      for (const [id, desc, rb] of migrations) {
-        stmt.run(id, desc, nowIso, rb);
+      db.exec("BEGIN");
+      try {
+        const stmt = db.prepare(
+          `INSERT OR IGNORE INTO schema_migrations (migration_id, description, applied_at, status, rollback_sql)
+           VALUES (?, ?, ?, 'APPLIED', ?)`
+        );
+        const nowIso = new Date().toISOString();
+        for (const [id, desc, rb] of migrations) {
+          stmt.run(id, desc, nowIso, rb);
+        }
+        db.exec("DELETE FROM engine_execution_ledger WHERE execution_count <= 0 AND failure_count <= 0");
+        db.exec("COMMIT");
+      } catch (err) {
+        db.exec("ROLLBACK");
+        throw err;
       }
-    } catch {
-      // ignore migration ledger errors
+    } catch (err) {
+      this.lastError = `MIGRATION_ERROR:${err instanceof Error ? err.message : String(err)}`;
     }
   }
 
@@ -564,6 +583,7 @@ class ResearchDatabase {
     engine: string;
     path: string;
     error?: string;
+    last_error?: string | null;
     counts?: Record<string, number>;
   } {
     if (!this.db) {
@@ -573,8 +593,9 @@ class ResearchDatabase {
       return {
         connected: false,
         engine: "sqlite",
-        path: DB_PATH,
+        path: this.dbPath,
         error: this.initError || "Database unavailable",
+        last_error: this.lastError,
       };
     }
     try {
@@ -588,7 +609,8 @@ class ResearchDatabase {
       return {
         connected: true,
         engine: "sqlite",
-        path: DB_PATH,
+        path: this.dbPath,
+        last_error: this.lastError,
         counts: {
           raw_events: countOf("raw_events"),
           history_candles: countOf("history_candles"),
@@ -620,11 +642,12 @@ class ResearchDatabase {
         },
       };
     } catch (err) {
+      this.lastError = err instanceof Error ? err.message : String(err);
       return {
         connected: false,
         engine: "sqlite",
-        path: DB_PATH,
-        error: err instanceof Error ? err.message : String(err),
+        path: this.dbPath,
+        error: this.lastError,
       };
     }
   }
@@ -1529,7 +1552,7 @@ class ResearchDatabase {
     try {
       const row = this.db.prepare("PRAGMA integrity_check").get() as { integrity_check?: string } | undefined;
       const result = row?.integrity_check || "unknown";
-      const size = fs.existsSync(DB_PATH) ? fs.statSync(DB_PATH).size : 0;
+      const size = fs.existsSync(this.dbPath) ? fs.statSync(this.dbPath).size : 0;
       return { ok: result.toLowerCase() === "ok", result, size_bytes: size };
     } catch (err) {
       return {
@@ -1589,7 +1612,7 @@ class ResearchDatabase {
       probe.close();
     }
 
-    const preserved = `${DB_PATH}.pre-restore-${Date.now()}.bak`;
+    const preserved = `${this.dbPath}.pre-restore-${Date.now()}.bak`;
     if (this.db) {
       try {
         this.db.close();
@@ -1598,10 +1621,10 @@ class ResearchDatabase {
       }
       this.db = null;
     }
-    if (fs.existsSync(DB_PATH)) {
-      fs.copyFileSync(DB_PATH, preserved);
+    if (fs.existsSync(this.dbPath)) {
+      fs.copyFileSync(this.dbPath, preserved);
     }
-    fs.copyFileSync(resolved, DB_PATH);
+    fs.copyFileSync(resolved, this.dbPath);
     this.connect();
     const check = this.integrityCheck();
     if (!check.ok) {
@@ -2257,7 +2280,7 @@ class ResearchDatabase {
   } {
     if (!this.db) this.connect();
     if (!this.db) throw new Error("Database unavailable for compaction.");
-    const before = fs.existsSync(DB_PATH) ? fs.statSync(DB_PATH).size : 0;
+    const before = fs.existsSync(this.dbPath) ? fs.statSync(this.dbPath).size : 0;
     try {
       this.db.exec("PRAGMA wal_checkpoint(PASSIVE);");
     } catch {
@@ -2275,7 +2298,7 @@ class ResearchDatabase {
     } catch {
       // ignore if busy
     }
-    const after = fs.existsSync(DB_PATH) ? fs.statSync(DB_PATH).size : 0;
+    const after = fs.existsSync(this.dbPath) ? fs.statSync(this.dbPath).size : 0;
     const integrity = this.integrityCheck();
     return {
       ok: integrity.ok,
@@ -2316,7 +2339,8 @@ class ResearchDatabase {
       source: string;
       source_timestamp: string;
     }>,
-    universeVersion?: string
+    universeVersion?: string,
+    provenanceMeta?: Record<string, unknown>
   ): number {
     if (!this.db || !members.length) return 0;
     try {
@@ -2330,6 +2354,9 @@ class ResearchDatabase {
       this.db.exec("BEGIN");
       let count = 0;
       try {
+        if (provenanceMeta?.replaceExisting) {
+          this.db.prepare("DELETE FROM instrument_universe_master WHERE index_id = ?").run(members[0]?.index_id || "NIFTY_500");
+        }
         for (const m of members) {
           stmt.run(
             `${m.index_id}:${m.nse_symbol}`,
@@ -2357,6 +2384,13 @@ class ResearchDatabase {
               "INSERT OR REPLACE INTO kv_state (key, value_json, updated_at) VALUES ('nifty500_universe_version', ?, ?)"
             )
             .run(JSON.stringify(universeVersion), new Date().toISOString());
+        }
+        if (provenanceMeta) {
+          this.db
+            .prepare(
+              "INSERT OR REPLACE INTO kv_state (key, value_json, updated_at) VALUES ('nifty500_universe_meta', ?, ?)"
+            )
+            .run(JSON.stringify(provenanceMeta), new Date().toISOString());
         }
         this.db.exec("COMMIT");
       } catch (err) {
@@ -2856,6 +2890,10 @@ class ResearchDatabase {
 
   saveEngineExecutionLedger(entries: EngineExecutionLedgerRecord[]): number {
     if (!this.db || !entries.length) return 0;
+    const validEntries = entries.filter(
+      (e) => e.executed !== false && (e.execution_count > 0 || e.failure_count > 0)
+    );
+    if (!validEntries.length) return 0;
     try {
       const stmt = this.db.prepare(`
         INSERT OR REPLACE INTO engine_execution_ledger (
@@ -2865,7 +2903,7 @@ class ResearchDatabase {
       this.db.exec("BEGIN");
       let count = 0;
       try {
-        for (const e of entries) {
+        for (const e of validEntries) {
           const payload = {
             instrument_id: e.instrument_id ?? null,
             asset_class: e.asset_class ?? null,
@@ -2875,6 +2913,10 @@ class ResearchDatabase {
             output_event_ids: e.output_event_ids ?? [],
             start_time: e.start_time ?? e.recorded_at,
             end_time: e.end_time ?? e.recorded_at,
+            duration_ms: e.duration_ms ?? null,
+            cache_hit: Boolean(e.cache_hit),
+            retry_count: e.retry_count ?? 0,
+            executed: e.executed ?? (e.execution_count > 0 || e.failure_count > 0),
             dependency_status: e.dependency_status ?? e.execution_state,
             configuration_version: e.configuration_version ?? null,
             code_version: e.code_version ?? null,
@@ -2906,12 +2948,22 @@ class ResearchDatabase {
     }
   }
 
-  loadEngineExecutionLedger(limit = 200): EngineExecutionLedgerRecord[] {
+  loadEngineExecutionLedger(limit = 200, engineId?: string): EngineExecutionLedgerRecord[] {
     if (!this.db) return [];
     try {
-      const rows = this.db
-        .prepare("SELECT * FROM engine_execution_ledger ORDER BY rowid DESC LIMIT ?")
-        .all(limit) as Array<Record<string, unknown>>;
+      const rows = (
+        engineId
+          ? this.db
+              .prepare(
+                "SELECT * FROM engine_execution_ledger WHERE (execution_count > 0 OR failure_count > 0) AND engine_id = ? ORDER BY rowid DESC LIMIT ?"
+              )
+              .all(engineId, limit)
+          : this.db
+              .prepare(
+                "SELECT * FROM engine_execution_ledger WHERE execution_count > 0 OR failure_count > 0 ORDER BY rowid DESC LIMIT ?"
+              )
+              .all(limit)
+      ) as Array<Record<string, unknown>>;
       return rows.map((r) => {
         let extra: Record<string, unknown> = {};
         if (typeof r.payload_json === "string" && r.payload_json.trim()) {
@@ -2921,13 +2973,14 @@ class ResearchDatabase {
             extra = {};
           }
         }
+        const execCnt = Number(r.execution_count || 0);
         return {
           ledger_id: String(r.ledger_id || ""),
           recorded_at: String(r.recorded_at || ""),
           engine_id: String(r.engine_id || ""),
           asset_universe: String(r.asset_universe || "INDEX"),
           execution_state: String(r.execution_state || "UNKNOWN"),
-          execution_count: Number(r.execution_count || 0),
+          execution_count: execCnt,
           failure_count: Number(r.failure_count || 0),
           error_or_blocker: String(r.error_or_blocker || ""),
           instrument_id: extra.instrument_id ? String(extra.instrument_id) : undefined,
@@ -2938,6 +2991,10 @@ class ResearchDatabase {
           output_event_ids: Array.isArray(extra.output_event_ids) ? extra.output_event_ids.map(String) : undefined,
           start_time: extra.start_time ? String(extra.start_time) : undefined,
           end_time: extra.end_time ? String(extra.end_time) : undefined,
+          duration_ms: typeof extra.duration_ms === "number" ? extra.duration_ms : null,
+          cache_hit: Boolean(extra.cache_hit),
+          retry_count: typeof extra.retry_count === "number" ? extra.retry_count : 0,
+          executed: typeof extra.executed === "boolean" ? extra.executed : execCnt > 0,
           dependency_status: extra.dependency_status ? String(extra.dependency_status) : undefined,
           configuration_version: extra.configuration_version ? String(extra.configuration_version) : undefined,
           code_version: extra.code_version ? String(extra.code_version) : undefined,

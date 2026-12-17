@@ -117,3 +117,96 @@ test("Phase 2.3: Configurable storage policy clamps bounds and preserves previou
     assert.equal(restored.spot_fut_raw_tick_ms, prev.spot_fut_raw_tick_ms);
   }
 });
+
+test("Phase 7: Null-sequence duplicate quotes are rejected and WS reconnect/resubscribe telemetry tracks cleanly without REST promotion", async () => {
+  const { createWsLifecycleMachine } = await import("../src/smartapi.js");
+  const inst = "NIFTY-TEST-PHASE7-NULLSEQ";
+  const meta: InstrumentMeta = {
+    exchange: "NFO",
+    instrument: inst,
+    asset_class: "FUTURES",
+    underlying: "NIFTY",
+  };
+  const snapAccepted = store.tickTelemetry.accepted_ticks;
+  const snapDup = store.tickTelemetry.duplicate_ticks;
+  const snapDropped = store.tickTelemetry.dropped_records;
+
+  try {
+    const ts = new Date(Date.now() - 8_000).toISOString();
+    const firstNullSeq: RawRow = {
+      event_id: `phase7:${inst}:1`,
+      instrument: inst,
+      asset_class: "FUTURES",
+      underlying: "NIFTY",
+      timestamp: ts,
+      exchange_time: ts,
+      receive_time: new Date().toISOString(),
+      open: 24500,
+      high: 24500,
+      low: 24500,
+      close: 24500,
+      exchange_sequence: null,
+      sequence: null as unknown as number,
+      local_sequence: 10,
+      method: "WS_MODE_3",
+      quality: "HEALTHY",
+      raw_ref: `smartapi:ws:NFO:${inst}`,
+      oi: 120000,
+    };
+
+    const r1 = recordQuoteSample(meta, "ANGEL_ONE_SMARTAPI_WEBSOCKET", "WS_MODE_3", firstNullSeq, [], [], 25000);
+    assert.equal(r1.accepted, true);
+
+    // Same timestamp, price, volume, oi, and null sequence -> DUPLICATE_TICK
+    const rDup = recordQuoteSample(meta, "ANGEL_ONE_SMARTAPI_WEBSOCKET", "WS_MODE_3", { ...firstNullSeq, event_id: `phase7:${inst}:2` }, [], [], 25000);
+    assert.equal(rDup.accepted, false);
+    assert.equal(rDup.reason, "DUPLICATE_TICK");
+    assert.equal(store.tickTelemetry.duplicate_ticks, snapDup + 1);
+
+    // Different cumulative volume at same timestamp -> accepted as real update
+    const rNewVol = recordQuoteSample(meta, "ANGEL_ONE_SMARTAPI_WEBSOCKET", "WS_MODE_3", { ...firstNullSeq, event_id: `phase7:${inst}:3` }, [], [], 25500);
+    assert.equal(rNewVol.accepted, true);
+    assert.equal(store.tickTelemetry.accepted_ticks, snapAccepted + 2);
+  } finally {
+    store.lastAcceptedQuoteStateByInstrument.delete(inst);
+    store.liveLatest = store.liveLatest.filter((q) => q.instrument !== inst);
+    store.liveSeries = store.liveSeries.filter((s) => s.instrument !== inst);
+    store.rawEvents = store.rawEvents.filter((r) => r.instrument !== inst);
+    store.tickTelemetry.accepted_ticks = snapAccepted;
+    store.tickTelemetry.duplicate_ticks = snapDup;
+    store.tickTelemetry.dropped_records = snapDropped;
+  }
+
+  // WsLifecycleMachine reconnect & resubscribe tracking + REST isolation
+  const ws = createWsLifecycleMachine();
+  assert.equal(ws.getState(), "DISCONNECTED");
+  const restBefore = ws.onRestSnapshot("REST poll while disconnected");
+  assert.equal(restBefore.promoted_live, false);
+  assert.equal(ws.getState(), "DISCONNECTED");
+
+  ws.markConnecting("Initial WS handshake");
+  ws.markAuthenticated("Auth OK");
+  ws.markSubscribing("Subscribing NFO/NSE/MCX");
+  ws.markSubscribed("Subscribed batch 1");
+  assert.equal(ws.getSnapshot().resubscribe_count, 1);
+
+  ws.onValidMappedWsTick({ exchangeTimestampValid: true, mappedInstrument: "BANKNIFTY-SPOT" });
+  assert.equal(ws.getState(), "FIRST_VALID_TICK");
+  ws.onValidMappedWsTick({ exchangeTimestampValid: true, mappedInstrument: "BANKNIFTY-SPOT" });
+  assert.equal(ws.getState(), "LIVE_CONFIRMED");
+
+  ws.markStale("Feed stale > 10s");
+  assert.equal(ws.getState(), "STALE");
+  const restStale = ws.onRestSnapshot("REST poll while stale");
+  assert.equal(restStale.promoted_live, false);
+  assert.equal(ws.getState(), "STALE");
+
+  ws.markReconnecting("Socket closed; reconnecting");
+  assert.equal(ws.getSnapshot().reconnect_attempts, 1);
+  ws.markConnecting("Reconnect attempt 1");
+  ws.markAuthenticated("Session valid");
+  ws.markSubscribing("Re-subscribing tokens");
+  ws.markSubscribed("Re-subscribed cleanly");
+  assert.equal(ws.getSnapshot().resubscribe_count, 2);
+});
+

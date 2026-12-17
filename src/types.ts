@@ -21,6 +21,13 @@ export interface EngineEntry {
   source_and_config_version: string;
   execution_count?: number;
   failure_count?: number;
+  executed?: boolean;
+  cache_hits?: number;
+  retry_count?: number;
+  last_duration_ms?: number | null;
+  last_outcome?: "EXECUTED" | "CACHE_HIT" | "SKIPPED_NO_DATA" | "FAILED" | "NOT_EXECUTED";
+  last_invocation_id?: string | null;
+  last_instrument_id?: string | null;
 }
 
 export interface EngineAssetCoverageSummary {
@@ -43,6 +50,10 @@ export interface EngineAssetCoverageSummary {
 export interface EngineReport {
   generated_at: string;
   engine_count: number;
+  registered_engines_count?: number;
+  executed_engines_count?: number;
+  unexecuted_engines_count?: number;
+  failed_engines_count?: number;
   counts: Record<EngineStatus, number>;
   execution_counts?: Record<EngineExecutionState, number> & {
     core_total?: number;
@@ -88,6 +99,7 @@ export interface ResearchConfig {
   storage_policy?: StoragePolicyConfig;
   nifty500_universe_file?: string | null;
   mcx_contracts_file?: string | null;
+  mcx_holidays_file?: string | null;
 }
 
 export interface RawRow {
@@ -393,6 +405,11 @@ export interface CompiledDecision {
   instrument: string | null;
   selected_asset?: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | "COMMODITY";
   selected_instrument?: string | null;
+  spot_instrument?: string | null;
+  futures_instrument?: string | null;
+  futures_expiry?: string | null;
+  futures_contract_status?: "VALID" | "EXPIRED" | "UNAVAILABLE";
+  selection_reason?: string;
   source_label: string;
   confidence_score: number;
   confirmed_pillars: number;
@@ -1443,6 +1460,11 @@ export interface AdaptiveScenarioEvaluation {
     groups_applicable: number;
     groups_passed: number;
     groups_contradicted: number;
+    missing_groups_count?: number;
+    missing_groups?: string[];
+    contradicted_groups?: string[];
+    not_applicable_groups?: string[];
+    no_trade_reason?: string | null;
     mandatory_met: boolean;
     p6_integrity_passed: boolean;
     passed: boolean;
@@ -1842,9 +1864,11 @@ export interface DailyVsIntradayContext {
   daily_source_asset?: "SPOT" | "FUTURES" | "UNKNOWN";
   daily_instrument?: string | null;
   daily_last_bar_time?: string | null;
+  daily_completed_bar_time?: string | null;
   intraday_source_asset?: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | "COMMODITY" | "UNKNOWN";
   intraday_instrument?: string | null;
   intraday_last_bar_time?: string | null;
+  intraday_skew_seconds?: number | null;
   missing_data_reasons?: string[];
   htf_context: Record<"15m" | "30m" | "1h" | "4h" | "1D" | "1W", {
     trend: "BULLISH" | "BEARISH" | "NEUTRAL" | "UNAVAILABLE";
@@ -1967,18 +1991,38 @@ export interface Nifty500SectorBreadth {
   weight_source: "OFFICIAL" | "PROXY" | "UNKNOWN";
 }
 
+export interface Nifty500UniverseValidation {
+  official_source_verified: boolean;
+  duplicate_symbols_count: number;
+  duplicate_symbols: string[];
+  invalid_weights_count: number;
+  total_weight_sum: number | null;
+  weight_sum_valid: boolean;
+  stale_constituent_file: boolean;
+  source_timestamp: string | null;
+  imported_at: string | null;
+  effective_date: string | null;
+  checksum_sha256: string | null;
+  warnings: string[];
+}
+
 export interface Nifty500UniverseBreadthReport {
   generated_at: string;
   index_id: string;
   universe_version: string;
   source: string;
+  weight_source: "OFFICIAL" | "PROXY" | "MIXED" | "UNKNOWN";
+  weighted_breadth_label: string;
   weight_disclosure: string;
+  configured_members: number;
   total_members: number;
   active_members: number;
   resolved_tokens: number;
   missing_tokens: number;
   live_fresh_count: number;
   historical_count: number;
+  stale_count: number;
+  evaluated_count: number;
   unknown_count: number;
   advances: number;
   declines: number;
@@ -1996,6 +2040,7 @@ export interface Nifty500UniverseBreadthReport {
   new_lows: number;
   sectors: Nifty500SectorBreadth[];
   subscription_coverage: SubscriptionCoverageSummary;
+  validation?: Nifty500UniverseValidation;
 }
 
 export interface SubscriptionCoverageSummary {
@@ -2018,6 +2063,46 @@ export interface SubscriptionCoverageSummary {
 
 // ===== Phase 4: MCX Commodity Market Integration =====
 export type McxCommodityCategory = "BULLION" | "ENERGY" | "BASE_METALS" | "OTHER";
+
+export type McxSessionPhase =
+  | "PRE_OPEN"
+  | "MORNING_IST"
+  | "US_OVERLAP_IST"
+  | "LATE_EVENING_IST"
+  | "SPECIAL_SESSION"
+  | "HOLIDAY"
+  | "CLOSED"
+  | "UNKNOWN";
+
+export type McxCalendarStatus = "CONFIGURED" | "STALE" | "MISSING" | "INVALID";
+export type McxContractStatus = "ACTIVE" | "EXPIRED" | "UNRESOLVED" | "STALE_MASTER" | "UNKNOWN";
+
+export interface McxCalendarHoliday {
+  date: string;
+  name?: string;
+  morning_closed?: boolean;
+  evening_closed?: boolean;
+  full_day?: boolean;
+}
+
+export interface McxSpecialSession {
+  date: string;
+  name?: string;
+  open: string;
+  close: string;
+}
+
+export interface McxCalendarEvaluation {
+  session_phase: McxSessionPhase;
+  calendar_status: McxCalendarStatus;
+  calendar_source: string;
+  calendar_valid_from: string | null;
+  calendar_valid_until: string | null;
+  holiday_name: string | null;
+  special_session_name: string | null;
+  is_tradable_session: boolean;
+  note: string;
+}
 
 export interface McxContractMeta {
   exchange: "MCX";
@@ -2050,7 +2135,15 @@ export interface McxCommodityAnalyticsSnapshot {
   tick_size: number;
   price_unit: string;
   trading_session: string;
-  session_phase: "MORNING_IST" | "US_OVERLAP_IST" | "LATE_EVENING_IST" | "CLOSED";
+  session_phase: McxSessionPhase;
+  calendar_status: McxCalendarStatus;
+  calendar_source: string;
+  holiday_name: string | null;
+  special_session_name: string | null;
+  contract_status: McxContractStatus;
+  is_expired: boolean;
+  is_tradable_contract: boolean;
+  contract_master_stale: boolean;
   ltp: number | null;
   open: number | null;
   high: number | null;
@@ -2098,8 +2191,17 @@ export interface McxMarketReport {
   generated_at: string;
   exchange: "MCX";
   separate_coverage_note: string;
+  session_phase: McxSessionPhase;
+  calendar_status: McxCalendarStatus;
+  calendar_source: string;
+  holiday_name: string | null;
+  special_session_name: string | null;
+  calendar_note: string;
   total_contracts: number;
   resolved_tokens: number;
+  active_contracts_count: number;
+  expired_contracts_count: number;
+  unresolved_contracts_count: number;
   live_fresh_count: number;
   historical_count: number;
   unknown_count: number;
@@ -2143,6 +2245,8 @@ export interface WsLifecycleSnapshot {
   last_rest_snapshot_at: string | null;
   reason: string;
   updated_at: string;
+  reconnect_attempts: number;
+  resubscribe_count: number;
   transitions_count: number;
   recent_transitions: WsLifecycleTransition[];
 }
@@ -2214,6 +2318,10 @@ export interface EngineExecutionLedgerRecord {
   output_event_ids?: string[];
   start_time?: string;
   end_time?: string;
+  duration_ms?: number | null;
+  cache_hit?: boolean;
+  retry_count?: number;
+  executed?: boolean;
   dependency_status?: string;
   configuration_version?: string;
   code_version?: string;

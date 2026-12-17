@@ -3,7 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { db } from "../src/db.js";
+import { DatabaseSync } from "node:sqlite";
+import { db, ResearchDatabase } from "../src/db.js";
 import {
   checkNodeVersion,
   checkStoragePermissions,
@@ -124,3 +125,132 @@ test("Phase 15: Ops helper enforces Node >=22, non-destructive .env, 5MB log rot
   assert.equal(status.ram_within_4gb_target, true);
   assert.equal(status.lockfile_present, true);
 });
+
+test("Phase 8: Fresh SQLite initialization, legacy schema upgrade, and null/UNKNOWN round-trip preservation", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bnf-phase8-db-"));
+  try {
+    // 1. Brand-new empty DB initialization
+    const freshPath = path.join(tmpDir, "fresh.sqlite");
+    const freshDb = new ResearchDatabase(freshPath);
+    try {
+      assert.equal(freshDb.integrityCheck().ok, true);
+      assert.equal(freshDb.getLastError(), null);
+      const migrations = freshDb.listSchemaMigrations();
+      assert.ok(migrations.some((m) => m.migration_id === "2026-12-17-001-universe-mcx"));
+      assert.ok(migrations.some((m) => m.migration_id === "2026-12-17-002-raw-timestamps"));
+      assert.ok(migrations.some((m) => m.migration_id === "2026-12-17-003-engine-ledger-provenance"));
+      assert.ok(migrations.some((m) => m.migration_id === "2026-12-17-004-purge-unexecuted-engine-ledger"));
+
+      // Verify null / UNKNOWN roundtrip preservation
+      freshDb.insertRawEvents([
+        {
+          event_id: "raw_null_test_1",
+          asset_class: "SPOT",
+          instrument: "BANKNIFTY-SPOT",
+          timestamp: "2026-12-17T09:15:00.000Z",
+          open: 52000,
+          high: 52010,
+          low: 51990,
+          close: 52005,
+          volume: null,
+          oi: null,
+          bid: null,
+          ask: null,
+          quality: "UNKNOWN",
+          source: "TEST_ROUNDTRIP",
+        },
+      ]);
+      const loadedRaw = freshDb.loadRecentRawEvents(10);
+      assert.equal(loadedRaw.length, 1);
+      assert.equal(loadedRaw[0].volume, null, "Null volume must stay null on round-trip");
+      assert.equal(loadedRaw[0].oi, null, "Null OI must stay null on round-trip");
+      assert.equal(loadedRaw[0].quality, "UNKNOWN", "UNKNOWN quality must stay UNKNOWN on round-trip");
+
+      freshDb.saveSectorIndexWeights([
+        {
+          sector: "TEST_UNKNOWN_SECTOR",
+          index_id: "NIFTY_500",
+          member_count: 5,
+          total_weight: null,
+          weight_source: "UNKNOWN",
+          updated_at: "2026-12-17T09:15:00.000Z",
+        },
+      ]);
+      const loadedWeights = freshDb.loadSectorIndexWeights();
+      assert.equal(loadedWeights[0].total_weight, null);
+      assert.equal(loadedWeights[0].weight_source, "UNKNOWN");
+    } finally {
+      freshDb.close();
+    }
+
+    // 2. Legacy pre-migration schema DB upgrade (preserves real rows, purges legacy 0/0 fake rows)
+    const legacyPath = path.join(tmpDir, "legacy.sqlite");
+    const rawConn = new DatabaseSync(legacyPath);
+    rawConn.exec(`
+      CREATE TABLE raw_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        asset_class TEXT NOT NULL,
+        instrument TEXT NOT NULL,
+        timestamp TEXT NOT NULL,
+        receive_time TEXT,
+        open REAL, high REAL, low REAL, close REAL NOT NULL,
+        volume REAL, oi REAL, bid REAL, ask REAL,
+        bid_size REAL, ask_size REAL, trade_price REAL, trade_size REAL,
+        source TEXT, evidence TEXT,
+        UNIQUE(asset_class, instrument, timestamp)
+      );
+      CREATE TABLE active_signals (
+        signal_id TEXT PRIMARY KEY,
+        instrument TEXT NOT NULL,
+        direction TEXT NOT NULL,
+        signal_time TEXT NOT NULL,
+        entry REAL NOT NULL,
+        stop_loss REAL NOT NULL,
+        targets_json TEXT NOT NULL,
+        zone TEXT, depth_status TEXT,
+        state TEXT NOT NULL
+      );
+      CREATE TABLE engine_execution_ledger (
+        ledger_id TEXT PRIMARY KEY,
+        recorded_at TEXT NOT NULL,
+        engine_id TEXT NOT NULL,
+        asset_universe TEXT NOT NULL,
+        execution_state TEXT NOT NULL,
+        execution_count INTEGER NOT NULL,
+        failure_count INTEGER NOT NULL,
+        error_or_blocker TEXT
+      );
+      INSERT INTO raw_events (asset_class, instrument, timestamp, close) VALUES ('SPOT', 'NIFTY-SPOT', '2026-12-16T09:15:00.000Z', 24000);
+      INSERT INTO active_signals (signal_id, instrument, direction, signal_time, entry, stop_loss, targets_json, state)
+        VALUES ('SIG_LEGACY_1', 'BANKNIFTY-FUT', 'BULLISH', '2026-12-16T09:20:00.000Z', 52000, 51900, '[52100]', 'ACTIVE');
+      INSERT INTO engine_execution_ledger VALUES ('FAKE_0_0', '2026-12-16T09:00:00.000Z', 'E04', 'INDEX', 'IMPLEMENTED', 0, 0, '');
+      INSERT INTO engine_execution_ledger VALUES ('REAL_3_0', '2026-12-16T09:15:00.000Z', 'E01', 'INDEX', 'IMPLEMENTED', 3, 0, '');
+    `);
+    rawConn.close();
+
+    const upgradedDb = new ResearchDatabase(legacyPath);
+    try {
+      assert.equal(upgradedDb.integrityCheck().ok, true);
+      assert.equal(upgradedDb.getLastError(), null);
+      assert.equal(upgradedDb.loadRecentRawEvents(10).length, 1);
+      assert.equal(upgradedDb.loadActiveSignals().length, 1);
+      const ledger = upgradedDb.loadEngineExecutionLedger(50);
+      assert.equal(ledger.some((r) => r.ledger_id === "FAKE_0_0"), false, "Legacy 0/0 fake row must be purged by migration 004");
+      assert.equal(ledger.some((r) => r.ledger_id === "REAL_3_0"), true, "Real legacy engine execution row must survive migration");
+    } finally {
+      upgradedDb.close();
+    }
+
+    // Re-open idempotently
+    const reopenedDb = new ResearchDatabase(legacyPath);
+    try {
+      assert.equal(reopenedDb.integrityCheck().ok, true);
+      assert.equal(reopenedDb.listSchemaMigrations().length, 4);
+    } finally {
+      reopenedDb.close();
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+

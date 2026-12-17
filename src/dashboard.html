@@ -2992,11 +2992,12 @@
         const tp = dec.trade_plan || {};
         const sctx = dec.scenario_context || {};
         const adec = dec.adaptive_decision || null;
+        const ep = adec?.evidence_policy || null;
         const ps = adec?.primary_signal || null;
         const regObj = adec?.market_regime || an.market_regime || null;
         const scSpot = an.scoped_contracts?.spot;
         const scFut = an.scoped_contracts?.futures;
-        $("cmd-mode").textContent = `${dec.execution_mode} · SPOT:${scSpot?.overall_status || "--"} / FUT:${scFut?.overall_status || "--"}`;
+        $("cmd-mode").textContent = `${dec.execution_mode} · Asset:${safeStatus(dec.selected_asset)} (${dec.instrument || "--"}) · ${dec.selection_reason || "EXPLICIT"} · SPOT:${scSpot?.overall_status || "UNKNOWN"} / FUT:${scFut?.overall_status || "UNKNOWN"}`;
 
         if (ps && ps.entry_reference_price != null) {
           const tLevels = Array.isArray(ps.target_reference_levels_if_supported)
@@ -3014,8 +3015,11 @@
           ? `${adec.overall_status} · Profile: ${adec.threshold_profile?.profile_id || "DEFAULT"} (${adec.threshold_profile?.calibration_source || "DEFAULT"})`
           : (sctx.summary || "Evaluated against SQLite calibrated scenarios");
 
+        const epSummary = ep
+          ? `Policy ${ep.groups_passed}/${ep.required_threshold} req (App:${ep.groups_applicable} · Miss:${ep.groups_missing} · Contra:${ep.groups_contradicted})`
+          : "";
         $("cmd-pillars-score").textContent = adec
-          ? `${dec.confirmed_pillars}/${dec.total_pillars} · Engine v${adec.engine_version || "--"} / cfg v${adec.configuration_version || "--"}`
+          ? `${dec.confirmed_pillars}/${dec.total_pillars}${epSummary ? ` · ${epSummary}` : ""} · Engine v${adec.engine_version || "--"}`
           : `${dec.confirmed_pillars}/${dec.total_pillars} · Score ${dec.confidence_score}%`;
         const modList = adec?.evidence_modules || [];
         $("cmd-pillars-list").innerHTML = modList.length
@@ -3571,7 +3575,8 @@
         const futOk = fr.futures_source && fr.futures_source !== "UNAVAILABLE";
         const optOk = (an.options?.chain || []).length > 0;
         const wsState = safeStatus(streamObj.ws_lifecycle_state || conn.ws_lifecycle_state, "DISCONNECTED");
-        $("so-feeds-strip").innerHTML = `<span class="${spotOk ? "tag-bull" : "tag-warn"}">Spot ${spotOk ? "✓" : "--"}</span> · <span class="${futOk ? "tag-bull" : "tag-warn"}">Futures ${futOk ? "✓" : "--"}</span> · <span class="${optOk ? "tag-bull" : "tag-warn"}">Options ${optOk ? "✓" : "--"}</span> · <span class="${wsState === "LIVE_CONFIRMED" ? "tag-bull" : "tag-info"}">WS:${esc(wsState)}</span> · <span class="tag-info">${fmtInt(ticksCount)} ticks</span>`;
+        const wsDetailObj = streamObj.ws_lifecycle_detail || conn.ws_lifecycle_detail || {};
+        $("so-feeds-strip").innerHTML = `<span class="${spotOk ? "tag-bull" : "tag-warn"}">Spot ${spotOk ? "✓" : "--"}</span> · <span class="${futOk ? "tag-bull" : "tag-warn"}">Futures ${futOk ? "✓" : "--"}</span> · <span class="${optOk ? "tag-bull" : "tag-warn"}">Options ${optOk ? "✓" : "--"}</span> · <span class="${wsState === "LIVE_CONFIRMED" ? "tag-bull" : "tag-warn"}">WS:${esc(wsState)}</span>${wsDetailObj.last_rest_snapshot_at ? ` · <span class="tag-muted">REST:${esc(fmtTime(wsDetailObj.last_rest_snapshot_at))}</span>` : ""} · <span class="tag-info">${fmtInt(ticksCount)} ticks</span>`;
         const qEl = $("so-quality");
         qEl.textContent = qg.overall_state || "UNKNOWN";
         qEl.className = `mono ${biasClass(qg.overall_state)}`;
@@ -3607,7 +3612,8 @@
         $("so-nifty-ltp").textContent = fmtNum(ntyLtp);
         $("so-nifty-chg").textContent = ntyDiff != null ? `${ntyDiff >= 0 ? "▲ +" : "▼ "}${fmtNum(ntyDiff)} (${ntyPct >= 0 ? "+" : ""}${fmtNum(ntyPct)}%)` : "--";
         $("so-nifty-chg").className = `mono ${ntyDiff != null ? (ntyDiff >= 0 ? "tag-bull" : "tag-bear") : "tag-muted"}`;
-        $("so-nifty-src").textContent = `${isLiveNow ? "LIVE WS/REST" : "HISTORICAL"} · ${ntyQ?.source || fr.spot_source || "SPOT"}`;
+        const ntySrcTag = ntyQ?.source === "ANGEL_ONE_SMARTAPI_WEBSOCKET" ? "LIVE WS" : ntyQ?.source === "ANGEL_ONE_SMARTAPI_FULL" ? "REST POLL" : ntyLtp != null ? "HISTORICAL" : "UNAVAILABLE";
+        $("so-nifty-src").textContent = `${ntySrcTag} · ${ntyQ?.source || fr.spot_source || "UNKNOWN"}`;
         const ntySparkPts = getSeriesTail("NIFTY-SPOT").length >= 4 ? getSeriesTail("NIFTY-SPOT") : ntyBars.slice(-30).map((b) => b.close);
         $("so-nifty-spark").innerHTML = buildSparkSvg(ntySparkPts, (ntyDiff ?? 0) >= 0);
 
@@ -3621,21 +3627,24 @@
         $("so-bnf-ltp").textContent = fmtNum(bnfLtp);
         $("so-bnf-chg").textContent = bnfDiff != null ? `${bnfDiff >= 0 ? "▲ +" : "▼ "}${fmtNum(bnfDiff)} (${bnfPct >= 0 ? "+" : ""}${fmtNum(bnfPct)}%)` : "--";
         $("so-bnf-chg").className = `mono ${bnfDiff != null ? (bnfDiff >= 0 ? "tag-bull" : "tag-bear") : "tag-muted"}`;
-        $("so-bnf-src").textContent = `${isLiveNow ? "LIVE WS/REST" : "HISTORICAL"} · ${bnfQ?.source || fr.spot_source || "SPOT"}`;
+        const bnfSrcTag = bnfQ?.source === "ANGEL_ONE_SMARTAPI_WEBSOCKET" ? "LIVE WS" : bnfQ?.source === "ANGEL_ONE_SMARTAPI_FULL" ? "REST POLL" : bnfLtp != null ? "HISTORICAL" : "UNAVAILABLE";
+        $("so-bnf-src").textContent = `${bnfSrcTag} · ${bnfQ?.source || fr.spot_source || "UNKNOWN"}`;
         const bnfSparkPts = getSeriesTail("BANKNIFTY-SPOT").length >= 4 ? getSeriesTail("BANKNIFTY-SPOT") : bnfBars.slice(-30).map((b) => b.close);
         $("so-bnf-spark").innerHTML = buildSparkSvg(bnfSparkPts, (bnfDiff ?? 0) >= 0);
 
         // Active Underlying Futures Card
         const futMeta = an.basis_context?.futures_instrument || `${state.underlying}-FUT`;
-        $("so-fut-title").textContent = futMeta;
+        const futExp = an.basis_context?.futures_expiry ? ` (Exp ${an.basis_context.futures_expiry})` : "";
+        $("so-fut-title").textContent = `${futMeta}${futExp}`;
         const futLtp = an.futures_ltp;
         const futChgPts = an.basis_context?.basis;
         const futOi = an.futures_flow?.oi ?? an.futures_flow?.latest_oi;
         const futDeltaOi = an.futures_flow?.oi_delta ?? an.futures_flow?.delta_oi;
         $("so-fut-ltp").textContent = fmtNum(futLtp);
-        $("so-fut-chg").textContent = `${an.futures_flow?.oi_regime || "NEUTRAL"} · ${isLiveNow ? "LIVE STREAM" : "HISTORICAL"}`;
+        const futFreshTag = safeStatus(fr.futures_freshness || (isLiveNow ? "LIVE_FRESH" : "HISTORICAL"));
+        $("so-fut-chg").textContent = `${an.futures_flow?.oi_regime || "UNKNOWN"} · ${futFreshTag}`;
         $("so-fut-chg").className = `mono ${biasClass(an.futures_flow?.oi_regime)}`;
-        $("so-fut-basis-oi").textContent = `Basis: ${futChgPts != null ? (futChgPts >= 0 ? "+" : "") + fmtNum(futChgPts) : "--"} · OI: ${fmtInt(futOi)} (${futDeltaOi != null ? (futDeltaOi >= 0 ? "+" : "") + fmtInt(futDeltaOi) : "--"})`;
+        $("so-fut-basis-oi").textContent = `Basis: ${futChgPts != null ? (futChgPts >= 0 ? "+" : "") + fmtNum(futChgPts) : "UNKNOWN"} · OI: ${fmtInt(futOi)} (${futDeltaOi != null ? (futDeltaOi >= 0 ? "+" : "") + fmtInt(futDeltaOi) : "--"})`;
         const futSparkPts = getSeriesTail(`${state.underlying}-FUT`).length >= 4 ? getSeriesTail(`${state.underlying}-FUT`) : (state.soCandles || []).slice(-30).map((b) => b.close);
         $("so-fut-spark").innerHTML = buildSparkSvg(futSparkPts, (an.futures_flow?.price_change_pct ?? 0) >= 0);
 
@@ -4481,7 +4490,11 @@
 
         const ad = sc.adaptive_decision || state.decision?.adaptive_decision || null;
         if (ad) {
-          $("ev-modules-version").textContent = `Engine v${ad.engine_version} · Config v${ad.configuration_version} · Regime ${ad.market_regime?.primary_regime || "--"}`;
+          const epEv = ad.evidence_policy || {};
+          const epText = epEv.required_threshold != null
+            ? ` · Policy ${epEv.groups_passed ?? 0}/${epEv.required_threshold} req (App:${epEv.groups_applicable ?? "--"}, Miss:${epEv.groups_missing ?? 0}, Contra:${epEv.groups_contradicted ?? 0})`
+            : "";
+          $("ev-modules-version").textContent = `Engine v${ad.engine_version} · Config v${ad.configuration_version} · Regime ${ad.market_regime?.primary_regime || "--"}${epText}`;
           $("ev-p1p6-body").innerHTML = (ad.evidence_modules || []).map((m) => `
             <tr>
               <td><strong>${esc(m.id)}</strong> · ${esc(m.name)}</td>
@@ -4652,9 +4665,10 @@
         const conn = state.connection || {};
         const tgRecs = (ledger?.records || []).length;
         const wsLife = safeStatus(strm?.ws_lifecycle_state || hlth?.ws_lifecycle_state || conn.ws_lifecycle_state, "DISCONNECTED");
+        const wsSnap = strm?.ws_lifecycle_detail || conn.ws_lifecycle_detail || {};
         const intRows = [
           ["Angel One SmartAPI Auth / REST", conn.credentials_configured ? (conn.session_active ? "CONNECTED" : "CREDS_SAVED") : "NOT_CONFIGURED", conn.message || "Read-only historical/quote/greeks auth only (no order APIs)"],
-          ["SmartAPI WebSocket Stream", wsLife, `Legacy:${safeStatus(strm?.state || conn.state, "DISCONNECTED")} · Received ${fmtInt(tickTelem?.received_packets ?? strm?.received ?? 0)} · Accepted ${fmtInt(tickTelem?.accepted_ticks ?? 0)} · Persisted ${fmtInt(tickTelem?.persisted_raw_ticks ?? 0)}`],
+          ["SmartAPI WebSocket Stream", wsLife, `Legacy:${safeStatus(strm?.state || conn.state, "DISCONNECTED")} · Reconn:${fmtInt(wsSnap.reconnect_attempts ?? 0)} · Resub:${fmtInt(wsSnap.resubscribe_count ?? 0)} · REST:${fmtTime(wsSnap.last_rest_snapshot_at)} · Rx ${fmtInt(tickTelem?.received_packets ?? strm?.received ?? 0)} / Acc ${fmtInt(tickTelem?.accepted_ticks ?? 0)}`],
           ["SQLite WAL Persistence", hlth?.database_connected && res.sqlite_integrity?.ok === true ? "HEALTHY" : "CHECK", `Candles/Logs persisted locally · ${wm.disk_used_mb ?? "--"} MB`],
           ["Telegram Research Alerts", ledger?.paused ? "PAUSED" : conn.telegram_configured ? "READY" : "NOT_CONFIGURED", `Ledger records: ${tgRecs} (Research snapshot alerts only)`],
           ["Adaptive Multi-Scenario Engine", adec ? "ACTIVE" : "UNKNOWN", adec ? `v${adec.engine_version} · Regime: ${safeStatus(adec.market_regime?.primary_regime)} · ${safeStatus(adec.overall_status)}` : "Phases 1–11"],
@@ -4734,21 +4748,24 @@
         $("ops-quality-state").textContent = `Quality Gate: ${safeStatus(qual.quality_gate?.overall_state)}${degReasons}`;
         const allEngines = eng.engines || [];
         const coreEng = allEngines.filter((e) => e.id < "E27"), propEng = allEngines.filter((e) => e.id >= "E27");
+        const regCount = eng.registered_engines_count ?? allEngines.length;
+        const execCount = eng.executed_engines_count ?? allEngines.filter((e) => e.executed).length;
+        const unexecCount = eng.unexecuted_engines_count ?? Math.max(0, regCount - execCount);
+        const failCount = eng.failed_engines_count ?? allEngines.filter((e) => e.status === "FAILED").length;
         const rCount = allEngines.filter((e) => e.status === "PASS").length;
         const pCount = allEngines.filter((e) => e.status === "PARTIAL").length;
-        const nCount = allEngines.length - rCount - pCount;
         $("ops-engines-summary").innerHTML = `
-          <div class="metric-cell"><span class="metric-label">Registered</span><span class="metric-val">${allEngines.length}</span><span class="metric-sub">E00–E36</span></div>
-          <div class="metric-cell"><span class="metric-label">PASS</span><span class="metric-val tag-bull">${rCount}</span></div>
-          <div class="metric-cell"><span class="metric-label">PARTIAL</span><span class="metric-val tag-warn">${pCount}</span></div>
-          <div class="metric-cell"><span class="metric-label">INACTIVE</span><span class="metric-val tag-muted">${nCount}</span></div>
+          <div class="metric-cell"><span class="metric-label">Registered / Executed</span><span class="metric-val">${fmtInt(regCount)} / ${fmtInt(execCount)}</span><span class="metric-sub">Unexecuted: ${fmtInt(unexecCount)}</span></div>
+          <div class="metric-cell"><span class="metric-label">PASS</span><span class="metric-val tag-bull">${fmtInt(rCount)}</span><span class="metric-sub">Real executed PASS</span></div>
+          <div class="metric-cell"><span class="metric-label">PARTIAL</span><span class="metric-val tag-warn">${fmtInt(pCount)}</span><span class="metric-sub">Pending / Partial deps</span></div>
+          <div class="metric-cell"><span class="metric-label">FAILED / UNEXEC</span><span class="metric-val ${failCount > 0 ? "tag-bear" : "tag-muted"}">${fmtInt(failCount)} / ${fmtInt(unexecCount)}</span><span class="metric-sub">Never faked executed</span></div>
         `;
         $("ops-engines-breakdown").innerHTML = `
-          <div style="display:flex; justify-content:space-between; font-size:12px;"><strong>Core Engines (E00–E26)</strong><span class="mono">${coreEng.filter((e) => e.status === "PASS").length}/${coreEng.length} IMPLEMENTED</span></div>
-          <div style="display:flex; justify-content:space-between; font-size:12px;"><strong>Implemented Extensions (E27–E36)</strong><span class="mono">${propEng.filter((e) => e.status === "PASS").length}/${propEng.length} IMPLEMENTED</span></div>
+          <div style="display:flex; justify-content:space-between; font-size:12px;"><strong>Core Engines (E00–E26)</strong><span class="mono">${coreEng.filter((e) => e.executed).length}/${coreEng.length} EXECUTED · ${coreEng.filter((e) => e.status === "PASS").length} PASS</span></div>
+          <div style="display:flex; justify-content:space-between; font-size:12px;"><strong>Implemented Extensions (E27–E36)</strong><span class="mono">${propEng.filter((e) => e.executed).length}/${propEng.length} EXECUTED · ${propEng.filter((e) => e.status === "PASS").length} PASS</span></div>
         `;
         $("health-engines-body").innerHTML = allEngines.map((e) => `
-          <tr><td class="mono"><strong>${esc(e.id)}</strong></td><td>${esc(e.engine)}</td><td class="tag-muted">${e.id < "E27" ? "CORE" : "EXTENSION"}</td><td class="${biasClass(e.status)}">${esc(safeStatus(e.execution_state || e.status))}</td><td class="mono" style="font-size:10.5px;">${fmtInt(e.execution_count ?? 0)} / ${fmtInt(e.failure_count ?? 0)}</td><td class="mono" style="font-size:10.5px;">${esc(safeStatus(e.input_freshness))}</td><td style="font-size:11px; color:var(--text-secondary);">${esc(e.error_or_blocker || e.detail)}</td></tr>
+          <tr><td class="mono"><strong>${esc(e.id)}</strong></td><td>${esc(e.engine)}<div style="font-size:10px; color:var(--text-muted);">${e.executed ? `Executed (${esc(e.last_outcome || "EXECUTED")}) · Last OK: ${esc(fmtTime(e.last_successful_execution))}` : "UNEXECUTED IN SESSION"}</div></td><td class="tag-muted">${e.id < "E27" ? "CORE" : "EXTENSION"}</td><td class="${biasClass(e.status)}">${esc(safeStatus(e.status))} <span class="tag-muted" style="font-size:10px;">(${esc(safeStatus(e.execution_state))})</span></td><td class="mono" style="font-size:10.5px;">${fmtInt(e.execution_count ?? 0)} / ${fmtInt(e.failure_count ?? 0)}${e.cache_hits ? ` (c:${fmtInt(e.cache_hits)})` : ""}</td><td class="mono" style="font-size:10.5px;">${esc(safeStatus(e.input_freshness))}</td><td style="font-size:11px; color:var(--text-secondary);">${esc(e.error_or_blocker || e.detail)}</td></tr>
         `).join("");
         $("ops-logs-list").innerHTML = (logs.logs || []).slice(-35).reverse().map((l) => `
           <div style="padding:4px 0; border-bottom:1px solid var(--border);">[${esc(fmtTime(l.timestamp))}] ${esc(l.level)} ${esc(l.component)}: ${esc(l.message)}</div>
@@ -4762,18 +4779,25 @@
         const batch = state.nifty500BatchStatus || {};
         const sub = cov.subscription || {};
         const members = u.members || cov.members || [];
-        $("n500-version-badge").textContent = `${u.version || "--"} · ${u.source || "BUNDLED"}`;
-        const wSrc = u.weight_source || members[0]?.weight_source || "PROXY";
-        $("n500-weight-text").textContent = u.weight_disclosure || "Constituent weights use PROXY tiering until official NSE weight file is imported.";
+        const uVal = u.validation || {};
+        $("n500-version-badge").textContent = `${u.universe_version || u.version || "--"} · ${u.universe_source || u.source || "BUNDLED"}`;
+        const wSrc = u.weight_source || members[0]?.weight_source || "UNKNOWN";
+        const warnList = Array.isArray(uVal.warnings) ? uVal.warnings : (Array.isArray(u.validation_warnings) ? u.validation_warnings : []);
+        const warnCount = warnList.length;
+        const offCnt = uVal.official_weight_count ?? u.official_weight_count ?? 0;
+        const prxCnt = uVal.proxy_weight_count ?? u.proxy_weight_count ?? 0;
+        const unkCnt = uVal.unknown_weight_count ?? u.unknown_weight_count ?? 0;
+        const wCounts = `Official: ${fmtInt(offCnt)} · Proxy: ${fmtInt(prxCnt)} · Unknown: ${fmtInt(unkCnt)}`;
+        $("n500-weight-text").textContent = `${u.weight_disclosure || "Constituent weights require explicit OFFICIAL NSE weight import or PROXY tiering."} (${wCounts}${warnCount ? ` · ${warnCount} warning(s)` : ""})`;
         $("n500-weight-tag").textContent = wSrc;
-        $("n500-weight-tag").className = `ev-tag ev-${wSrc === "OFFICIAL" ? "OBSERVED" : "PROXY"}`;
+        $("n500-weight-tag").className = `ev-tag ev-${wSrc === "OFFICIAL" ? "OBSERVED" : wSrc === "PROXY" ? "PROXY" : "UNKNOWN"}`;
         $("n500-summary-strip").innerHTML = `
-          <div class="metric-cell"><span class="metric-label">Total Members</span><span class="metric-val">${fmtInt(u.total_count ?? members.length)}</span><span class="metric-sub">Batch Eval: ${fmtInt(batch.evaluated_count || 0)}/${fmtInt(batch.total_universe || 500)} (${fmtNum(batch.coverage_pct || 0, 1)}%)</span></div>
+          <div class="metric-cell"><span class="metric-label">Total Members</span><span class="metric-val">${fmtInt(u.total_members ?? u.total_count ?? members.length)}</span><span class="metric-sub">Batch Eval: ${fmtInt(batch.evaluated_count || 0)}/${fmtInt(batch.total_universe || 500)} (${fmtNum(batch.coverage_pct || 0, 1)}%)</span></div>
           <div class="metric-cell"><span class="metric-label">Live Fresh Quotes</span><span class="metric-val tag-bull">${fmtInt(cov.live_fresh_count || 0)}</span><span class="metric-sub">Stale: ${fmtInt(cov.live_stale_count || 0)}</span></div>
           <div class="metric-cell"><span class="metric-label">Historical Coverage</span><span class="metric-val tag-info">${fmtInt(cov.historical_only_count || 0)}</span><span class="metric-sub">Actionable: ${fmtInt(batch.actionable_count || 0)} · Cursor: ${fmtInt(batch.next_cursor || 0)}</span></div>
           <div class="metric-cell"><span class="metric-label">Unresolved / Unavailable</span><span class="metric-val tag-warn">${fmtInt(cov.unavailable_count || 0)}</span><span class="metric-sub">Missing tokens: ${fmtInt(sub.unresolved_tokens_count ?? 0)}</span></div>
         `;
-        $("n500-quota-bar").textContent = `Subscriptions — Tier 1 Core: ${sub.tier1_core_subscribed || 0} · Tier 2 Priority: ${sub.tier2_priority_subscribed || 0} · Tier 3 NIFTY500: ${sub.tier3_universe_subscribed || 0} (Total WS: ${sub.total_subscribed_tokens || 0}/950) · Depth Claimed: ${Boolean(sub.depth_entitlement_claimed)} · Queued Batch Evaluated: ${fmtInt(batch.evaluated_count || 0)}/${fmtInt(batch.total_universe || 500)}`;
+        $("n500-quota-bar").textContent = `Subscriptions — Tier 1 Core: ${sub.tier1_core_subscribed || 0} · Tier 2 Priority: ${sub.tier2_priority_subscribed || 0} · Tier 3 NIFTY500: ${sub.tier3_universe_subscribed || 0} (Total WS: ${sub.total_subscribed_tokens || 0}/950) · Depth Claimed: ${Boolean(sub.depth_entitlement_claimed)} · Batch Evaluated: ${fmtInt(batch.evaluated_count || 0)}/${fmtInt(batch.total_universe || 500)}${warnCount ? ` · Warnings: ${warnList.slice(0, 2).join("; ")}` : ""}`;
 
         const secSel = $("n500-sector-filter");
         const prevSec = secSel.value || "ALL";
@@ -4847,14 +4871,16 @@
       function renderCommoditiesWorkspace() {
         const rep = state.mcxMarket || {};
         const contracts = rep.contracts || [];
-        const firstPhase = contracts[0]?.session_phase || "UNKNOWN";
-        $("mcx-session-phase").textContent = `MCX IST SESSION: ${firstPhase}`;
-        $("mcx-session-phase").className = `ev-tag ${firstPhase === "CLOSED" ? "ev-UNKNOWN" : "ev-OBSERVED"}`;
+        const sessionPhase = rep.session_phase || contracts[0]?.session_phase || "UNKNOWN";
+        const calStatus = rep.calendar_status || "UNKNOWN";
+        const calSource = rep.calendar_source || "UNKNOWN";
+        $("mcx-session-phase").textContent = `MCX SESSION: ${sessionPhase} · CAL: ${calStatus} (${calSource})`;
+        $("mcx-session-phase").className = `ev-tag ${calStatus !== "CONFIGURED" || sessionPhase === "CLOSED" || sessionPhase === "HOLIDAY" || sessionPhase === "UNKNOWN" ? "ev-UNKNOWN" : "ev-OBSERVED"}`;
         $("mcx-summary-strip").innerHTML = `
-          <div class="metric-cell"><span class="metric-label">Configured Contracts</span><span class="metric-val">${fmtInt(rep.total_contracts ?? contracts.length)}</span><span class="metric-sub">Resolved Tokens: ${fmtInt(rep.resolved_tokens || 0)}</span></div>
+          <div class="metric-cell"><span class="metric-label">Configured Contracts</span><span class="metric-val">${fmtInt(rep.total_contracts ?? contracts.length)}</span><span class="metric-sub">Tokens: ${fmtInt(rep.resolved_tokens || 0)} · Expired: ${fmtInt(rep.expired_contracts_count || 0)}</span></div>
           <div class="metric-cell"><span class="metric-label">Live Fresh MCX</span><span class="metric-val tag-bull">${fmtInt(rep.live_fresh_count || 0)}</span><span class="metric-sub">100% isolated from NSE</span></div>
-          <div class="metric-cell"><span class="metric-label">Historical / Stale</span><span class="metric-val tag-info">${fmtInt(rep.historical_count || 0)}</span></div>
-          <div class="metric-cell"><span class="metric-label">Unavailable / Unknown</span><span class="metric-val tag-warn">${fmtInt(rep.unknown_count || 0)}</span><span class="metric-sub">Never fabricated</span></div>
+          <div class="metric-cell"><span class="metric-label">Historical / Stale</span><span class="metric-val tag-info">${fmtInt(rep.historical_count || 0)} / ${fmtInt(rep.stale_count || 0)}</span><span class="metric-sub">Cal: ${esc(calStatus)}</span></div>
+          <div class="metric-cell"><span class="metric-label">Unavailable / Unknown</span><span class="metric-val tag-warn">${fmtInt(rep.unknown_count || 0)}</span><span class="metric-sub">${esc(rep.calendar_reason || "Never fabricated")}</span></div>
         `;
         const cat = state.mcxCategoryFilter || "ALL";
         const filtered = contracts.filter((c) => cat === "ALL" || c.category === cat);
@@ -4862,7 +4888,7 @@
           <tr class="tr-click mcx-select-row" data-sym="${esc(c.base_commodity)}">
             <td><strong>${esc(c.instrument)}</strong><div style="font-size:10px; color:var(--text-muted);">${esc(c.base_commodity)} · ${esc(c.price_unit)}</div></td>
             <td class="tag-muted">${esc(c.category)}</td>
-            <td class="mono">${esc(c.expiry)} (${c.rollover_days_remaining != null ? `${c.rollover_days_remaining}d` : "--"})</td>
+            <td class="mono">${esc(c.expiry)} (${c.rollover_days_remaining != null ? `${c.rollover_days_remaining}d` : "--"}) <span class="${c.contract_status === "EXPIRED" ? "tag-bear" : c.contract_status === "EXPIRING_SOON" ? "tag-warn" : "tag-muted"}" style="font-size:10px;">${esc(safeStatus(c.contract_status, "ACTIVE"))}</span></td>
             <td class="num-cell mono">${fmtInt(c.lot_size)} / ${c.contract_multiplier}x / ${c.tick_size}</td>
             <td class="num-cell">${c.ltp != null ? fmtNum(c.ltp) : "UNKNOWN"}</td>
             <td class="num-cell mono">${fmtInt(c.oi)} (${c.oi_delta != null ? `${c.oi_delta > 0 ? "+" : ""}${fmtInt(c.oi_delta)}` : "--"})</td>
@@ -4877,7 +4903,8 @@
         if (sel) {
           $("mcx-detail-title").textContent = `${sel.instrument} · ${sel.category}`;
           $("mcx-detail-body").innerHTML = [
-            ["Session Hours", `${sel.trading_session} (Phase: ${sel.session_phase})`],
+            ["Session & Calendar", `${sel.trading_session} (Phase: ${safeStatus(sel.session_phase)} · Cal: ${safeStatus(sel.calendar_status)})`],
+            ["Contract Validity", `${safeStatus(sel.contract_status, "ACTIVE")} · Tradable: ${sel.is_tradable_contract === false ? "NO" : "YES"} · Session Open: ${sel.is_tradable_session ? "YES" : "NO"}`],
             ["Contract Specs", `Lot ${sel.lot_size} · Multiplier ${sel.contract_multiplier} · Tick ${sel.tick_size} · ${sel.price_unit}`],
             ["Structure & Zones", `${sel.structure_bias} · Swings ${sel.swings_count} · FVG ${sel.fvg_zones_count} · OB ${sel.ob_zones_count}`],
             ["Calendar Spread (Next-Near)", sel.calendar_spread_next != null ? fmtNum(sel.calendar_spread_next) : "UNKNOWN"],

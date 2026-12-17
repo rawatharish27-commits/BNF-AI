@@ -33,7 +33,7 @@ import {
   wsLifecycleMachine,
   type HistorySyncScope,
 } from "./src/smartapi.js";
-import { normalizeNifty500Member } from "./src/universe_master.js";
+import { validateAndNormalizeNifty500Members } from "./src/universe_master.js";
 import type {
   CalibrationCohort,
   CredentialsMap,
@@ -249,9 +249,12 @@ app.get("/candles", (req, res) => {
 });
 
 app.get("/engines", (_req, res) => {
-  if (store.engineReport) {
-    return res.json(store.engineReport);
-  }
+  store.noteEngineExecution("E24", true, {
+    instrument_id: "API_SERVER",
+    asset_class: "SYSTEM",
+    timeframe: "LIVE",
+    dependency_status: "EXPRESS_ACTIVE",
+  });
   return res.json(store.refreshStartupEngineReport() || buildEngineReport());
 });
 
@@ -364,8 +367,13 @@ app.get("/universe/nifty500", (req, res) => {
     generated_at: report.generated_at,
     universe_version: report.universe_version,
     universe_source: report.source,
+    weight_source: report.weight_source,
+    weighted_breadth_label: report.weighted_breadth_label,
     weight_disclosure: report.weight_disclosure,
+    validation: report.validation,
+    configured_members: report.configured_members,
     total_members: report.total_members,
+    active_members: report.active_members,
     filtered_count: filtered.length,
     sectors: report.sectors.map((s) => s.sector),
     members: filtered.slice(0, limit),
@@ -386,57 +394,49 @@ app.get("/universe/nifty500/coverage", (_req, res) => {
   res.json({
     generated_at: report.generated_at,
     universe_version: report.universe_version,
+    universe_source: report.source,
+    weight_source: report.weight_source,
+    configured_members: report.configured_members,
     total_members: report.total_members,
+    active_members: report.active_members,
     mapped_tokens_count: report.resolved_tokens,
     missing_tokens_count: report.missing_tokens,
     live_fresh_count: report.live_fresh_count,
     historical_synced_count: report.historical_count,
+    stale_count: report.stale_count,
+    evaluated_count: report.evaluated_count,
+    unknown_count: report.unknown_count,
+    validation: report.validation,
     subscription,
     missing_tokens_sample: missingTokens.slice(0, 60),
     sectors_summary: report.sectors,
   });
 });
 
-app.post("/universe/nifty500/import", (req, res) => {
+app.post("/universe/nifty500/import", express.json({ limit: "1mb" }), (req, res) => {
   if (!requireDashboardRequest(req, res)) return;
   const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
   if (!Array.isArray(body.members) || !body.members.length) {
     return res.status(400).json({ detail: "Expected non-empty members array in NIFTY 500 import payload." });
   }
-  const normalized: Nifty500MemberRecord[] = [];
-  const seen = new Set<string>();
-  for (let i = 0; i < body.members.length; i++) {
-    const raw = body.members[i];
-    if (!raw || typeof raw !== "object") continue;
-    const rec = raw as Record<string, unknown>;
-    const sym = String(rec.symbol || "").trim().toUpperCase();
-    if (!sym || seen.has(sym)) continue;
-    seen.add(sym);
-    normalized.push(
-      normalizeNifty500Member(
-        {
-          symbol: sym,
-          company_name: typeof rec.company_name === "string" ? rec.company_name : sym,
-          sector: typeof rec.sector === "string" ? rec.sector : "UNCLASSIFIED",
-          index_weight_pct: typeof rec.index_weight_pct === "number" ? rec.index_weight_pct : null,
-          weight_source: rec.weight_source === "OFFICIAL" ? "OFFICIAL" : "PROXY",
-          smartapi_token: typeof rec.smartapi_token === "string" ? rec.smartapi_token : null,
-          exchange: "NSE",
-          constituent_rank: typeof rec.constituent_rank === "number" ? rec.constituent_rank : i + 1,
-        },
-        i
-      )
-    );
-  }
-  if (!normalized.length) {
-    return res.status(400).json({ detail: "No valid symbols found in NIFTY 500 import payload." });
-  }
-  const result = store.importNifty500Universe(normalized, {
+  const rawList = body.members.filter((m): m is Record<string, unknown> => Boolean(m && typeof m === "object"));
+  const { members, validation } = validateAndNormalizeNifty500Members(rawList, {
     version: typeof body.version === "string" ? body.version : undefined,
     source: typeof body.source === "string" ? body.source : undefined,
+    source_timestamp: typeof body.source_timestamp === "string" ? body.source_timestamp : undefined,
+    official_verified: body.official_verified === true,
+  });
+  if (!members.length) {
+    return res.status(400).json({ detail: "No valid symbols found in NIFTY 500 import payload." });
+  }
+  const result = store.importNifty500Universe(members, {
+    version: typeof body.version === "string" ? body.version : undefined,
+    source: typeof body.source === "string" ? body.source : undefined,
+    source_timestamp: typeof body.source_timestamp === "string" ? body.source_timestamp : undefined,
+    official_verified: body.official_verified === true,
     weight_disclosure: typeof body.weight_disclosure === "string" ? body.weight_disclosure : undefined,
   });
-  return res.json({ ok: true, ...result });
+  return res.json({ ok: true, ...result, validation });
 });
 
 app.get("/universe/nifty500/batch-status", (_req, res) => {
@@ -476,8 +476,17 @@ app.get("/commodities/coverage", (_req, res) => {
   const report = store.getMcxMarketReport();
   res.json({
     generated_at: report.generated_at,
+    session_phase: report.session_phase,
+    calendar_status: report.calendar_status,
+    calendar_source: report.calendar_source,
+    holiday_name: report.holiday_name,
+    special_session_name: report.special_session_name,
+    calendar_note: report.calendar_note,
     configured_contracts: report.total_contracts,
     resolved_tokens: report.resolved_tokens,
+    active_contracts_count: report.active_contracts_count,
+    expired_contracts_count: report.expired_contracts_count,
+    unresolved_contracts_count: report.unresolved_contracts_count,
     live_fresh_count: report.live_fresh_count,
     historical_count: report.historical_count,
     unknown_count: report.unknown_count,
@@ -488,6 +497,10 @@ app.get("/commodities/coverage", (_req, res) => {
       symbol: s.base_commodity,
       category: s.category,
       session_phase: s.session_phase,
+      calendar_status: s.calendar_status,
+      contract_status: s.contract_status,
+      is_expired: s.is_expired,
+      is_tradable_contract: s.is_tradable_contract,
       session_hours: s.trading_session,
       data_status: s.feed_quality,
       price_source: s.quote_freshness,

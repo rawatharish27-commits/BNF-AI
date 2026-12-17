@@ -4,7 +4,7 @@ import { db } from "../src/db.js";
 import { evaluateScenarioEvidencePolicy } from "../src/evidence_policy.js";
 import { deriveBarStructureDirection, reconcileUnderlyingPrices } from "../src/reconciliation.js";
 import { createWsLifecycleMachine } from "../src/smartapi.js";
-import { store } from "../src/store.js";
+import { buildEngineReport, store } from "../src/store.js";
 import { validateTelegramAlertPayload } from "../src/telegram_validator.js";
 import type { EvidenceModuleOutput, RawRow, ScopedDataContract } from "../src/types.js";
 
@@ -25,9 +25,15 @@ function makeBar(ts: string, open: number, high: number, low: number, close: num
 
 test("Task 1.2: store.getInstrumentFreshness enforces strict per-instrument isolation", () => {
   const prevLatest = [...store.liveLatest];
+  const prevLiveSeries = [...store.liveSeries];
+  const prevRawEvents = [...store.rawEvents];
+  const prevHistoryPayload = store.historyPayload;
   const now = Date.now();
   const freshIso = new Date(now - 2_000).toISOString();
   try {
+    store.liveSeries = [];
+    store.rawEvents = [];
+    store.historyPayload = null;
     store.liveLatest = [
       {
         asset_class: "SPOT",
@@ -64,6 +70,9 @@ test("Task 1.2: store.getInstrumentFreshness enforces strict per-instrument isol
     assert.notEqual(bnfSpot.freshness, "LIVE_FRESH", "Fresh Futures must never make Spot LIVE_FRESH");
   } finally {
     store.liveLatest = prevLatest;
+    store.liveSeries = prevLiveSeries;
+    store.rawEvents = prevRawEvents;
+    store.historyPayload = prevHistoryPayload;
   }
 });
 
@@ -350,7 +359,8 @@ test("Phase 12 & Task 3.2: All 8 SQLite ledger tables expose ping counts, roundt
   assert.ok(ledgers.sector_index_weights.length > 0, "sector_index_weights must be hydrated");
   assert.ok(ledgers.commodity_session_metadata.length > 0, "commodity_session_metadata must be hydrated");
   assert.ok(ledgers.feed_entitlement_statuses.some((f) => f.feed_name === "SEBI_EXCHANGE_L3_ORDERBOOK" && f.status === "NOT_IMPLEMENTED"));
-  assert.ok(ledgers.engine_execution_ledger.length >= 37, "engine_execution_ledger must persist E00-E36 entries");
+  assert.ok(ledgers.engine_execution_ledger.length >= 2, "engine_execution_ledger must persist real executed engine records");
+  assert.ok(ledgers.engine_execution_ledger.every((r) => r.executed !== false && r.execution_count >= 1), "engine_execution_ledger must not persist unexecuted fake rows");
   assert.ok(db.loadLatestSubscriptionCoverage() !== null, "subscription_coverage must persist to SQLite");
 });
 
@@ -412,15 +422,62 @@ test("Task 5.4: Scalable queued NIFTY 500 evaluator sweeps beyond 10 starter sto
 test("Task 3.2, 5.4 & Phase 13: Engine invocation provenance persists in SQLite, strategy suite evaluates multiple equities, and dashboard exposes WS/ledger/batch UI", async () => {
   const refreshed = store.refreshStartupEngineReport();
   assert.equal(refreshed.engines.length, 37);
-  const reloaded = db.loadEngineExecutionLedger(50);
+  assert.equal(refreshed.registered_engines_count, 37);
+  assert.ok((refreshed.executed_engines_count ?? 0) >= 2 && (refreshed.executed_engines_count ?? 0) <= 37);
+  const reloaded = db.loadEngineExecutionLedger(50, "E00");
   const e00 = reloaded.find((r) => r.engine_id === "E00");
   assert.ok(e00, "E00 ledger record must be persisted");
   assert.ok(e00.invocation_id, "invocation_id must be recorded");
   assert.ok(e00.instrument_id, "instrument_id must be recorded");
   assert.ok(e00.asset_class, "asset_class must be recorded");
-  assert.equal(e00.timeframe, "5m");
+  assert.ok(e00.timeframe, "timeframe must be recorded");
   assert.ok(e00.start_time && e00.end_time, "start_time & end_time must be recorded");
   assert.ok(e00.configuration_version && e00.code_version, "configuration_version & code_version must be recorded");
+
+  // Phase 6 Plan: No fabricated execution_count=1 or fake timestamp when engine has not run
+  const unrunReport = buildEngineReport({
+    config: { version: "2.7.0" },
+    bars: [],
+    engine_telemetry: {},
+  });
+  assert.equal(unrunReport.registered_engines_count, 37);
+  assert.equal(unrunReport.executed_engines_count, 0);
+  assert.equal(unrunReport.unexecuted_engines_count, 37);
+  for (const eng of unrunReport.engines) {
+    assert.equal(eng.execution_count, 0, `${eng.id} unexecuted engine must report execution_count=0`);
+    assert.equal(eng.executed, false);
+    assert.equal(eng.last_successful_execution, null);
+  }
+
+  // Verify cache hit does NOT inflate execution_count, retry increments retries without double-counting, and real failures are caught
+  const prevCounts = { ...store.engineExecutionCounts };
+  try {
+    delete store.engineExecutionCounts["E13"];
+    store.runTrackedEngine("E13", { instrument_id: "BANKNIFTY-FUT", asset_class: "FUTURES", timeframe: "5m" }, () => 42);
+    assert.equal(store.engineExecutionCounts["E13"]?.executions, 1);
+    store.noteEngineExecution("E13", true, { instrument_id: "BANKNIFTY-FUT", cache_hit: true });
+    assert.equal(store.engineExecutionCounts["E13"]?.executions, 1);
+    assert.equal(store.engineExecutionCounts["E13"]?.cache_hits, 1);
+    store.noteEngineExecution("E13", true, { instrument_id: "BANKNIFTY-FUT", is_retry: true });
+    assert.equal(store.engineExecutionCounts["E13"]?.executions, 1);
+    assert.equal(store.engineExecutionCounts["E13"]?.retries, 1);
+    assert.throws(() =>
+      store.runTrackedEngine("E13", { instrument_id: "BANKNIFTY-FUT", asset_class: "FUTURES", timeframe: "5m" }, () => {
+        throw new Error("Simulated E13 failure");
+      })
+    );
+    const failedRep = buildEngineReport({
+      config: { version: "2.7.0" },
+      bars: [],
+      engine_telemetry: store.engineExecutionCounts,
+    });
+    const e13Entry = failedRep.engines.find((e) => e.id === "E13");
+    assert.equal(e13Entry?.status, "FAILED");
+    assert.equal(e13Entry?.failure_count, 1);
+    assert.match(e13Entry?.detail || "", /Simulated E13 failure/);
+  } finally {
+    store.engineExecutionCounts = prevCounts;
+  }
 
   // Multi-equity strategy suite check
   const eqTargets = ["RELIANCE-EQ", "HDFCBANK-EQ"];
@@ -672,6 +729,22 @@ test("Phase 1 Plan: 3-of-5 evidence policy rejects silent reduction and handles 
   assert.equal(cNone.groups_applicable, 0);
   assert.equal(cNone.passed, false);
   assert.equal(cNone.no_trade_reason, "NO_TRADE_NO_USABLE_EVIDENCE");
+
+  // 10) Omitted modules (not explicitly NOT_SUPPORTED) MUST remain applicable as MISSING, never shrinking pool
+  const cOmitted = evaluateScenarioEvidencePolicy({
+    scenarioId: "S01",
+    targetDirection: "BULLISH",
+    modules: [
+      mkMod("P1", "AVAILABLE", "BULLISH", 75),
+      mkMod("P2", "AVAILABLE", "BULLISH", 75),
+      mkMod("P6", "AVAILABLE", "NEUTRAL", 85),
+    ],
+    dataContract: mkContract("FUTURES"),
+  });
+  assert.equal(cOmitted.groups_applicable, 5);
+  assert.equal(cOmitted.missing_groups_count, 3);
+  assert.equal(cOmitted.effective_threshold, 3);
+  assert.equal(cOmitted.passed, false);
 });
 
 

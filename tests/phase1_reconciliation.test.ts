@@ -282,6 +282,44 @@ test("Phase 2 & 3 Plan: getIndexAnalytics never cross-substitutes Spot/Futures a
     assert.equal(staleCtx.daily_direction, "UNKNOWN");
     assert.equal(staleCtx.daily_candle_status, "UNKNOWN");
     assert.ok(staleCtx.missing_data_reasons?.includes("DAILY_BARS_STALE"));
+
+    // Case 7: Forming today's daily bar with no prior completed daily bar -> daily_direction = UNKNOWN
+    const singleFormingDay = makeSeries("BANKNIFTY-SPOT", "SPOT", [52200], 86_400_000, "2026-12-16T03:45:00.000Z");
+    const formingOnlyCtx = buildDailyVsIntradayContext({
+      underlying: "BANKNIFTY",
+      dailySpotBars: singleFormingDay,
+      spotLtp: 52350,
+      intradaySpotBars: spotBull,
+      intradayFuturesBars: futBear,
+      selectedAsset: "SPOT",
+      selectedAssetBars: spotBull,
+      intradayTimeframe: "5m",
+      marketState: "OPEN",
+      nowMs: Date.parse("2026-12-16T09:00:00.000Z"),
+    });
+    assert.equal(formingOnlyCtx.daily_candle_status, "FORMING");
+    assert.equal(formingOnlyCtx.daily_direction, "UNKNOWN");
+    assert.ok(formingOnlyCtx.missing_data_reasons?.includes("PREVIOUS_COMPLETED_DAILY_BAR_MISSING"));
+
+    // Case 8: Skewed intraday Spot vs Futures timestamps flagged explicitly
+    const oldSpotIntraday = makeSeries("BANKNIFTY-SPOT", "SPOT", [52000, 52020, 52040, 52060, 52080, 52100], 300_000, "2026-12-15T04:00:00.000Z");
+    const newFutIntraday = makeSeries("BANKNIFTY-FUT-30DEC2026", "FUTURES", [52200, 52220, 52240, 52260, 52280, 52300], 300_000, "2026-12-16T04:00:00.000Z");
+    const skewCtx = buildDailyVsIntradayContext({
+      underlying: "BANKNIFTY",
+      dailySpotBars: dailyUp,
+      spotLtp: 52100,
+      futuresLtp: 52300,
+      intradaySpotBars: oldSpotIntraday,
+      intradayFuturesBars: newFutIntraday,
+      selectedAsset: "FUTURES",
+      selectedAssetBars: newFutIntraday,
+      intradayTimeframe: "5m",
+      marketState: "OPEN",
+      maxSkewSeconds: 300,
+      nowMs: Date.parse("2026-12-16T09:00:00.000Z"),
+    });
+    assert.ok((skewCtx.intraday_skew_seconds ?? 0) > 300);
+    assert.ok(skewCtx.missing_data_reasons?.some((r) => r.includes("INTRADAY_SPOT_FUTURES_SKEW_EXCEEDED")));
   } finally {
     store.mtfHistory = prevMtf;
     store.liveLatest = prevLatest;
@@ -292,4 +330,92 @@ test("Phase 2 & 3 Plan: getIndexAnalytics never cross-substitutes Spot/Futures a
     db.loadHistoryCandles = prevLoadHistoryCandles;
   }
 });
+
+test("Phase 2 Plan: Old expired Futures contract ticks/bars never contaminate active near-month Futures analytics", async () => {
+  const { store } = await import("../src/store.js");
+  const { db } = await import("../src/db.js");
+  const prevMap = { ...store.instrumentMap };
+  const prevMtf = { ...store.mtfHistory };
+  const prevLatest = [...store.liveLatest];
+  const prevLiveSeries = [...store.liveSeries];
+  const prevRawEvents = [...store.rawEvents];
+  const prevFutHist = [...store.futuresHistoryCandles];
+  const prevLoadHistoryCandles = db.loadHistoryCandles.bind(db);
+
+  try {
+    store.instrumentMap = {
+      "NFO:99001": {
+        token: "99001",
+        exchange: "NFO",
+        instrument: "BANKNIFTY-FUT-20261126",
+        symbol: "BANKNIFTY26NOVFUT",
+        asset_class: "FUTURES",
+        underlying: "BANKNIFTY",
+        expiry: "2026-11-26",
+        lot_size: 30,
+      },
+      "NFO:99002": {
+        token: "99002",
+        exchange: "NFO",
+        instrument: "BANKNIFTY-FUT-20271230",
+        symbol: "BANKNIFTY27DECFUT",
+        asset_class: "FUTURES",
+        underlying: "BANKNIFTY",
+        expiry: "2027-12-30",
+        lot_size: 30,
+      },
+    };
+    const expiredBars = makeSeries("BANKNIFTY-FUT-20261126", "FUTURES", [48000, 48020, 48040, 48060, 48080, 48100, 48120, 48140]);
+    const activeBars = makeSeries("BANKNIFTY-FUT-20271230", "FUTURES", [54000, 54020, 54040, 54060, 54080, 54100, 54120, 54140]);
+    store.mtfHistory = {
+      "BANKNIFTY-FUT-20261126": { "5m": expiredBars },
+      "BANKNIFTY-FUT-20271230": { "5m": activeBars },
+    };
+    store.liveSeries = [
+      {
+        id: "live:ws:FUT:BANKNIFTY-FUT-20261126",
+        asset_class: "FUTURES",
+        instrument: "BANKNIFTY-FUT-20261126",
+        source: "ANGEL_ONE_SMARTAPI_WEBSOCKET",
+        evidence: "BROKER_OBSERVED",
+        interval: "Tick",
+        points: [
+          {
+            instrument: "BANKNIFTY-FUT-20261126",
+            asset_class: "FUTURES",
+            underlying: "BANKNIFTY",
+            timestamp: new Date(Date.now() - 2000).toISOString(),
+            open: 48150,
+            high: 48150,
+            low: 48150,
+            close: 48150,
+            volume: 100,
+          },
+        ],
+      },
+    ];
+    store.rawEvents = [];
+    store.futuresHistoryCandles = expiredBars;
+    store.liveLatest = [];
+    (db as unknown as { loadHistoryCandles: () => null }).loadHistoryCandles = () => null;
+
+    const nearFut = store.resolveNearFuturesContract("BANKNIFTY");
+    assert.equal(nearFut.instrument, "BANKNIFTY-FUT-20271230");
+    assert.equal(nearFut.expired, false);
+
+    const anFut = store.getIndexAnalytics("BANKNIFTY", "5m", "FUTURES");
+    assert.equal(anFut.instrument, "BANKNIFTY-FUT-20271230");
+    assert.equal(anFut.futures_contract_status, "VALID");
+    assert.ok(anFut.candles.every((c) => c.close >= 54000), "Expired Nov contract price must never contaminate active Dec contract bars");
+  } finally {
+    store.instrumentMap = prevMap;
+    store.mtfHistory = prevMtf;
+    store.liveLatest = prevLatest;
+    store.liveSeries = prevLiveSeries;
+    store.rawEvents = prevRawEvents;
+    store.futuresHistoryCandles = prevFutHist;
+    db.loadHistoryCandles = prevLoadHistoryCandles;
+  }
+});
+
 

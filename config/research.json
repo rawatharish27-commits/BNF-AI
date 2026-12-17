@@ -22,6 +22,7 @@
   "threshold_profile": "STARTER_DEFAULTS_REVIEW_REQUIRED",
   "nifty500_universe_file": null,
   "mcx_contracts_file": null,
+  "mcx_holidays_file": "config/mcx_holidays_2026.json",
   "storage_policy": {
     "spot_fut_raw_tick_ms": 1000,
     "options_raw_tick_ms": 5000,

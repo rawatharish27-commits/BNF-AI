@@ -10,11 +10,17 @@ import {
 import { computeFreshness, todayIstDate } from "./reconciliation.js";
 import type {
   InstrumentMeta,
+  McxCalendarEvaluation,
+  McxCalendarHoliday,
+  McxCalendarStatus,
   McxCommodityAnalyticsSnapshot,
   McxCommodityCategory,
   McxContractMeta,
+  McxContractStatus,
   McxCrossCommodityContext,
   McxMarketReport,
+  McxSessionPhase,
+  McxSpecialSession,
   RawRow,
 } from "./types.js";
 
@@ -265,7 +271,212 @@ export function resolveMcxContractsFromMaster(
   return { contracts: resolved, mcxEntries, mcxTokens };
 }
 
-export function getMcxSessionPhase(nowMs = Date.now()): McxCommodityAnalyticsSnapshot["session_phase"] {
+export interface McxCalendarData {
+  status: McxCalendarStatus;
+  source: string;
+  valid_from: string | null;
+  valid_until: string | null;
+  holidays: McxCalendarHoliday[];
+  special_sessions: McxSpecialSession[];
+  note: string;
+}
+
+function parseHhMmToMinutes(raw: string | undefined | null): number | null {
+  if (!raw) return null;
+  const m = String(raw).trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return null;
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (!Number.isInteger(hh) || !Number.isInteger(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+  return hh * 60 + mm;
+}
+
+function parseSessionRangeMinutes(tradingSession?: string | null): { openMins: number; closeMins: number } | null {
+  if (!tradingSession) return null;
+  const m = tradingSession.match(/(\d{1,2}:\d{2})\s*[-–]\s*(\d{1,2}:\d{2})/);
+  if (!m) return null;
+  const openMins = parseHhMmToMinutes(m[1]);
+  const closeMins = parseHhMmToMinutes(m[2]);
+  if (openMins == null || closeMins == null) return null;
+  return { openMins, closeMins };
+}
+
+export function loadMcxCalendar(
+  rootDir: string = process.cwd(),
+  calendarFile?: string | null,
+  nowMs: number = Date.now()
+): McxCalendarData {
+  if (calendarFile === null) {
+    return {
+      status: "MISSING",
+      source: "NONE",
+      valid_from: null,
+      valid_until: null,
+      holidays: [],
+      special_sessions: [],
+      note: "MCX exchange calendar is not configured; cannot verify holidays or special sessions.",
+    };
+  }
+
+  const envPath = process.env.BNF_MCX_HOLIDAYS_FILE?.trim() || null;
+  const chosenPath = calendarFile
+    ? path.resolve(rootDir, calendarFile)
+    : envPath
+    ? path.resolve(rootDir, envPath)
+    : path.join(rootDir, "config", "mcx_holidays_2026.json");
+
+  if (!fs.existsSync(chosenPath)) {
+    return {
+      status: "MISSING",
+      source: chosenPath,
+      valid_from: null,
+      valid_until: null,
+      holidays: [],
+      special_sessions: [],
+      note: `MCX exchange calendar file not found (${path.basename(chosenPath)}).`,
+    };
+  }
+
+  try {
+    const parsed = JSON.parse(fs.readFileSync(chosenPath, "utf-8")) as {
+      calendar_id?: unknown;
+      source?: unknown;
+      year?: unknown;
+      valid_from?: unknown;
+      valid_until?: unknown;
+      holidays?: unknown;
+      special_sessions?: unknown;
+    };
+
+    const validFrom = typeof parsed.valid_from === "string" && /^\d{4}-\d{2}-\d{2}$/.test(parsed.valid_from)
+      ? parsed.valid_from
+      : typeof parsed.year === "number"
+      ? `${parsed.year}-01-01`
+      : null;
+    const validUntil = typeof parsed.valid_until === "string" && /^\d{4}-\d{2}-\d{2}$/.test(parsed.valid_until)
+      ? parsed.valid_until
+      : typeof parsed.year === "number"
+      ? `${parsed.year}-12-31`
+      : null;
+
+    if (!Array.isArray(parsed.holidays)) {
+      return {
+        status: "INVALID",
+        source: path.basename(chosenPath),
+        valid_from: validFrom,
+        valid_until: validUntil,
+        holidays: [],
+        special_sessions: [],
+        note: `MCX exchange calendar (${path.basename(chosenPath)}) has invalid holidays schema.`,
+      };
+    }
+
+    const holidays: McxCalendarHoliday[] = [];
+    for (const h of parsed.holidays) {
+      if (typeof h === "string" && /^\d{4}-\d{2}-\d{2}$/.test(h)) {
+        holidays.push({ date: h, full_day: true, morning_closed: true, evening_closed: true });
+      } else if (h && typeof h === "object" && typeof (h as McxCalendarHoliday).date === "string") {
+        const obj = h as McxCalendarHoliday;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(obj.date)) continue;
+        const fullDay = obj.full_day === true || (obj.morning_closed !== false && obj.evening_closed !== false);
+        holidays.push({
+          date: obj.date,
+          name: obj.name ? String(obj.name) : undefined,
+          morning_closed: obj.morning_closed ?? true,
+          evening_closed: obj.evening_closed ?? fullDay,
+          full_day: fullDay,
+        });
+      }
+    }
+
+    const specialSessions: McxSpecialSession[] = [];
+    if (Array.isArray(parsed.special_sessions)) {
+      for (const s of parsed.special_sessions) {
+        if (s && typeof s === "object") {
+          const obj = s as Partial<McxSpecialSession>;
+          if (
+            typeof obj.date === "string" &&
+            /^\d{4}-\d{2}-\d{2}$/.test(obj.date) &&
+            parseHhMmToMinutes(obj.open) != null &&
+            parseHhMmToMinutes(obj.close) != null
+          ) {
+            specialSessions.push({
+              date: obj.date,
+              name: obj.name ? String(obj.name) : "MCX Special Session",
+              open: String(obj.open),
+              close: String(obj.close),
+            });
+          }
+        }
+      }
+    }
+
+    const todayIst = todayIstDate(nowMs);
+    const source =
+      typeof parsed.source === "string" && parsed.source.trim()
+        ? parsed.source.trim()
+        : typeof parsed.calendar_id === "string" && parsed.calendar_id.trim()
+        ? parsed.calendar_id.trim()
+        : path.basename(chosenPath);
+
+    if (!validFrom || !validUntil || todayIst < validFrom || todayIst > validUntil) {
+      return {
+        status: "STALE",
+        source,
+        valid_from: validFrom,
+        valid_until: validUntil,
+        holidays,
+        special_sessions: specialSessions,
+        note: `MCX exchange calendar (${source}) is stale for ${todayIst} (valid window ${validFrom ?? "UNKNOWN"}..${validUntil ?? "UNKNOWN"}).`,
+      };
+    }
+
+    return {
+      status: "CONFIGURED",
+      source,
+      valid_from: validFrom,
+      valid_until: validUntil,
+      holidays,
+      special_sessions: specialSessions,
+      note: `Verified ${source} (${validFrom}..${validUntil}).`,
+    };
+  } catch {
+    return {
+      status: "INVALID",
+      source: path.basename(chosenPath),
+      valid_from: null,
+      valid_until: null,
+      holidays: [],
+      special_sessions: [],
+      note: `Failed to parse MCX exchange calendar (${path.basename(chosenPath)}).`,
+    };
+  }
+}
+
+export function evaluateMcxSession(
+  nowMs = Date.now(),
+  options?: {
+    calendar?: McxCalendarData | null;
+    calendarFile?: string | null;
+    rootDir?: string;
+    tradingSession?: string | null;
+  }
+): McxCalendarEvaluation {
+  const cal =
+    options?.calendar === null
+      ? {
+          status: "MISSING" as const,
+          source: "NONE",
+          valid_from: null,
+          valid_until: null,
+          holidays: [],
+          special_sessions: [],
+          note: "MCX exchange calendar missing; session state cannot be assumed.",
+        }
+      : options?.calendar ??
+        loadMcxCalendar(options?.rootDir ?? process.cwd(), options?.calendarFile, nowMs);
+
+  const todayIst = todayIstDate(nowMs);
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: "Asia/Kolkata",
     weekday: "short",
@@ -275,12 +486,254 @@ export function getMcxSessionPhase(nowMs = Date.now()): McxCommodityAnalyticsSna
   }).formatToParts(new Date(nowMs));
   const map: Record<string, string> = {};
   for (const p of parts) map[p.type] = p.value;
-  if (map.weekday === "Sat" || map.weekday === "Sun") return "CLOSED";
   const mins = Number(map.hour || 0) * 60 + Number(map.minute || 0);
-  if (mins >= 9 * 60 && mins < 17 * 60) return "MORNING_IST";
-  if (mins >= 17 * 60 && mins < 21 * 60 + 30) return "US_OVERLAP_IST";
-  if (mins >= 21 * 60 + 30 && mins <= 23 * 60 + 55) return "LATE_EVENING_IST";
-  return "CLOSED";
+
+  if (cal.status !== "CONFIGURED") {
+    return {
+      session_phase: "UNKNOWN",
+      calendar_status: cal.status,
+      calendar_source: cal.source,
+      calendar_valid_from: cal.valid_from,
+      calendar_valid_until: cal.valid_until,
+      holiday_name: null,
+      special_session_name: null,
+      is_tradable_session: false,
+      note: cal.note,
+    };
+  }
+
+  const special = cal.special_sessions.find((s) => s.date === todayIst) || null;
+  if (special) {
+    const openM = parseHhMmToMinutes(special.open)!;
+    const closeM = parseHhMmToMinutes(special.close)!;
+    if (mins >= openM - 15 && mins < openM) {
+      return {
+        session_phase: "PRE_OPEN",
+        calendar_status: cal.status,
+        calendar_source: cal.source,
+        calendar_valid_from: cal.valid_from,
+        calendar_valid_until: cal.valid_until,
+        holiday_name: null,
+        special_session_name: special.name ?? "MCX Special Session",
+        is_tradable_session: false,
+        note: `MCX special session (${special.name ?? "Special"}) pre-open before ${special.open} IST.`,
+      };
+    }
+    if (mins >= openM && mins <= closeM) {
+      return {
+        session_phase: "SPECIAL_SESSION",
+        calendar_status: cal.status,
+        calendar_source: cal.source,
+        calendar_valid_from: cal.valid_from,
+        calendar_valid_until: cal.valid_until,
+        holiday_name: null,
+        special_session_name: special.name ?? "MCX Special Session",
+        is_tradable_session: true,
+        note: `MCX special session active (${special.name ?? "Special"}: ${special.open}-${special.close} IST).`,
+      };
+    }
+    return {
+      session_phase: "CLOSED",
+      calendar_status: cal.status,
+      calendar_source: cal.source,
+      calendar_valid_from: cal.valid_from,
+      calendar_valid_until: cal.valid_until,
+      holiday_name: null,
+      special_session_name: special.name ?? "MCX Special Session",
+      is_tradable_session: false,
+      note: `Outside special session hours (${special.open}-${special.close} IST).`,
+    };
+  }
+
+  if (map.weekday === "Sat" || map.weekday === "Sun") {
+    return {
+      session_phase: "CLOSED",
+      calendar_status: cal.status,
+      calendar_source: cal.source,
+      calendar_valid_from: cal.valid_from,
+      calendar_valid_until: cal.valid_until,
+      holiday_name: null,
+      special_session_name: null,
+      is_tradable_session: false,
+      note: "Weekend non-trading day (no MCX special session scheduled).",
+    };
+  }
+
+  const holiday = cal.holidays.find((h) => h.date === todayIst) || null;
+  if (holiday) {
+    const isFullDay = holiday.full_day === true || (holiday.morning_closed !== false && holiday.evening_closed === true);
+    const inMorningWindow = mins >= 8 * 60 + 45 && mins < 17 * 60;
+    const inEveningWindow = mins >= 17 * 60 && mins <= 23 * 60 + 55;
+    if (isFullDay || (inMorningWindow && holiday.morning_closed !== false) || (inEveningWindow && holiday.evening_closed === true)) {
+      return {
+        session_phase: "HOLIDAY",
+        calendar_status: cal.status,
+        calendar_source: cal.source,
+        calendar_valid_from: cal.valid_from,
+        calendar_valid_until: cal.valid_until,
+        holiday_name: holiday.name || "MCX Exchange Holiday",
+        special_session_name: null,
+        is_tradable_session: false,
+        note: `MCX exchange holiday (${holiday.name || todayIst}).`,
+      };
+    }
+  }
+
+  const contractRange = parseSessionRangeMinutes(options?.tradingSession);
+  const openMins = contractRange?.openMins ?? 9 * 60;
+  const closeMins = contractRange?.closeMins ?? 23 * 60 + 55;
+
+  if (mins >= openMins - 15 && mins < openMins) {
+    return {
+      session_phase: "PRE_OPEN",
+      calendar_status: cal.status,
+      calendar_source: cal.source,
+      calendar_valid_from: cal.valid_from,
+      calendar_valid_until: cal.valid_until,
+      holiday_name: holiday?.name ?? null,
+      special_session_name: null,
+      is_tradable_session: false,
+      note: `MCX pre-open window (${Math.floor(openMins / 60).toString().padStart(2, "0")}:${(openMins % 60).toString().padStart(2, "0")} IST open).`,
+    };
+  }
+
+  if (contractRange && (mins < contractRange.openMins || mins > contractRange.closeMins)) {
+    return {
+      session_phase: "CLOSED",
+      calendar_status: cal.status,
+      calendar_source: cal.source,
+      calendar_valid_from: cal.valid_from,
+      calendar_valid_until: cal.valid_until,
+      holiday_name: holiday?.name ?? null,
+      special_session_name: null,
+      is_tradable_session: false,
+      note: `Outside contract session window (${options?.tradingSession}).`,
+    };
+  }
+
+  let phase: McxSessionPhase = "CLOSED";
+  if (mins >= 9 * 60 && mins < 17 * 60) phase = "MORNING_IST";
+  else if (mins >= 17 * 60 && mins < 21 * 60 + 30) phase = "US_OVERLAP_IST";
+  else if (mins >= 21 * 60 + 30 && mins <= 23 * 60 + 55) phase = "LATE_EVENING_IST";
+
+  return {
+    session_phase: phase,
+    calendar_status: cal.status,
+    calendar_source: cal.source,
+    calendar_valid_from: cal.valid_from,
+    calendar_valid_until: cal.valid_until,
+    holiday_name: holiday?.name ?? null,
+    special_session_name: null,
+    is_tradable_session: phase !== "CLOSED",
+    note: phase === "CLOSED" ? "Outside MCX regular IST session hours." : cal.note,
+  };
+}
+
+export function getMcxSessionPhase(
+  nowMs = Date.now(),
+  options?: {
+    calendar?: McxCalendarData | null;
+    calendarFile?: string | null;
+    rootDir?: string;
+    tradingSession?: string | null;
+  }
+): McxSessionPhase {
+  return evaluateMcxSession(nowMs, options).session_phase;
+}
+
+export function evaluateMcxContractStatus(
+  contract: McxContractMeta,
+  nowMs: number = Date.now(),
+  masterMaxAgeDays: number = 14
+): {
+  contract_status: McxContractStatus;
+  is_expired: boolean;
+  is_tradable_contract: boolean;
+  contract_master_stale: boolean;
+  rollover_days_remaining: number | null;
+} {
+  const todayIst = todayIstDate(nowMs);
+  const effMs = contract.effective_date ? Date.parse(`${contract.effective_date}T00:00:00.000Z`) : NaN;
+  const todayMs = Date.parse(`${todayIst}T00:00:00.000Z`);
+  const ageDays = Number.isFinite(effMs) && Number.isFinite(todayMs) ? Math.floor((todayMs - effMs) / 86_400_000) : null;
+  const masterStale = ageDays !== null && ageDays > masterMaxAgeDays;
+
+  if (contract.expiry && /^\d{4}-\d{2}-\d{2}$/.test(contract.expiry)) {
+    const expMs = Date.parse(`${contract.expiry}T00:00:00.000Z`);
+    const daysLeft = Number.isFinite(expMs) && Number.isFinite(todayMs)
+      ? Math.round((expMs - todayMs) / 86_400_000)
+      : null;
+
+    if (contract.expiry < todayIst) {
+      return {
+        contract_status: "EXPIRED",
+        is_expired: true,
+        is_tradable_contract: false,
+        contract_master_stale: masterStale,
+        rollover_days_remaining: 0,
+      };
+    }
+
+    if (masterStale) {
+      return {
+        contract_status: "STALE_MASTER",
+        is_expired: false,
+        is_tradable_contract: false,
+        contract_master_stale: true,
+        rollover_days_remaining: daysLeft !== null ? Math.max(0, daysLeft) : null,
+      };
+    }
+
+    if (!contract.token) {
+      return {
+        contract_status: "UNRESOLVED",
+        is_expired: false,
+        is_tradable_contract: false,
+        contract_master_stale: false,
+        rollover_days_remaining: daysLeft !== null ? Math.max(0, daysLeft) : null,
+      };
+    }
+
+    return {
+      contract_status: "ACTIVE",
+      is_expired: false,
+      is_tradable_contract: true,
+      contract_master_stale: false,
+      rollover_days_remaining: daysLeft !== null ? Math.max(0, daysLeft) : null,
+    };
+  }
+
+  if (masterStale) {
+    return {
+      contract_status: "STALE_MASTER",
+      is_expired: false,
+      is_tradable_contract: false,
+      contract_master_stale: true,
+      rollover_days_remaining: null,
+    };
+  }
+
+  if (
+    !contract.token ||
+    contract.source.includes("UNRESOLVED") ||
+    contract.source.includes("AWAITING_BROKER_MASTER")
+  ) {
+    return {
+      contract_status: "UNRESOLVED",
+      is_expired: false,
+      is_tradable_contract: false,
+      contract_master_stale: false,
+      rollover_days_remaining: null,
+    };
+  }
+
+  return {
+    contract_status: "UNKNOWN",
+    is_expired: false,
+    is_tradable_contract: false,
+    contract_master_stale: false,
+    rollover_days_remaining: null,
+  };
 }
 
 export function analyzeMcxContract(params: {
@@ -295,6 +748,10 @@ export function analyzeMcxContract(params: {
   hasDepth?: boolean;
   staleAfterSeconds?: number;
   nowMs?: number;
+  calendar?: McxCalendarData | null;
+  calendarFile?: string | null;
+  rootDir?: string;
+  contractMasterMaxAgeDays?: number;
 }): McxCommodityAnalyticsSnapshot {
   const nowMs = params.nowMs ?? Date.now();
   const staleAfter = params.staleAfterSeconds ?? 120;
@@ -323,10 +780,14 @@ export function analyzeMcxContract(params: {
   const nextLtp = typeof nextLtpRaw === "number" && Number.isFinite(nextLtpRaw) && nextLtpRaw > 0 ? round2(nextLtpRaw) : null;
   const calendarSpread = ltp !== null && nextLtp !== null ? round2(nextLtp - ltp) : null;
 
-  const rolloverDays =
-    c.expiry && Number.isFinite(Date.parse(c.expiry))
-      ? Math.max(0, Math.round((Date.parse(c.expiry) - nowMs) / 86_400_000))
-      : null;
+  const contractEval = evaluateMcxContractStatus(c, nowMs, params.contractMasterMaxAgeDays ?? 14);
+  const sessionEval = evaluateMcxSession(nowMs, {
+    calendar: params.calendar,
+    calendarFile: params.calendarFile,
+    rootDir: params.rootDir,
+    tradingSession: c.trading_session,
+  });
+  const rolloverDays = contractEval.rollover_days_remaining;
 
   let atr: number | null = null;
   let realizedVolPct: number | null = null;
@@ -400,6 +861,17 @@ export function analyzeMcxContract(params: {
   const oiPrev = prevBar?.oi ?? null;
   const oiDelta = oiNow != null && oiPrev != null ? round2(oiNow - oiPrev) : null;
 
+  const effectiveFreshness = contractEval.is_expired ? "UNAVAILABLE" : fresh.freshness;
+  const feedQuality: McxCommodityAnalyticsSnapshot["feed_quality"] = contractEval.is_expired
+    ? "INVALID"
+    : contractEval.contract_master_stale
+    ? "DEGRADED"
+    : effectiveFreshness === "LIVE_FRESH" || effectiveFreshness === "HISTORICAL_RESEARCH"
+    ? "HEALTHY"
+    : effectiveFreshness === "LIVE_STALE"
+    ? "DEGRADED"
+    : "UNKNOWN";
+
   return {
     instrument: c.instrument,
     base_commodity: c.base_commodity,
@@ -412,7 +884,15 @@ export function analyzeMcxContract(params: {
     tick_size: c.tick_size,
     price_unit: c.price_unit,
     trading_session: c.trading_session,
-    session_phase: getMcxSessionPhase(nowMs),
+    session_phase: sessionEval.session_phase,
+    calendar_status: sessionEval.calendar_status,
+    calendar_source: sessionEval.calendar_source,
+    holiday_name: sessionEval.holiday_name,
+    special_session_name: sessionEval.special_session_name,
+    contract_status: contractEval.contract_status,
+    is_expired: contractEval.is_expired,
+    is_tradable_contract: contractEval.is_tradable_contract && sessionEval.is_tradable_session,
+    contract_master_stale: contractEval.contract_master_stale,
     ltp,
     open: lastBar?.open ?? null,
     high: lastBar?.high ?? null,
@@ -424,15 +904,10 @@ export function analyzeMcxContract(params: {
     bid: liveQuote?.bid != null ? Number(liveQuote.bid) : null,
     ask: liveQuote?.ask != null ? Number(liveQuote.ask) : null,
     depth_available: Boolean(params.hasDepth),
-    quote_freshness: fresh.freshness,
+    quote_freshness: effectiveFreshness,
     last_event_timestamp: liveTs || lastBar?.timestamp || null,
     history_bars_count: bars.length,
-    feed_quality:
-      fresh.freshness === "LIVE_FRESH" || fresh.freshness === "HISTORICAL_RESEARCH"
-        ? "HEALTHY"
-        : fresh.freshness === "LIVE_STALE"
-        ? "DEGRADED"
-        : "UNKNOWN",
+    feed_quality: feedQuality,
     structure_bias: structureBias,
     swings_count: swingsCount,
     breaks,
@@ -445,7 +920,7 @@ export function analyzeMcxContract(params: {
     poc,
     calendar_spread_next: calendarSpread,
     rollover_days_remaining: rolloverDays,
-    threshold_profile_note: `Commodity-isolated profile (${c.base_commodity} tick ${c.tick_size}, unit ${c.price_unit}); NIFTY/BANKNIFTY index thresholds are NOT applied.`,
+    threshold_profile_note: `Commodity-isolated profile (${c.base_commodity} tick ${c.tick_size}, unit ${c.price_unit}); NIFTY/BANKNIFTY index thresholds are NOT applied.${contractEval.is_expired ? " CONTRACT EXPIRED — non-tradable." : ""}`,
   };
 }
 
@@ -519,8 +994,27 @@ export function buildMcxMarketReport(params: {
   indiaVix?: number | null;
   staleAfterSeconds?: number;
   nowMs?: number;
+  calendar?: McxCalendarData | null;
+  calendarFile?: string | null;
+  rootDir?: string;
+  contractMasterMaxAgeDays?: number;
 }): McxMarketReport {
   const nowMs = params.nowMs ?? Date.now();
+  const cal =
+    params.calendar === null
+      ? {
+          status: "MISSING" as const,
+          source: "NONE",
+          valid_from: null,
+          valid_until: null,
+          holidays: [],
+          special_sessions: [],
+          note: "MCX exchange calendar missing; session state cannot be assumed.",
+        }
+      : params.calendar ??
+        loadMcxCalendar(params.rootDir ?? process.cwd(), params.calendarFile, nowMs);
+
+  const marketSessionEval = evaluateMcxSession(nowMs, { calendar: cal });
   const nearContracts = params.contracts.filter((c) => !c.is_next_expiry);
   const nextByBase = new Map<string, McxContractMeta>();
   for (const c of params.contracts) {
@@ -547,6 +1041,8 @@ export function buildMcxMarketReport(params: {
       hasDepth: depthSet.has(c.instrument),
       staleAfterSeconds: params.staleAfterSeconds,
       nowMs,
+      calendar: cal,
+      contractMasterMaxAgeDays: params.contractMasterMaxAgeDays,
     });
   });
 
@@ -569,8 +1065,17 @@ export function buildMcxMarketReport(params: {
     generated_at: new Date(nowMs).toISOString(),
     exchange: "MCX",
     separate_coverage_note: "MCX commodity live & historical coverage is reported strictly separate from NSE Index & NIFTY 500 coverage.",
+    session_phase: marketSessionEval.session_phase,
+    calendar_status: marketSessionEval.calendar_status,
+    calendar_source: marketSessionEval.calendar_source,
+    holiday_name: marketSessionEval.holiday_name,
+    special_session_name: marketSessionEval.special_session_name,
+    calendar_note: marketSessionEval.note,
     total_contracts: snapshots.length,
     resolved_tokens: snapshots.filter((s) => Boolean(s.token)).length,
+    active_contracts_count: snapshots.filter((s) => s.contract_status === "ACTIVE").length,
+    expired_contracts_count: snapshots.filter((s) => s.contract_status === "EXPIRED").length,
+    unresolved_contracts_count: snapshots.filter((s) => s.contract_status === "UNRESOLVED" || s.contract_status === "UNKNOWN" || s.contract_status === "STALE_MASTER").length,
     live_fresh_count: snapshots.filter((s) => s.quote_freshness === "LIVE_FRESH").length,
     historical_count: snapshots.filter((s) => s.quote_freshness === "HISTORICAL_RESEARCH" || s.quote_freshness === "LIVE_STALE").length,
     unknown_count: snapshots.filter((s) => s.quote_freshness === "UNAVAILABLE").length,

@@ -86,6 +86,8 @@ export class WsLifecycleMachine {
   private firstValidTickAt: string | null = null;
   private liveConfirmedAt: string | null = null;
   private lastRestSnapshotAt: string | null = null;
+  private reconnectAttempts = 0;
+  private resubscribeCount = 0;
   private reason = "WebSocket collector not started";
   private updatedAt = new Date().toISOString();
   private transitions: WsLifecycleTransition[] = [];
@@ -121,6 +123,8 @@ export class WsLifecycleMachine {
       last_rest_snapshot_at: this.lastRestSnapshotAt,
       reason: this.reason,
       updated_at: this.updatedAt,
+      reconnect_attempts: this.reconnectAttempts,
+      resubscribe_count: this.resubscribeCount,
       transitions_count: this.transitions.length,
       recent_transitions: this.transitions.slice(-15),
     };
@@ -167,6 +171,7 @@ export class WsLifecycleMachine {
     }
     this.subscribing = false;
     this.subscribed = true;
+    this.resubscribeCount += 1;
     this.move("SUBSCRIBED", reason, nowIso);
     return { ok: true, state: this.state };
   }
@@ -248,6 +253,7 @@ export class WsLifecycleMachine {
     this.subscribed = false;
     this.firstValidTickAt = null;
     this.liveConfirmedAt = null;
+    this.reconnectAttempts += 1;
     this.move("RECONNECTING", reason, nowIso);
     return { ok: true, state: this.state };
   }
@@ -1262,13 +1268,15 @@ export function recordQuoteSample(
       });
       return { accepted: false, reason: "OUT_OF_ORDER_PACKET_REGRESSION" };
     }
-    if (
-      exMs === prevQuote.epochMs &&
-      seq != null &&
-      prevQuote.seq != null &&
-      seq <= prevQuote.seq &&
-      point.close === prevQuote.price
-    ) {
+    const sameExchangeTimeAndPrice = exMs === prevQuote.epochMs && point.close === prevQuote.price;
+    const dupWithSeq = seq != null && prevQuote.seq != null && seq <= prevQuote.seq && sameExchangeTimeAndPrice;
+    const dupWithoutSeq =
+      seq == null &&
+      prevQuote.seq == null &&
+      sameExchangeTimeAndPrice &&
+      (cumulativeDayVolume ?? point.volume ?? null) === (prevQuote.volume ?? null) &&
+      (point.oi ?? null) === (prevQuote.oi ?? null);
+    if (dupWithSeq || dupWithoutSeq) {
       store.tickTelemetry.duplicate_ticks += 1;
       store.tickTelemetry.dropped_records += 1;
       return { accepted: false, reason: "DUPLICATE_TICK" };
@@ -1279,9 +1287,17 @@ export function recordQuoteSample(
     epochMs: exMs,
     seq,
     price: point.close,
+    volume: cumulativeDayVolume ?? point.volume ?? null,
+    oi: point.oi ?? null,
   });
   store.tickTelemetry.accepted_ticks += 1;
   store.tickTelemetry.last_accepted_at = point.receive_time || new Date().toISOString();
+  store.noteEngineExecution("E01", true, {
+    instrument_id: meta.instrument,
+    asset_class: meta.asset_class,
+    timeframe: intervalLabel,
+    dependency_status: source,
+  });
 
   const policy = store.getStoragePolicy();
   const sourceTag = source === "ANGEL_ONE_SMARTAPI_WEBSOCKET" ? "ws" : "rest";
@@ -1412,7 +1428,12 @@ async function pollRestQuoteSnapshot(): Promise<number> {
       flat[item.ex] = [...(flat[item.ex] || []), item.tok];
     }
     if (i > 0) await new Promise((r) => setTimeout(r, 320));
-    const q = await fetchFullQuotes(flat);
+    let q: Awaited<ReturnType<typeof fetchFullQuotes>>;
+    try {
+      q = await fetchFullQuotes(flat);
+    } catch {
+      continue;
+    }
     totalReceived += q.received;
     for (const rec of q.records) {
       const key = `${rec.exchange}:${rec.symbol_token}`;
@@ -2108,9 +2129,24 @@ async function runLiveAnalysisCycle() {
     }
   }
 
+  const wsStateNow = wsLifecycleMachine.getState();
+  const honestLiveState =
+    wsStateNow === "LIVE_CONFIRMED" || wsStateNow === "FIRST_VALID_TICK"
+      ? "LIVE_ANALYSING"
+      : wsStateNow === "STALE"
+      ? "WS_STALE_RESEARCH"
+      : wsStateNow === "SUBSCRIBED" || wsStateNow === "SUBSCRIBING" || wsStateNow === "AUTHENTICATED"
+      ? "AWAITING_FIRST_TICK"
+      : wsStateNow === "RECONNECTING" || wsStateNow === "CONNECTING"
+      ? wsStateNow
+      : wsStateNow === "DEGRADED" || wsStateNow === "AUTH_FAILED" || wsStateNow === "SUBSCRIPTION_FAILED"
+      ? "DEGRADED"
+      : "HISTORICAL_RESEARCH_ONLY";
+
   store.liveStatus = {
     ...(store.liveStatus || {}),
-    state: "LIVE_ANALYSING",
+    state: honestLiveState,
+    ws_lifecycle_state: wsStateNow,
     updated_at: new Date().toISOString(),
     market: mState,
     trade_alert_status: alertStatus,
@@ -2235,7 +2271,11 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
       last_tick: store.streamStatus.last_tick || null,
     };
     store.liveStatus = {
-      state: "CONNECTED_LIVE",
+      state:
+        !store.tokensList.length || sendError
+          ? "SUBSCRIPTION_FAILED"
+          : "AWAITING_FIRST_TICK",
+      ws_lifecycle_state: wsLifecycleMachine.getState(),
       updated_at: new Date().toISOString(),
       market: marketState(new Date(), holidays),
       ticks: { ticks: count, last_tick_at: store.streamStatus.last_tick || null },
@@ -2438,22 +2478,25 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
         !isSpot ? cumVol : null
       );
       if (sampleRes.accepted) {
-        wsLifecycleMachine.onValidMappedWsTick({
+        const wsTickRes = wsLifecycleMachine.onValidMappedWsTick({
           exchangeTimestampValid: tsCheck.valid && tsCheck.normalizedExMs != null,
           mappedInstrument: meta.instrument,
           nowIso,
         });
         syncStreamStatusLifecycle();
+        if (wsTickRes.ok) {
+          store.liveStatus = {
+            state: "LIVE_ANALYSING",
+            ws_lifecycle_state: wsLifecycleMachine.getState(),
+            updated_at: nowIso,
+            market: marketState(new Date(), holidays),
+            ticks: { ticks: count, last_tick_at: nowIso },
+            analysis_runs: Number(store.liveStatus.analysis_runs || 0) + 1,
+            trade_alert_status: store.liveStatus.trade_alert_status || "NO_VALID_SETUP",
+            options_alert_status: store.liveStatus.options_alert_status || "MONITORING_CE_PE_GREEKS",
+          };
+        }
       }
-      store.liveStatus = {
-        state: "LIVE_ANALYSING",
-        updated_at: nowIso,
-        market: marketState(new Date(), holidays),
-        ticks: { ticks: count, last_tick_at: nowIso },
-        analysis_runs: Number(store.liveStatus.analysis_runs || 0) + 1,
-        trade_alert_status: store.liveStatus.trade_alert_status || "NO_VALID_SETUP",
-        options_alert_status: store.liveStatus.options_alert_status || "MONITORING_CE_PE_GREEKS",
-      };
     } catch (err) {
       store.tickTelemetry.rejected_ticks += 1;
       store.tickTelemetry.dropped_records += 1;

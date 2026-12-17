@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type {
@@ -5,6 +6,7 @@ import type {
   Nifty500SectorBreadth,
   Nifty500StockCoverageSnapshot,
   Nifty500UniverseBreadthReport,
+  Nifty500UniverseValidation,
   PerInstrumentFreshnessState,
   RawRow,
   SubscriptionCoverageSummary,
@@ -471,27 +473,58 @@ export function buildDefaultNifty500Universe(nowIso = new Date().toISOString()):
   return records.slice(0, 500);
 }
 
-export function normalizeNifty500Member(raw: Record<string, unknown>, idx = 0): Nifty500MemberRecord {
+export function isVerifiedOfficialNiftySource(
+  sourceStr?: string | null,
+  officialVerifiedFlag?: unknown
+): boolean {
+  if (officialVerifiedFlag === true) return true;
+  if (!sourceStr || typeof sourceStr !== "string") return false;
+  const s = sourceStr.trim().toUpperCase();
+  if (!s) return false;
+  if (/PROXY|BUNDLED|UNVERIFIED|SYNTHETIC|ESTIMATED/.test(s)) return false;
+  return /^(NSE|NIFTY_INDICES|OFFICIAL_NSE|NSE_INDICES)/.test(s) || /NSE.*OFFICIAL|OFFICIAL.*NSE|NIFTY_INDICES_CONSTITUENT/.test(s);
+}
+
+export function normalizeNifty500Member(
+  raw: Record<string, unknown>,
+  idx = 0,
+  options?: { source?: string; sourceTimestamp?: string; officialVerified?: boolean }
+): Nifty500MemberRecord {
   const nowIso = new Date().toISOString();
   const sym = String(raw.nse_symbol ?? raw.symbol ?? `SYM${idx + 1}`).trim().toUpperCase();
-  const rawWeight =
+  const rawWeightCandidate =
     typeof raw.index_weight === "number"
       ? raw.index_weight
       : typeof raw.index_weight_pct === "number"
       ? raw.index_weight_pct
       : null;
-  const weightSourceRaw = String(raw.weight_source || "").toUpperCase();
-  const weight_source: Nifty500MemberRecord["weight_source"] =
-    weightSourceRaw === "OFFICIAL"
-      ? "OFFICIAL"
-      : weightSourceRaw === "PROXY"
-      ? "PROXY"
-      : rawWeight != null
-      ? "OFFICIAL"
-      : "UNKNOWN";
+  const validWeight =
+    rawWeightCandidate != null && Number.isFinite(rawWeightCandidate) && rawWeightCandidate > 0 && rawWeightCandidate <= 100
+      ? round2(rawWeightCandidate)
+      : null;
+  const sourceStr = String(raw.source || options?.source || "USER_IMPORTED_NIFTY500");
+  const weightSourceRaw = String(raw.weight_source || "").trim().toUpperCase();
+  const officialVerified = isVerifiedOfficialNiftySource(
+    sourceStr,
+    raw.official_verified ?? options?.officialVerified
+  );
+
+  // Never allow a numeric weight without explicit verified OFFICIAL provenance to become OFFICIAL
+  let weight_source: Nifty500MemberRecord["weight_source"] = "UNKNOWN";
+  if (validWeight != null) {
+    if (weightSourceRaw === "PROXY" || /PROXY|BUNDLED/i.test(sourceStr)) {
+      weight_source = "PROXY";
+    } else if (weightSourceRaw === "OFFICIAL" && officialVerified) {
+      weight_source = "OFFICIAL";
+    } else {
+      weight_source = "UNKNOWN";
+    }
+  }
+
   const statusRaw = String(raw.instrument_status || "ACTIVE").toUpperCase();
   const instrument_status: Nifty500MemberRecord["instrument_status"] =
     statusRaw === "REMOVED" ? "REMOVED" : statusRaw === "SUSPENDED" ? "SUSPENDED" : "ACTIVE";
+  const sourceTs = String(raw.source_timestamp || options?.sourceTimestamp || nowIso);
   return {
     index_id: String(raw.index_id || "NIFTY_500"),
     nse_symbol: sym,
@@ -506,14 +539,145 @@ export function normalizeNifty500Member(raw: Record<string, unknown>, idx = 0): 
     isin: typeof raw.isin === "string" ? raw.isin : null,
     sector: String(raw.sector || "UNCLASSIFIED"),
     industry: String(raw.industry || "General"),
-    index_weight: rawWeight,
+    index_weight: validWeight,
     weight_source,
-    membership_effective_date: String(raw.membership_effective_date || nowIso.slice(0, 10)),
+    membership_effective_date: String(raw.membership_effective_date || sourceTs.slice(0, 10) || nowIso.slice(0, 10)),
     addition_date: typeof raw.addition_date === "string" ? raw.addition_date : null,
     removal_date: typeof raw.removal_date === "string" ? raw.removal_date : null,
     instrument_status,
-    source: String(raw.source || "USER_IMPORTED_NIFTY500"),
-    source_timestamp: String(raw.source_timestamp || nowIso),
+    source: sourceStr,
+    source_timestamp: sourceTs,
+  };
+}
+
+export function validateAndNormalizeNifty500Members(
+  rawMembers: Array<Record<string, unknown>>,
+  meta?: {
+    version?: string;
+    source?: string;
+    source_timestamp?: string;
+    imported_at?: string;
+    official_verified?: boolean;
+    nowMs?: number;
+  }
+): {
+  members: Nifty500MemberRecord[];
+  validation: Nifty500UniverseValidation;
+} {
+  const nowMs = meta?.nowMs ?? Date.now();
+  const importedAt = meta?.imported_at || new Date(nowMs).toISOString();
+  const sourceStr = meta?.source || "USER_IMPORTED_NIFTY500";
+  const sourceTs = meta?.source_timestamp || null;
+  const warnings: string[] = [];
+  const seen = new Set<string>();
+  const duplicates: string[] = [];
+  let invalidWeightsCount = 0;
+  const members: Nifty500MemberRecord[] = [];
+
+  for (let i = 0; i < rawMembers.length; i++) {
+    const raw = rawMembers[i];
+    if (!raw || typeof raw !== "object") continue;
+    const symRaw = String(raw.nse_symbol ?? raw.symbol ?? "").trim().toUpperCase();
+    if (!symRaw) continue;
+    if (seen.has(symRaw)) {
+      duplicates.push(symRaw);
+      continue;
+    }
+    seen.add(symRaw);
+
+    const rawW =
+      raw.index_weight !== undefined
+        ? raw.index_weight
+        : raw.index_weight_pct !== undefined
+        ? raw.index_weight_pct
+        : undefined;
+    if (rawW !== undefined && rawW !== null) {
+      const nW = Number(rawW);
+      if (!Number.isFinite(nW) || nW <= 0 || nW > 100) {
+        invalidWeightsCount++;
+      }
+    }
+
+    members.push(
+      normalizeNifty500Member(raw, i, {
+        source: sourceStr,
+        sourceTimestamp: sourceTs ?? importedAt,
+        officialVerified: meta?.official_verified,
+      })
+    );
+  }
+
+  if (duplicates.length) {
+    warnings.push(`Removed ${duplicates.length} duplicate symbol(s): ${duplicates.slice(0, 8).join(", ")}`);
+  }
+  if (invalidWeightsCount > 0) {
+    warnings.push(`Cleared ${invalidWeightsCount} negative/invalid constituent weight(s) to null/UNKNOWN`);
+  }
+
+  const activeWeighted = members.filter(
+    (m) => m.instrument_status === "ACTIVE" && typeof m.index_weight === "number" && m.index_weight > 0
+  );
+  const totalWeightSum = activeWeighted.length
+    ? round2(activeWeighted.reduce((acc, m) => acc + (m.index_weight || 0), 0))
+    : null;
+  const weightSumValid =
+    totalWeightSum === null ? false : totalWeightSum >= 85 && totalWeightSum <= 105;
+  if (totalWeightSum !== null && !weightSumValid) {
+    warnings.push(`Total universe weight sum (${totalWeightSum}%) outside expected [85%, 105%] range`);
+  }
+
+  const effDate = members[0]?.membership_effective_date || (sourceTs ? sourceTs.slice(0, 10) : null);
+  const refIso = sourceTs || members[0]?.source_timestamp || null;
+  const refMs = refIso ? Date.parse(refIso) : NaN;
+  const staleConstituentFile =
+    !Number.isFinite(refMs) || nowMs - refMs > 90 * 86_400_000;
+  if (staleConstituentFile) {
+    warnings.push("Constituent universe timestamp is missing or >90 days old (STALE)");
+  }
+
+  const allOfficialTagged =
+    activeWeighted.length > 0 && activeWeighted.every((m) => m.weight_source === "OFFICIAL");
+  let officialSourceVerified =
+    allOfficialTagged &&
+    isVerifiedOfficialNiftySource(sourceStr, meta?.official_verified) &&
+    weightSumValid &&
+    !staleConstituentFile &&
+    invalidWeightsCount === 0;
+
+  // If weights claim OFFICIAL in an unverified/invalid/stale batch, downgrade them cleanly so OFFICIAL is never misrepresented
+  if (allOfficialTagged && !officialSourceVerified) {
+    for (const m of members) {
+      if (m.weight_source === "OFFICIAL") {
+        m.weight_source = /PROXY|BUNDLED/i.test(sourceStr) ? "PROXY" : "UNKNOWN";
+      }
+    }
+    warnings.push("OFFICIAL weight claim rejected/downgraded due to failed source, sum, weight, or freshness verification");
+  }
+
+  const canonical = JSON.stringify({
+    version: meta?.version || "unversioned",
+    source: sourceStr,
+    source_timestamp: refIso,
+    members: members.map((m) => [m.nse_symbol, m.sector, m.index_weight, m.weight_source, m.instrument_status]),
+  });
+  const checksum = crypto.createHash("sha256").update(canonical).digest("hex");
+
+  return {
+    members,
+    validation: {
+      official_source_verified: officialSourceVerified,
+      duplicate_symbols_count: duplicates.length,
+      duplicate_symbols: duplicates.slice(0, 25),
+      invalid_weights_count: invalidWeightsCount,
+      total_weight_sum: totalWeightSum,
+      weight_sum_valid: weightSumValid,
+      stale_constituent_file: staleConstituentFile,
+      source_timestamp: refIso,
+      imported_at: importedAt,
+      effective_date: effDate,
+      checksum_sha256: checksum,
+      warnings,
+    },
   };
 }
 
@@ -525,6 +689,7 @@ export function loadConfiguredNifty500Universe(
   source: string;
   weight_disclosure: string;
   version: string;
+  validation: Nifty500UniverseValidation;
 } {
   const candidatePaths = [
     configFile ? path.resolve(rootDir, configFile) : null,
@@ -538,41 +703,35 @@ export function loadConfiguredNifty500Universe(
       const raw = JSON.parse(fs.readFileSync(filePath, "utf-8")) as {
         version?: string;
         source?: string;
-        members?: Array<Partial<Nifty500MemberRecord>>;
+        source_timestamp?: string;
+        official_verified?: boolean;
+        members?: Array<Record<string, unknown>>;
       };
       if (Array.isArray(raw.members) && raw.members.length > 0) {
-        const nowIso = new Date().toISOString();
-        const normalized: Nifty500MemberRecord[] = raw.members
-          .filter((m) => typeof m.nse_symbol === "string" && m.nse_symbol.trim().length > 0)
-          .map((m) => {
-            const sym = String(m.nse_symbol).trim().toUpperCase();
-            return {
-              index_id: m.index_id || "NIFTY_500",
-              nse_symbol: sym,
-              instrument: m.instrument || `${sym}-EQ`,
-              exchange_token: m.exchange_token ?? null,
-              company_name: m.company_name || sym,
-              isin: m.isin ?? null,
-              sector: m.sector || "Diversified",
-              industry: m.industry || "General",
-              index_weight: typeof m.index_weight === "number" ? m.index_weight : null,
-              weight_source: m.weight_source || (typeof m.index_weight === "number" ? "OFFICIAL" : "UNKNOWN"),
-              membership_effective_date: m.membership_effective_date || nowIso.slice(0, 10),
-              addition_date: m.addition_date ?? null,
-              removal_date: m.removal_date ?? null,
-              instrument_status: m.instrument_status || "ACTIVE",
-              source: m.source || raw.source || "USER_SUPPLIED_OFFICIAL_UNIVERSE",
-              source_timestamp: m.source_timestamp || nowIso,
-            };
-          });
-        const hasProxy = normalized.some((m) => m.weight_source === "PROXY");
-        return {
-          members: normalized,
-          source: raw.source || path.basename(filePath),
-          weight_disclosure: hasProxy
-            ? "Some weights are labeled PROXY; replace with official NSE constituent weights file for exact index weighting."
-            : "Official constituent weights loaded from configured universe master.",
+        const stat = fs.statSync(filePath);
+        const fileSource = raw.source || path.basename(filePath);
+        const sourceTs = raw.source_timestamp || stat.mtime.toISOString();
+        const { members, validation } = validateAndNormalizeNifty500Members(raw.members, {
           version: raw.version || "official-1.0.0",
+          source: fileSource,
+          source_timestamp: sourceTs,
+          imported_at: new Date().toISOString(),
+          official_verified: raw.official_verified,
+        });
+        const hasProxy = members.some((m) => m.weight_source === "PROXY");
+        const hasUnknown = members.some((m) => m.weight_source === "UNKNOWN");
+        return {
+          members,
+          source: fileSource,
+          weight_disclosure: validation.official_source_verified
+            ? `Verified OFFICIAL NSE constituent weights active (sum=${validation.total_weight_sum ?? "--"}%).`
+            : hasProxy
+            ? "PROXY weights active; replace with official NSE constituent weights file for exact index weighting."
+            : hasUnknown
+            ? "Constituent weight provenance is UNKNOWN or unverified; weighted breadth cannot be treated as official."
+            : "Configured universe loaded.",
+          version: raw.version || "configured-1.0.0",
+          validation,
         };
       }
     } catch {
@@ -580,11 +739,32 @@ export function loadConfiguredNifty500Universe(
     }
   }
 
+  const nowIso = new Date().toISOString();
+  const bundled = buildDefaultNifty500Universe(nowIso);
+  const checksum = crypto
+    .createHash("sha256")
+    .update(JSON.stringify(bundled.map((m) => [m.nse_symbol, m.index_weight, m.weight_source])))
+    .digest("hex");
+  const totalWeight = round2(bundled.reduce((acc, m) => acc + (m.index_weight || 0), 0));
   return {
-    members: buildDefaultNifty500Universe(),
+    members: bundled,
     source: "BUNDLED_NIFTY_500_UNIVERSE",
     weight_disclosure: "PROXY weights active (approximate sector-normalized weights) until official NSE NIFTY 500 weight file is imported.",
     version: "2026.12-bundled-500",
+    validation: {
+      official_source_verified: false,
+      duplicate_symbols_count: 0,
+      duplicate_symbols: [],
+      invalid_weights_count: 0,
+      total_weight_sum: totalWeight,
+      weight_sum_valid: totalWeight >= 85 && totalWeight <= 105,
+      stale_constituent_file: false,
+      source_timestamp: nowIso,
+      imported_at: nowIso,
+      effective_date: nowIso.slice(0, 10),
+      checksum_sha256: checksum,
+      warnings: ["Using bundled NIFTY 500 PROXY weights until an official NSE constituent file is imported."],
+    },
   };
 }
 
@@ -593,6 +773,7 @@ export function buildNifty500CoverageAndBreadth(params: {
   universeVersion: string;
   universeSource: string;
   weightDisclosure: string;
+  validation?: Nifty500UniverseValidation;
   liveLatest: Array<Record<string, unknown>>;
   mtfHistory: Record<string, Record<string, RawRow[]>>;
   instrumentTokensByInstrument: Map<string, string>;
@@ -616,6 +797,7 @@ export function buildNifty500CoverageAndBreadth(params: {
   let missingTokens = 0;
   let liveFreshCount = 0;
   let historicalCount = 0;
+  let staleCount = 0;
   let unknownCount = 0;
   let advances = 0;
   let declines = 0;
@@ -624,6 +806,9 @@ export function buildNifty500CoverageAndBreadth(params: {
   let newLows = 0;
   let weightedSum = 0;
   let weightedPos = 0;
+  let officialMembersCount = 0;
+  let proxyMembersCount = 0;
+  let unknownWeightMembersCount = 0;
   let lowVol = 0;
   let normVol = 0;
   let highVol = 0;
@@ -644,7 +829,9 @@ export function buildNifty500CoverageAndBreadth(params: {
       wAdv: number;
       chgSum: number;
       contribSum: number;
+      officialCount: number;
       proxyCount: number;
+      unknownWeightCount: number;
     }
   >();
 
@@ -652,6 +839,10 @@ export function buildNifty500CoverageAndBreadth(params: {
     const token = m.exchange_token || params.instrumentTokensByInstrument.get(m.instrument) || null;
     if (token) resolvedTokens++;
     else missingTokens++;
+
+    if (m.weight_source === "OFFICIAL") officialMembersCount++;
+    else if (m.weight_source === "PROXY") proxyMembersCount++;
+    else unknownWeightMembersCount++;
 
     const liveQ = liveByInst.get(m.instrument);
     const histMap = params.mtfHistory[m.instrument] || {};
@@ -673,7 +864,8 @@ export function buildNifty500CoverageAndBreadth(params: {
     }
 
     if (quoteFreshness === "LIVE_FRESH") liveFreshCount++;
-    else if (quoteFreshness === "HISTORICAL_RESEARCH" || quoteFreshness === "LIVE_STALE") historicalCount++;
+    else if (quoteFreshness === "LIVE_STALE") staleCount++;
+    else if (quoteFreshness === "HISTORICAL_RESEARCH") historicalCount++;
     else unknownCount++;
 
     const ltp =
@@ -748,7 +940,7 @@ export function buildNifty500CoverageAndBreadth(params: {
       unknownVol++;
     }
 
-    const w = m.index_weight ?? 0;
+    const w = typeof m.index_weight === "number" && m.index_weight > 0 ? m.index_weight : 0;
     if (changePct != null && w > 0) {
       weightedSum += w;
       if (changePct > 0.1) weightedPos += w;
@@ -765,10 +957,14 @@ export function buildNifty500CoverageAndBreadth(params: {
       wAdv: 0,
       chgSum: 0,
       contribSum: 0,
+      officialCount: 0,
       proxyCount: 0,
+      unknownWeightCount: 0,
     };
     sb.total++;
-    if (m.weight_source === "PROXY") sb.proxyCount++;
+    if (m.weight_source === "OFFICIAL") sb.officialCount++;
+    else if (m.weight_source === "PROXY") sb.proxyCount++;
+    else sb.unknownWeightCount++;
     if (changePct != null) {
       sb.observed++;
       sb.chgSum += changePct;
@@ -829,7 +1025,28 @@ export function buildNifty500CoverageAndBreadth(params: {
 
   const observedTotal = advances + declines + unchanged;
   const unweightedBreadthPct = observedTotal > 0 ? round2((advances / observedTotal) * 100) : null;
-  const weightedBreadthPct = weightedSum > 0 ? round2((weightedPos / weightedSum) * 100) : null;
+  const topWeightSource: Nifty500UniverseBreadthReport["weight_source"] =
+    officialMembersCount > 0 && proxyMembersCount === 0 && unknownWeightMembersCount === 0
+      ? "OFFICIAL"
+      : proxyMembersCount > 0 && officialMembersCount === 0 && unknownWeightMembersCount === 0
+      ? "PROXY"
+      : officialMembersCount > 0 && (proxyMembersCount > 0 || unknownWeightMembersCount > 0)
+      ? "MIXED"
+      : proxyMembersCount > 0
+      ? "PROXY"
+      : "UNKNOWN";
+  const weightedBreadthPct =
+    topWeightSource !== "UNKNOWN" && weightedSum > 0
+      ? round2((weightedPos / weightedSum) * 100)
+      : null;
+  const weightedBreadthLabel =
+    topWeightSource === "OFFICIAL"
+      ? "OFFICIAL WEIGHTED BREADTH"
+      : topWeightSource === "PROXY"
+      ? "PROXY WEIGHTED BREADTH (UNOFFICIAL)"
+      : topWeightSource === "MIXED"
+      ? "MIXED/PROXY WEIGHTED BREADTH (UNOFFICIAL)"
+      : "WEIGHTED BREADTH UNKNOWN (UNVERIFIED WEIGHT PROVENANCE)";
   const univAvgChg = observedTotal > 0
     ? Array.from(sectorBuckets.values()).reduce((a, b) => a + b.chgSum, 0) / observedTotal
     : null;
@@ -838,6 +1055,12 @@ export function buildNifty500CoverageAndBreadth(params: {
     .map(([sector, b]) => {
       const obs = b.adv + b.dec + b.unch;
       const avgChg = obs > 0 ? round2(b.chgSum / obs) : null;
+      const secWeightSource: "OFFICIAL" | "PROXY" | "UNKNOWN" =
+        b.officialCount === b.total && b.total > 0
+          ? "OFFICIAL"
+          : b.proxyCount > 0
+          ? "PROXY"
+          : "UNKNOWN";
       return {
         sector,
         total_members: b.total,
@@ -846,12 +1069,14 @@ export function buildNifty500CoverageAndBreadth(params: {
         advances: b.adv,
         declines: b.dec,
         unchanged: b.unch,
-        weighted_breadth_pct: b.wSum > 0 ? round2((b.wAdv / b.wSum) * 100) : null,
+        weighted_breadth_pct:
+          secWeightSource !== "UNKNOWN" && b.wSum > 0 ? round2((b.wAdv / b.wSum) * 100) : null,
         unweighted_breadth_pct: obs > 0 ? round2((b.adv / obs) * 100) : null,
         avg_change_pct: avgChg,
-        sector_contribution_pct: b.observed > 0 ? round2(b.contribSum) : null,
+        sector_contribution_pct:
+          secWeightSource !== "UNKNOWN" && b.observed > 0 ? round2(b.contribSum) : null,
         relative_strength_vs_universe: avgChg != null && univAvgChg != null ? round2(avgChg - univAvgChg) : null,
-        weight_source: (b.proxyCount > 0 ? "PROXY" : "OFFICIAL") as "OFFICIAL" | "PROXY" | "UNKNOWN",
+        weight_source: secWeightSource,
       };
     })
     .sort((a, b) => b.total_members - a.total_members);
@@ -861,13 +1086,18 @@ export function buildNifty500CoverageAndBreadth(params: {
     index_id: "NIFTY_500",
     universe_version: params.universeVersion,
     source: params.universeSource,
+    weight_source: topWeightSource,
+    weighted_breadth_label: weightedBreadthLabel,
     weight_disclosure: params.weightDisclosure,
+    configured_members: params.members.length,
     total_members: params.members.length,
     active_members: params.members.filter((m) => m.instrument_status === "ACTIVE").length,
     resolved_tokens: resolvedTokens,
     missing_tokens: missingTokens,
     live_fresh_count: liveFreshCount,
     historical_count: historicalCount,
+    stale_count: staleCount,
+    evaluated_count: observedTotal,
     unknown_count: unknownCount,
     advances,
     declines,
@@ -888,6 +1118,7 @@ export function buildNifty500CoverageAndBreadth(params: {
     new_lows: newLows,
     sectors,
     subscription_coverage: params.subscriptionCoverage,
+    validation: params.validation,
   };
 
   return { snapshots, report };
