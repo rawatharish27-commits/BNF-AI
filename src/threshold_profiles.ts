@@ -1,5 +1,6 @@
 import type {
   AdaptiveScenarioId,
+  CalibrationCohort,
   MarketRegimeTag,
   MarketSessionPhase,
   RawRow,
@@ -139,6 +140,7 @@ export function resolveThresholdProfile(ctx: ThresholdResolutionContext): Thresh
 
 export interface WalkForwardCalibrationResult {
   profile: ThresholdProfile;
+  calibration_cohort: CalibrationCohort;
   calibrated: boolean;
   train_trades: number;
   validation_trades: number;
@@ -148,6 +150,13 @@ export interface WalkForwardCalibrationResult {
   candidate_multiples_tested: number[];
   selected_displacement_mult: number;
   guard_reason: string;
+}
+
+export function inferCalibrationCohort(instrument: string): CalibrationCohort {
+  const upper = String(instrument || "").toUpperCase();
+  if (upper.startsWith("MCX-")) return "MCX_COMMODITY";
+  if (upper.endsWith("-EQ")) return "NIFTY_500_EQUITY";
+  return "INDEX";
 }
 
 /**
@@ -161,8 +170,10 @@ export function runWalkForwardThresholdCalibration(
   bars: RawRow[],
   underlying: "BANKNIFTY" | "NIFTY",
   instrument: string,
-  timeframe: TimeframeKey
+  timeframe: TimeframeKey,
+  explicitCohort?: CalibrationCohort
 ): WalkForwardCalibrationResult {
+  const calibration_cohort = explicitCohort || inferCalibrationCohort(instrument);
   const regime = detectAdaptiveMarketRegime({ instrument, timeframe, bars });
   const vol = resolveVolatilityBucket(regime.all_regimes);
   const baseProfile = resolveThresholdProfile({
@@ -175,6 +186,7 @@ export function runWalkForwardThresholdCalibration(
   if (bars.length < 90) {
     return {
       profile: baseProfile,
+      calibration_cohort,
       calibrated: false,
       train_trades: 0,
       validation_trades: 0,
@@ -183,7 +195,7 @@ export function runWalkForwardThresholdCalibration(
       test_win_rate_pct: null,
       candidate_multiples_tested: [],
       selected_displacement_mult: baseProfile.displacement_atr_mult,
-      guard_reason: `Insufficient bars (${bars.length}/90 minimum) for chronological Train/Validation/Test split.`,
+      guard_reason: `Insufficient bars (${bars.length}/90 minimum) for chronological Train/Validation/Test split (${calibration_cohort} cohort).`,
     };
   }
 
@@ -248,6 +260,7 @@ export function runWalkForwardThresholdCalibration(
 
   return {
     profile,
+    calibration_cohort,
     calibrated: validated,
     train_trades: fullSim.splits.train.trades,
     validation_trades: fullSim.splits.validation.trades,
@@ -257,7 +270,7 @@ export function runWalkForwardThresholdCalibration(
     candidate_multiples_tested: candidateMultiples,
     selected_displacement_mult: profile.displacement_atr_mult,
     guard_reason: validated
-      ? "Validated on untouched OOS test split"
-      : "Small sample guard active: production defaults preserved without overfitting",
+      ? `Validated on untouched OOS test split (${calibration_cohort} cohort)`
+      : `Small sample guard active (${calibration_cohort} cohort): production defaults preserved without overfitting`,
   };
 }

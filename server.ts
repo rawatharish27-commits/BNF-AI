@@ -26,12 +26,16 @@ import {
   SmartAPIError,
   startConnectionWorker,
   startHistorySyncWorker,
+  startMcxSyncWorker,
   startStockSyncWorker,
   stopLiveCollector,
   type HistorySyncScope,
 } from "./src/smartapi.js";
+import { normalizeNifty500Member } from "./src/universe_master.js";
 import type {
+  CalibrationCohort,
   CredentialsMap,
+  Nifty500MemberRecord,
   ProvisionalReviewStatus,
   ResearchExecutionVariant,
   TimeframeKey,
@@ -81,11 +85,12 @@ function parseTimeframe(value: unknown): TimeframeKey {
   return valid.includes(raw) ? raw : "5m";
 }
 
-function parseAsset(value: unknown): "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" {
+function parseAsset(value: unknown): "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | "COMMODITY" {
   const v = String(value || "").toUpperCase();
   if (v === "FUTURES") return "FUTURES";
   if (v === "OPTIONS") return "OPTIONS";
   if (v === "EQUITY") return "EQUITY";
+  if (v === "COMMODITY") return "COMMODITY";
   return "SPOT";
 }
 
@@ -107,10 +112,15 @@ app.get("/health", (_req, res) => {
     database_connected: dbHealth.connected,
     sqlite_integrity: integrity,
     database_counts: dbHealth.counts || null,
+    schema_migrations_count: db.listSchemaMigrations().length,
     indices: ["BANKNIFTY", "NIFTY"],
     timeframes: ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1D", "1W"],
     signal_analytics: store.getSignalAnalytics().analytics,
     market_stream: store.streamStatus.state === "NOT_CONFIGURED" ? null : store.streamStatus,
+    tick_telemetry: store.tickTelemetry,
+    subscription_coverage: store.getSubscriptionCoverageReport(),
+    storage_policy: store.getStoragePolicy(),
+    multi_asset_coverage: store.getMultiAssetEngineCoverage(),
     order_execution: false,
   });
 });
@@ -142,7 +152,16 @@ app.get("/adaptive-decision", (req, res) => {
 app.get("/thresholds/calibrate", (req, res) => {
   const sym = parseUnderlying(req.query.underlying);
   const tf = parseTimeframe(req.query.tf);
-  res.json(store.getWalkForwardCalibration(sym, tf));
+  const rawCohort = String(req.query.cohort || "").toUpperCase();
+  const cohort: CalibrationCohort | undefined =
+    rawCohort === "INDEX" || rawCohort === "NIFTY_500_EQUITY" || rawCohort === "MCX_COMMODITY"
+      ? (rawCohort as CalibrationCohort)
+      : undefined;
+  const instrument =
+    typeof req.query.instrument === "string" && req.query.instrument.trim()
+      ? req.query.instrument.trim()
+      : undefined;
+  res.json(store.getWalkForwardCalibration(sym, tf, cohort, instrument));
 });
 
 app.get("/analytics", (req, res) => {
@@ -265,6 +284,203 @@ app.post("/stocks/sync", (req, res) => {
   }
 });
 
+app.get("/reconciliation", (req, res) => {
+  const sym = parseUnderlying(req.query.underlying);
+  const tf = parseTimeframe(req.query.tf);
+  res.json(store.getPriceReconciliation(sym, tf));
+});
+
+app.get("/ticks/telemetry", (_req, res) => {
+  res.json({
+    generated_at: new Date().toISOString(),
+    counters: store.tickTelemetry,
+    rejection_count: store.tickRejections.length,
+    storage_policy: store.getStoragePolicy(),
+  });
+});
+
+app.get("/ticks/rejections", (req, res) => {
+  const limit = Math.max(10, Math.min(500, Number(req.query.limit) || 100));
+  const recent = store.tickRejections.slice(-limit).reverse();
+  res.json({
+    count: recent.length,
+    total_recorded: store.tickRejections.length,
+    rejections: recent,
+  });
+});
+
+app.get("/storage-policy", (_req, res) => {
+  res.json(store.getStoragePolicy());
+});
+
+app.post("/storage-policy", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  try {
+    const patch = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+    res.json(store.updateStoragePolicy(patch));
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : "Invalid storage policy." });
+  }
+});
+
+app.get("/universe/nifty500", (req, res) => {
+  const sectorFilter = String(req.query.sector || "").trim().toUpperCase();
+  const search = String(req.query.search || "").trim().toUpperCase();
+  const limit = Math.max(1, Math.min(600, Number(req.query.limit) || 500));
+  const { report, snapshots } = store.getNifty500UniverseReport();
+  const filtered = snapshots.filter((row) => {
+    if (sectorFilter && row.sector.toUpperCase() !== sectorFilter) return false;
+    if (
+      search &&
+      !row.nse_symbol.toUpperCase().includes(search) &&
+      !row.company_name.toUpperCase().includes(search) &&
+      !row.sector.toUpperCase().includes(search)
+    ) {
+      return false;
+    }
+    return true;
+  });
+  res.json({
+    generated_at: report.generated_at,
+    universe_version: report.universe_version,
+    universe_source: report.source,
+    weight_disclosure: report.weight_disclosure,
+    total_members: report.total_members,
+    filtered_count: filtered.length,
+    sectors: report.sectors.map((s) => s.sector),
+    members: filtered.slice(0, limit),
+  });
+});
+
+app.get("/universe/nifty500/breadth", (_req, res) => {
+  const { report } = store.getNifty500UniverseReport();
+  res.json(report);
+});
+
+app.get("/universe/nifty500/coverage", (_req, res) => {
+  const { report, snapshots } = store.getNifty500UniverseReport();
+  const subscription = store.getSubscriptionCoverageReport();
+  const missingTokens = snapshots
+    .filter((s) => !s.exchange_token)
+    .map((s) => ({ symbol: s.nse_symbol, sector: s.sector, reason: "UNRESOLVED_NSE_EQUITY_TOKEN" }));
+  res.json({
+    generated_at: report.generated_at,
+    universe_version: report.universe_version,
+    total_members: report.total_members,
+    mapped_tokens_count: report.resolved_tokens,
+    missing_tokens_count: report.missing_tokens,
+    live_fresh_count: report.live_fresh_count,
+    historical_synced_count: report.historical_count,
+    subscription,
+    missing_tokens_sample: missingTokens.slice(0, 60),
+    sectors_summary: report.sectors,
+  });
+});
+
+app.post("/universe/nifty500/import", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+  if (!Array.isArray(body.members) || !body.members.length) {
+    return res.status(400).json({ detail: "Expected non-empty members array in NIFTY 500 import payload." });
+  }
+  const normalized: Nifty500MemberRecord[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < body.members.length; i++) {
+    const raw = body.members[i];
+    if (!raw || typeof raw !== "object") continue;
+    const rec = raw as Record<string, unknown>;
+    const sym = String(rec.symbol || "").trim().toUpperCase();
+    if (!sym || seen.has(sym)) continue;
+    seen.add(sym);
+    normalized.push(
+      normalizeNifty500Member(
+        {
+          symbol: sym,
+          company_name: typeof rec.company_name === "string" ? rec.company_name : sym,
+          sector: typeof rec.sector === "string" ? rec.sector : "UNCLASSIFIED",
+          index_weight_pct: typeof rec.index_weight_pct === "number" ? rec.index_weight_pct : null,
+          weight_source: rec.weight_source === "OFFICIAL" ? "OFFICIAL" : "PROXY",
+          smartapi_token: typeof rec.smartapi_token === "string" ? rec.smartapi_token : null,
+          exchange: "NSE",
+          constituent_rank: typeof rec.constituent_rank === "number" ? rec.constituent_rank : i + 1,
+        },
+        i
+      )
+    );
+  }
+  if (!normalized.length) {
+    return res.status(400).json({ detail: "No valid symbols found in NIFTY 500 import payload." });
+  }
+  const result = store.importNifty500Universe(normalized, {
+    version: typeof body.version === "string" ? body.version : undefined,
+    source: typeof body.source === "string" ? body.source : undefined,
+    weight_disclosure: typeof body.weight_disclosure === "string" ? body.weight_disclosure : undefined,
+  });
+  return res.json({ ok: true, ...result });
+});
+
+app.get("/commodities", (_req, res) => {
+  res.json(store.getMcxMarketReport());
+});
+
+app.get("/commodities/coverage", (_req, res) => {
+  const report = store.getMcxMarketReport();
+  res.json({
+    generated_at: report.generated_at,
+    configured_contracts: report.total_contracts,
+    resolved_tokens: report.resolved_tokens,
+    live_fresh_count: report.live_fresh_count,
+    historical_count: report.historical_count,
+    unknown_count: report.unknown_count,
+    categories: report.categories,
+    contracts: store.mcxContracts,
+    sessions: report.contracts.map((s) => ({
+      instrument: s.instrument,
+      symbol: s.base_commodity,
+      category: s.category,
+      session_phase: s.session_phase,
+      session_hours: s.trading_session,
+      data_status: s.feed_quality,
+      price_source: s.quote_freshness,
+      expiry: s.expiry,
+      tick_size: s.tick_size,
+      lot_size: s.lot_size,
+      multiplier: s.contract_multiplier,
+      unit: s.price_unit,
+    })),
+  });
+});
+
+app.get("/commodities/:symbol/analytics", (req, res) => {
+  const detail = store.getMcxContractAnalytics(req.params.symbol);
+  if (!detail) {
+    return res.status(404).json({ detail: `MCX commodity contract ${req.params.symbol} not found.` });
+  }
+  return res.json(detail);
+});
+
+app.post("/commodities/sync", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  try {
+    return res.status(202).json(startMcxSyncWorker());
+  } catch (err) {
+    if (err instanceof Error && err.name === "ValidationError") {
+      return res.status(400).json({ detail: err.message });
+    }
+    return res.status(409).json({
+      detail: err instanceof Error ? err.message : "Unable to start MCX commodities sync.",
+    });
+  }
+});
+
+app.get("/db/migrations", (_req, res) => {
+  res.json({
+    migrations: db.listSchemaMigrations(),
+    integrity: db.integrityCheck(),
+    counts: db.ping().counts || null,
+  });
+});
+
 app.get("/summary", (_req, res) => {
   res.json({
     raw_events: store.rawEvents.length,
@@ -338,9 +554,9 @@ app.post("/alerts/send-summary", async (req, res) => {
   }
   lines.push(`Note: ${decision.rationale}`, `⚠️ Read-only research terminal; zero broker order placed.`);
   const delivery = await sendTelegramAlert(lines.join("\n"), "MANUAL", {
-    alert_category: "SYSTEM_HEALTH",
+    alert_category: "RESEARCH_EVENT",
     validation: {
-      alert_category: "SYSTEM_HEALTH",
+      alert_category: "RESEARCH_EVENT",
       verdict: decision.verdict,
       direction: decision.trade_plan.direction ?? null,
       asset_class: decision.instrument?.includes("-FUT") ? "FUTURES" : "SPOT",
@@ -369,6 +585,45 @@ app.post("/alerts/send-summary", async (req, res) => {
     return res.status(502).json({ detail: delivery.error || "Telegram delivery failed." });
   }
   return res.json({ status: "SENT", underlying: sym });
+});
+
+app.post("/alerts/send-health", async (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  if (!store.telegramConfigured()) {
+    return res.status(409).json({ detail: "Save Telegram Bot Token & Chat ID in Settings first." });
+  }
+  const dbHealth = db.ping();
+  const integrity = db.integrityCheck();
+  const ticks = store.tickTelemetry;
+  const sub = store.getSubscriptionCoverageReport();
+  const msg = [
+    `🛠️ BNF-AI SYSTEM HEALTH REPORT`,
+    `DB Integrity: ${integrity.ok ? "OK" : "DEGRADED"} | Stream: ${store.streamStatus.state} (${store.streamStatus.method || "NONE"})`,
+    `Ticks: Received ${ticks.received_packets} | Valid ${ticks.valid_price_ticks} | Accepted ${ticks.accepted_ticks} | Rejected ${ticks.rejected_ticks} | Persisted Raw ${ticks.persisted_raw_ticks}`,
+    `Subscriptions: ${sub.total_subscribed_tokens} active | Tier1 ${sub.tier1_core_subscribed} | Tier2 ${sub.tier2_priority_subscribed} | Tier3 ${sub.tier3_universe_subscribed}`,
+    `Database Rows: Raw ${dbHealth.counts?.raw_events ?? 0} | Scenarios ${dbHealth.counts?.scenario_cases ?? 0}`,
+  ].join("\n");
+  const delivery = await sendTelegramAlert(msg, "MANUAL", {
+    alert_category: "SYSTEM_HEALTH",
+    validation: {
+      alert_category: "SYSTEM_HEALTH",
+      instrument: "SYSTEM_HEALTH",
+      rationale: "System telemetry and stream health digest.",
+    },
+  });
+  if (delivery.status === "BLOCKED_VALIDATOR") {
+    return res.status(422).json({
+      detail: delivery.error || "Pre-send validator blocked system health alert.",
+      blocked_reasons: delivery.blocked_reasons || [],
+    });
+  }
+  if (delivery.status === "PAUSED") {
+    return res.status(409).json({ detail: delivery.error || "Telegram alerts are paused by operator." });
+  }
+  if (delivery.status !== "SENT") {
+    return res.status(502).json({ detail: delivery.error || "Telegram delivery failed." });
+  }
+  return res.json({ status: "SENT", alert_category: "SYSTEM_HEALTH" });
 });
 
 app.post("/alerts/pause", (req, res) => {
@@ -546,7 +801,11 @@ app.post("/strategy/run", (req, res) => {
   try {
     const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
     const sym = parseUnderlying(body.underlying ?? req.query.underlying);
-    const assetClass = parseAsset(body.asset_class ?? req.query.asset_class ?? "FUTURES");
+    const rawStratAsset = String(body.asset_class ?? req.query.asset_class ?? "FUTURES").toUpperCase();
+    const assetClass: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" =
+      rawStratAsset === "SPOT" || rawStratAsset === "OPTIONS" || rawStratAsset === "EQUITY"
+        ? (rawStratAsset as "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY")
+        : "FUTURES";
     const tf = parseTimeframe(body.timeframe ?? req.query.timeframe ?? "5m");
     const variant = parseVariant(body.variant ?? req.query.variant);
     const instrument = typeof body.instrument === "string" && body.instrument.trim() ? body.instrument.trim() : undefined;
@@ -853,7 +1112,7 @@ app.get("/history/catalog", (_req, res) => {
 app.post("/history/sync", (req, res) => {
   if (!requireDashboardRequest(req, res)) return;
   const rawScope = String(req.body?.scope ?? req.query.scope ?? "ALL").toUpperCase();
-  const validScopes: HistorySyncScope[] = ["ALL", "SPOT", "FUTURES", "OPTIONS", "STOCKS"];
+  const validScopes: HistorySyncScope[] = ["ALL", "SPOT", "FUTURES", "OPTIONS", "STOCKS", "MCX"];
   const scope: HistorySyncScope = validScopes.includes(rawScope as HistorySyncScope)
     ? (rawScope as HistorySyncScope)
     : "ALL";

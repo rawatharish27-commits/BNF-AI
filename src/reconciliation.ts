@@ -1,0 +1,389 @@
+import type {
+  DailyVsIntradayContext,
+  InstrumentMeta,
+  PerInstrumentFreshnessState,
+  RawRow,
+  TimeframeKey,
+  UnderlyingPriceReconciliation,
+  UnderlyingSymbol,
+} from "./types.js";
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+export function todayIstDate(nowMs = Date.now()): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(nowMs));
+}
+
+export function computeFreshness(
+  quoteIso: string | null | undefined,
+  hasBars: boolean,
+  staleAfterSeconds: number,
+  nowMs: number
+): { freshness: PerInstrumentFreshnessState; ageSeconds: number | null } {
+  if (quoteIso) {
+    const ms = Date.parse(quoteIso);
+    if (Number.isFinite(ms)) {
+      const age = Math.max(0, Math.round((nowMs - ms) / 1000));
+      return {
+        freshness: age <= staleAfterSeconds ? "LIVE_FRESH" : "LIVE_STALE",
+        ageSeconds: age,
+      };
+    }
+    return { freshness: "LIVE_STALE", ageSeconds: null };
+  }
+  return {
+    freshness: hasBars ? "HISTORICAL_RESEARCH" : "UNAVAILABLE",
+    ageSeconds: null,
+  };
+}
+
+export function reconcileUnderlyingPrices(params: {
+  underlying: string;
+  spotQuote: Record<string, unknown> | null;
+  futQuote: Record<string, unknown> | null;
+  nextFutQuote?: Record<string, unknown> | null;
+  spotBars: RawRow[];
+  futBars: RawRow[];
+  futMeta?: InstrumentMeta | null;
+  nearFutMeta?: InstrumentMeta | null;
+  nextFutMeta?: InstrumentMeta | null;
+  maxSkewSeconds: number;
+  staleAfterSeconds: number;
+  nowMs?: number;
+}): UnderlyingPriceReconciliation {
+  const nowMs = params.nowMs ?? Date.now();
+  const evaluatedAt = new Date(nowMs).toISOString();
+  const reasons: string[] = [];
+  const effectiveFutMeta = params.nearFutMeta ?? params.futMeta ?? null;
+
+  const spotLastBar = params.spotBars.length ? params.spotBars[params.spotBars.length - 1] : null;
+  const futLastBar = params.futBars.length ? params.futBars[params.futBars.length - 1] : null;
+
+  const spotLtpRaw = params.spotQuote?.last_price ?? spotLastBar?.close ?? null;
+  const futLtpRaw = params.futQuote?.last_price ?? futLastBar?.close ?? null;
+  const nextFutLtpRaw = params.nextFutQuote?.last_price ?? null;
+  const spotLtp = typeof spotLtpRaw === "number" && Number.isFinite(spotLtpRaw) && spotLtpRaw > 0 ? round2(spotLtpRaw) : null;
+  const futLtp = typeof futLtpRaw === "number" && Number.isFinite(futLtpRaw) && futLtpRaw > 0 ? round2(futLtpRaw) : null;
+  const nextFutLtp = typeof nextFutLtpRaw === "number" && Number.isFinite(nextFutLtpRaw) && nextFutLtpRaw > 0 ? round2(nextFutLtpRaw) : null;
+
+  const spotExTs =
+    (typeof params.spotQuote?.timestamp === "string" && params.spotQuote.timestamp) ||
+    spotLastBar?.timestamp ||
+    null;
+  const futExTs =
+    (typeof params.futQuote?.timestamp === "string" && params.futQuote.timestamp) ||
+    futLastBar?.timestamp ||
+    null;
+  const spotRecTs =
+    (typeof params.spotQuote?.receive_time === "string" && params.spotQuote.receive_time) ||
+    spotLastBar?.receive_time ||
+    null;
+  const futRecTs =
+    (typeof params.futQuote?.receive_time === "string" && params.futQuote.receive_time) ||
+    futLastBar?.receive_time ||
+    null;
+
+  const spotFresh = computeFreshness(
+    typeof params.spotQuote?.receive_time === "string"
+      ? params.spotQuote.receive_time
+      : typeof params.spotQuote?.timestamp === "string"
+      ? params.spotQuote.timestamp
+      : null,
+    params.spotBars.length > 0,
+    params.staleAfterSeconds,
+    nowMs
+  );
+  const futFresh = computeFreshness(
+    typeof params.futQuote?.receive_time === "string"
+      ? params.futQuote.receive_time
+      : typeof params.futQuote?.timestamp === "string"
+      ? params.futQuote.timestamp
+      : null,
+    params.futBars.length > 0,
+    params.staleAfterSeconds,
+    nowMs
+  );
+
+  const spotExMs = spotExTs ? Date.parse(spotExTs) : NaN;
+  const futExMs = futExTs ? Date.parse(futExTs) : NaN;
+  const skewSeconds =
+    Number.isFinite(spotExMs) && Number.isFinite(futExMs)
+      ? round2(Math.abs(spotExMs - futExMs) / 1000)
+      : null;
+  const skewExceeded = skewSeconds !== null && skewSeconds > params.maxSkewSeconds;
+  if (skewExceeded) {
+    reasons.push(`Timestamp skew ${skewSeconds}s exceeds max ${params.maxSkewSeconds}s`);
+  }
+
+  const futContractId =
+    effectiveFutMeta?.instrument ||
+    (typeof params.futQuote?.instrument === "string" ? params.futQuote.instrument : null) ||
+    futLastBar?.instrument ||
+    null;
+  const futExpiry = effectiveFutMeta?.expiry || futLastBar?.expiry || null;
+  const todayIst = todayIstDate(nowMs);
+  const isExpiredContract = Boolean(futExpiry && futExpiry < todayIst);
+  if (isExpiredContract) {
+    reasons.push(`Futures contract ${futContractId || "UNKNOWN"} expiry ${futExpiry} is expired (< ${todayIst})`);
+  }
+
+  if (spotLtp === null) reasons.push("Spot LTP unavailable");
+  if (futLtp === null) reasons.push("Futures LTP unavailable");
+  if (spotFresh.freshness === "LIVE_STALE") reasons.push("Spot live quote is stale");
+  if (futFresh.freshness === "LIVE_STALE") reasons.push("Futures live quote is stale");
+
+  // Mixed freshness (e.g., Spot live fresh + Futures live stale, or live + historical mismatch) invalidates synchronized basis
+  const mixedLiveStale =
+    (spotFresh.freshness === "LIVE_STALE" && futFresh.freshness === "LIVE_FRESH") ||
+    (futFresh.freshness === "LIVE_STALE" && spotFresh.freshness === "LIVE_FRESH") ||
+    (spotFresh.freshness === "LIVE_FRESH" && futFresh.freshness === "HISTORICAL_RESEARCH") ||
+    (futFresh.freshness === "LIVE_FRESH" && spotFresh.freshness === "HISTORICAL_RESEARCH");
+  if (mixedLiveStale) {
+    reasons.push(`Mixed quote freshness (${spotFresh.freshness} vs ${futFresh.freshness}) precludes reliable basis`);
+  }
+
+  const bothLiveStale = spotFresh.freshness === "LIVE_STALE" && futFresh.freshness === "LIVE_STALE";
+  if (bothLiveStale) {
+    reasons.push("Both Spot and Futures live quotes are stale");
+  }
+
+  const canComputeBasis =
+    spotLtp !== null &&
+    futLtp !== null &&
+    !skewExceeded &&
+    !isExpiredContract &&
+    !mixedLiveStale &&
+    !bothLiveStale;
+
+  const basis = canComputeBasis ? round2(futLtp - spotLtp) : null;
+  const basisPct = canComputeBasis && spotLtp > 0 && basis !== null ? round2((basis / spotLtp) * 100) : null;
+
+  let quoteFreshness: PerInstrumentFreshnessState = "UNAVAILABLE";
+  if (spotFresh.freshness === "LIVE_FRESH" && futFresh.freshness === "LIVE_FRESH") {
+    quoteFreshness = "LIVE_FRESH";
+  } else if (spotFresh.freshness === "LIVE_STALE" || futFresh.freshness === "LIVE_STALE") {
+    quoteFreshness = "LIVE_STALE";
+  } else if (spotFresh.freshness === "HISTORICAL_RESEARCH" || futFresh.freshness === "HISTORICAL_RESEARCH") {
+    quoteFreshness = "HISTORICAL_RESEARCH";
+  } else if (spotFresh.freshness === "LIVE_FRESH" || futFresh.freshness === "LIVE_FRESH") {
+    quoteFreshness = "LIVE_FRESH";
+  }
+
+  let sourceQuality: UnderlyingPriceReconciliation["source_quality"] = "UNKNOWN";
+  if (isExpiredContract) {
+    sourceQuality = "INVALID";
+  } else if (spotLtp === null && futLtp === null) {
+    sourceQuality = "UNKNOWN";
+  } else if (skewExceeded || mixedLiveStale || bothLiveStale || spotLtp === null || futLtp === null) {
+    sourceQuality = "DEGRADED";
+  } else {
+    sourceQuality = "HEALTHY";
+  }
+
+  const calendarSpread = futLtp !== null && nextFutLtp !== null ? round2(nextFutLtp - futLtp) : null;
+  const reconciliationStatus: UnderlyingPriceReconciliation["reconciliation_status"] =
+    isExpiredContract || mixedLiveStale
+      ? "MISMATCH"
+      : skewExceeded
+      ? "SKEW_EXCEEDED"
+      : bothLiveStale || spotFresh.freshness === "LIVE_STALE" || futFresh.freshness === "LIVE_STALE"
+      ? "STALE"
+      : canComputeBasis
+      ? "RECONCILED"
+      : "UNKNOWN";
+  const reconciliationReason =
+    reasons[0] ||
+    (canComputeBasis
+      ? `Spot ${params.underlying}-SPOT vs ${futContractId || "FUT"} synchronized (skew ${skewSeconds ?? 0}s)`
+      : "Spot or Futures quote unavailable");
+
+  return {
+    underlying: params.underlying,
+    evaluated_at: evaluatedAt,
+    spot_instrument: `${params.underlying}-SPOT`,
+    futures_instrument: futContractId,
+    spot_ltp: spotLtp,
+    futures_ltp: futLtp,
+    next_futures_ltp: nextFutLtp,
+    futures_contract_id: futContractId,
+    futures_expiry: futExpiry,
+    spot_timestamp: spotRecTs || spotExTs,
+    futures_timestamp: futRecTs || futExTs,
+    spot_exchange_timestamp: spotExTs,
+    futures_exchange_timestamp: futExTs,
+    spot_receive_timestamp: spotRecTs,
+    futures_receive_timestamp: futRecTs,
+    timestamp_skew_seconds: skewSeconds,
+    max_allowed_skew_seconds: params.maxSkewSeconds,
+    skew_exceeded: skewExceeded,
+    basis,
+    basis_pct: basisPct,
+    calendar_spread: calendarSpread,
+    basis_status: canComputeBasis ? "VALID" : "UNKNOWN",
+    reconciliation_status: reconciliationStatus,
+    reconciliation_reason: reconciliationReason,
+    spot_freshness: spotFresh.freshness,
+    futures_freshness: futFresh.freshness,
+    quote_freshness: quoteFreshness,
+    source_quality: sourceQuality,
+    stale_or_mismatch_reasons: reasons,
+  };
+}
+
+export function deriveBarStructureDirection(bars: RawRow[]): "BULLISH" | "BEARISH" | "NEUTRAL" | "UNAVAILABLE" {
+  if (bars.length < 6) return "UNAVAILABLE";
+  const recent = bars.slice(-24);
+  const first = recent[0];
+  const last = recent[recent.length - 1];
+  const mid = recent[Math.floor(recent.length / 2)];
+  const highs = recent.map((b) => b.high ?? b.close);
+  const lows = recent.map((b) => b.low ?? b.close);
+  const firstHalfHigh = Math.max(...highs.slice(0, Math.floor(recent.length / 2)));
+  const secondHalfHigh = Math.max(...highs.slice(Math.floor(recent.length / 2)));
+  const firstHalfLow = Math.min(...lows.slice(0, Math.floor(recent.length / 2)));
+  const secondHalfLow = Math.min(...lows.slice(Math.floor(recent.length / 2)));
+  const hh = secondHalfHigh > firstHalfHigh;
+  const hl = secondHalfLow > firstHalfLow;
+  const lh = secondHalfHigh < firstHalfHigh;
+  const ll = secondHalfLow < firstHalfLow;
+  const slopeUp = last.close > first.close && last.close >= mid.close;
+  const slopeDown = last.close < first.close && last.close <= mid.close;
+  if ((hh && hl) || (hl && slopeUp)) return "BULLISH";
+  if ((lh && ll) || (lh && slopeDown)) return "BEARISH";
+  if (slopeUp) return "BULLISH";
+  if (slopeDown) return "BEARISH";
+  return "NEUTRAL";
+}
+
+export function buildDailyVsIntradayContext(params: {
+  underlying: UnderlyingSymbol | string;
+  dailySpotBars?: RawRow[];
+  dailyBars?: RawRow[];
+  spotLtp?: number | null;
+  intradaySpotBars?: RawRow[];
+  intradayFuturesBars?: RawRow[];
+  intradayBars?: RawRow[];
+  selectedAssetBars?: RawRow[];
+  selectedAsset?: string;
+  intradayTimeframe?: TimeframeKey;
+  htfMap?: Record<"15m" | "30m" | "1h" | "4h" | "1D" | "1W", RawRow[]>;
+  marketState?: string;
+  nowMs?: number;
+}): DailyVsIntradayContext {
+  const nowMs = params.nowMs ?? Date.now();
+  const todayIst = todayIstDate(nowMs);
+  const dailySource = params.dailySpotBars ?? params.dailyBars ?? [];
+  const sorted1d = [...dailySource].sort(
+    (a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp)
+  );
+  const last1d = sorted1d.length ? sorted1d[sorted1d.length - 1] : null;
+  const last1dIstDay = last1d ? new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(Date.parse(last1d.timestamp))) : null;
+  const isTodayForming = last1dIstDay === todayIst && (params.marketState || "CLOSED") === "OPEN";
+  const prevCompleted1d = isTodayForming
+    ? sorted1d.length >= 2
+      ? sorted1d[sorted1d.length - 2]
+      : null
+    : last1d;
+
+  const prevClose = prevCompleted1d && Number.isFinite(prevCompleted1d.close) ? round2(prevCompleted1d.close) : null;
+  const fallbackIntraday = params.selectedAssetBars ?? params.intradayBars ?? [];
+  const currentSpot =
+    params.spotLtp != null && Number.isFinite(params.spotLtp)
+      ? round2(params.spotLtp)
+      : last1d && Number.isFinite(last1d.close)
+      ? round2(last1d.close)
+      : fallbackIntraday.length
+      ? round2(fallbackIntraday[fallbackIntraday.length - 1].close)
+      : null;
+  const dailyRetPct =
+    prevClose != null && prevClose > 0 && currentSpot != null
+      ? round2(((currentSpot - prevClose) / prevClose) * 100)
+      : null;
+  const dailyCandleStatus: DailyVsIntradayContext["daily_candle_status"] =
+    !sorted1d.length ? "UNKNOWN" : isTodayForming ? "FORMING" : "COMPLETED";
+  const dailyDirection: DailyVsIntradayContext["daily_direction"] =
+    dailyRetPct == null
+      ? "UNKNOWN"
+      : dailyRetPct > 0.1
+      ? "BULLISH"
+      : dailyRetPct < -0.1
+      ? "BEARISH"
+      : "NEUTRAL";
+
+  const intradaySpotStruct = deriveBarStructureDirection(params.intradaySpotBars ?? fallbackIntraday);
+  const intradayFutStruct = deriveBarStructureDirection(params.intradayFuturesBars ?? fallbackIntraday);
+  const selectedStruct = deriveBarStructureDirection(fallbackIntraday);
+  const selectedAssetLabel = params.selectedAsset || params.intradayTimeframe || "INTRADAY";
+
+  const primaryIntraday = selectedStruct !== "UNAVAILABLE"
+    ? selectedStruct
+    : intradaySpotStruct !== "UNAVAILABLE"
+    ? intradaySpotStruct
+    : intradayFutStruct;
+
+  const conflict =
+    (dailyDirection === "BULLISH" && primaryIntraday === "BEARISH") ||
+    (dailyDirection === "BEARISH" && primaryIntraday === "BULLISH") ||
+    (intradaySpotStruct !== "UNAVAILABLE" &&
+      intradayFutStruct !== "UNAVAILABLE" &&
+      intradaySpotStruct !== "NEUTRAL" &&
+      intradayFutStruct !== "NEUTRAL" &&
+      intradaySpotStruct !== intradayFutStruct);
+
+  const combinedLabel =
+    dailyDirection !== "UNKNOWN" && primaryIntraday !== "UNAVAILABLE"
+      ? `DAILY ${dailyDirection} / INTRADAY ${primaryIntraday}`
+      : dailyDirection !== "UNKNOWN"
+      ? `DAILY ${dailyDirection} / INTRADAY UNAVAILABLE`
+      : primaryIntraday !== "UNAVAILABLE"
+      ? `DAILY UNKNOWN / INTRADAY ${primaryIntraday}`
+      : "DAILY UNKNOWN / INTRADAY UNAVAILABLE";
+
+  let conflictDetail: string | null = null;
+  if (dailyDirection === "BULLISH" && primaryIntraday === "BEARISH") {
+    conflictDetail = `Positive daily change (${dailyRetPct ?? "--"}%) diverges from bearish intraday ${selectedAssetLabel} structure.`;
+  } else if (dailyDirection === "BEARISH" && primaryIntraday === "BULLISH") {
+    conflictDetail = `Negative daily change (${dailyRetPct ?? "--"}%) diverges from bullish intraday ${selectedAssetLabel} recovery.`;
+  } else if (
+    intradaySpotStruct !== "UNAVAILABLE" &&
+    intradayFutStruct !== "UNAVAILABLE" &&
+    intradaySpotStruct !== "NEUTRAL" &&
+    intradayFutStruct !== "NEUTRAL" &&
+    intradaySpotStruct !== intradayFutStruct
+  ) {
+    conflictDetail = `Intraday Spot structure (${intradaySpotStruct}) differs from Futures structure (${intradayFutStruct}).`;
+  }
+
+  const htfContext = {} as DailyVsIntradayContext["htf_context"];
+  for (const tfKey of ["15m", "30m", "1h", "4h", "1D", "1W"] as const) {
+    const arr = (params.htfMap && params.htfMap[tfKey]) || (tfKey === "1D" ? sorted1d : []);
+    htfContext[tfKey] = {
+      trend: deriveBarStructureDirection(arr),
+      bars_count: arr.length,
+      last_bar_time: arr.length ? arr[arr.length - 1].timestamp : null,
+    };
+  }
+
+  return {
+    underlying: params.underlying,
+    prev_session_close: prevClose,
+    current_session_spot_ltp: currentSpot,
+    daily_return_pct: dailyRetPct,
+    daily_candle_status: dailyCandleStatus,
+    daily_direction: dailyDirection,
+    intraday_spot_structure: intradaySpotStruct,
+    intraday_futures_structure: intradayFutStruct,
+    selected_asset_structure: selectedStruct,
+    combined_label: combinedLabel,
+    cross_timeframe_conflict: conflict,
+    conflict_detail: conflictDetail,
+    htf_context: htfContext,
+  };
+}

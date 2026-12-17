@@ -10,7 +10,7 @@ export interface EngineEntry {
   status: EngineStatus;
   module: string;
   detail: string;
-  registration_state: "REGISTERED";
+  registration_state: EngineCategory | "REGISTERED";
   execution_state: EngineExecutionState;
   input_availability: "AVAILABLE" | "PARTIAL" | "MISSING";
   input_freshness: "LIVE_FRESH" | "LIVE_STALE" | "HISTORICAL_RESEARCH" | "UNAVAILABLE" | "UNKNOWN";
@@ -19,16 +19,43 @@ export interface EngineEntry {
   error_or_blocker: string | null;
   last_successful_execution: string | null;
   source_and_config_version: string;
+  execution_count?: number;
+  failure_count?: number;
+}
+
+export interface EngineAssetCoverageSummary {
+  asset_universe?: "INDEX" | "NIFTY_500" | "MCX_COMMODITY";
+  asset_cohort?: CalibrationCohort;
+  registered_instruments?: number;
+  instruments_configured?: number;
+  active_feeds?: number;
+  instruments_with_live?: number;
+  historical_series?: number;
+  instruments_with_history?: number;
+  fresh_quotes_count?: number;
+  engines_executed?: number;
+  engines_partial_or_unknown?: number;
+  coverage_status?: "AVAILABLE" | "PARTIAL" | "UNAVAILABLE";
+  status?: EngineExecutionState;
+  note?: string;
 }
 
 export interface EngineReport {
   generated_at: string;
   engine_count: number;
   counts: Record<EngineStatus, number>;
-  execution_counts?: Record<EngineExecutionState, number>;
+  execution_counts?: Record<EngineExecutionState, number> & {
+    core_total?: number;
+    extension_total?: number;
+  };
   engines: EngineEntry[];
   data_coverage: Record<string, unknown>;
   source_coverage: Record<string, number>;
+  asset_coverage?: {
+    index: EngineAssetCoverageSummary;
+    nifty_500: EngineAssetCoverageSummary;
+    mcx_commodity: EngineAssetCoverageSummary;
+  };
 }
 
 export interface ResearchConfig {
@@ -58,14 +85,22 @@ export interface ResearchConfig {
   source_field_map: string;
   threshold_profile: string;
   config_hash?: string;
+  storage_policy?: StoragePolicyConfig;
+  nifty500_universe_file?: string | null;
+  mcx_contracts_file?: string | null;
 }
 
 export interface RawRow {
   row_number?: number;
   timestamp: string;
+  exchange_time?: string | null;
   receive_time?: string;
+  detection_time?: string;
+  recording_time?: string;
+  confirmation_time?: string;
   instrument: string;
-  asset_class: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | string;
+  asset_class: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | "COMMODITY" | string;
+  exchange?: string;
   open?: number | null;
   high?: number | null;
   low?: number | null;
@@ -80,6 +115,8 @@ export interface RawRow {
   oi?: number | null;
   iv?: number | null;
   sequence?: string | number | null;
+  exchange_sequence?: string | number | null;
+  local_sequence?: number | null;
   underlying?: string;
   expiry?: string | null;
   strike?: number | null;
@@ -165,14 +202,19 @@ export interface CredentialsMap {
 
 export interface InstrumentMeta {
   token?: string;
+  exchange?: string;
   instrument: string;
-  asset_class: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY";
+  asset_class: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | "COMMODITY";
   underlying: string;
   expiry?: string;
   strike?: number;
   option_type?: "CE" | "PE";
   tick_size?: number | null;
   lot_size?: number | null;
+  contract_multiplier?: number | null;
+  price_unit?: string | null;
+  commodity_category?: McxCommodityCategory | null;
+  trading_session?: string | null;
 }
 
 export interface TokenGroup {
@@ -241,7 +283,7 @@ export interface MultiTimeframeRow {
 export interface SignalRecord {
   signal_id: string;
   underlying: string;
-  asset_class?: "FUTURES" | "OPTIONS" | "EQUITY";
+  asset_class?: "FUTURES" | "OPTIONS" | "EQUITY" | "COMMODITY";
   instrument: string;
   expiry?: string | null;
   direction: "BULLISH" | "BEARISH";
@@ -632,6 +674,8 @@ export interface OutcomeAttributionRecord {
   attribution_id: string;
   case_id: string;
   scenario_id: string;
+  instrument?: string;
+  calibration_cohort?: CalibrationCohort;
   signal_time: string;
   outcome_window_bars: number;
   resolved_at: string;
@@ -719,6 +763,7 @@ export interface PaperSimulationReport {
   underlying: UnderlyingSymbol;
   instrument?: string;
   asset_class?: string;
+  calibration_cohort?: CalibrationCohort;
   timeframe: TimeframeKey;
   variant: ResearchExecutionVariant;
   expiry_context: string;
@@ -797,7 +842,7 @@ export interface BarRevisionEvent {
 export interface LiquidityLevelObject {
   level_id: string;
   liquidity_type: "EQH" | "EQL" | "BSL" | "SSL" | "PDH" | "PDL" | "ORH" | "ORL";
-  asset_class: "SPOT" | "FUTURES" | "EQUITY" | "OPTIONS";
+  asset_class: "SPOT" | "FUTURES" | "EQUITY" | "OPTIONS" | "COMMODITY";
   price: number;
   source_bar_time: string;
   touches: number;
@@ -1731,5 +1776,316 @@ export interface AdaptiveReplayReport {
   benchmark_comparison?: ReplayBenchmarkEntry[];
   causal_checks?: ReplayCausalChecks;
 }
+
+// ===== Phase 1: Spot/Futures Price Reconciliation & Daily vs Intraday Context =====
+export interface UnderlyingPriceReconciliation {
+  underlying: string;
+  evaluated_at: string;
+  spot_instrument: string;
+  futures_instrument: string | null;
+  spot_ltp: number | null;
+  futures_ltp: number | null;
+  next_futures_ltp: number | null;
+  futures_contract_id: string | null;
+  futures_expiry: string | null;
+  spot_timestamp: string | null;
+  futures_timestamp: string | null;
+  spot_exchange_timestamp: string | null;
+  futures_exchange_timestamp: string | null;
+  spot_receive_timestamp: string | null;
+  futures_receive_timestamp: string | null;
+  timestamp_skew_seconds: number | null;
+  max_allowed_skew_seconds: number;
+  skew_exceeded: boolean;
+  basis: number | null;
+  basis_pct: number | null;
+  calendar_spread: number | null;
+  basis_status: "VALID" | "UNKNOWN";
+  reconciliation_status: "RECONCILED" | "SKEW_EXCEEDED" | "MISMATCH" | "STALE" | "UNKNOWN";
+  reconciliation_reason: string;
+  spot_freshness: PerInstrumentFreshnessState;
+  futures_freshness: PerInstrumentFreshnessState;
+  quote_freshness: PerInstrumentFreshnessState;
+  source_quality: "HEALTHY" | "DEGRADED" | "INVALID" | "UNKNOWN";
+  stale_or_mismatch_reasons: string[];
+}
+
+export interface DailyVsIntradayContext {
+  underlying: string;
+  prev_session_close: number | null;
+  current_session_spot_ltp: number | null;
+  daily_return_pct: number | null;
+  daily_candle_status: "COMPLETED" | "FORMING" | "UNKNOWN";
+  daily_direction: "BULLISH" | "BEARISH" | "NEUTRAL" | "UNKNOWN";
+  intraday_spot_structure: "BULLISH" | "BEARISH" | "NEUTRAL" | "UNAVAILABLE";
+  intraday_futures_structure: "BULLISH" | "BEARISH" | "NEUTRAL" | "UNAVAILABLE";
+  selected_asset_structure: "BULLISH" | "BEARISH" | "NEUTRAL" | "UNAVAILABLE";
+  combined_label: string;
+  cross_timeframe_conflict: boolean;
+  conflict_detail: string | null;
+  htf_context: Record<"15m" | "30m" | "1h" | "4h" | "1D" | "1W", {
+    trend: "BULLISH" | "BEARISH" | "NEUTRAL" | "UNAVAILABLE";
+    bars_count: number;
+    last_bar_time: string | null;
+  }>;
+}
+
+// ===== Phase 2: Tick-by-Tick Ingestion & Storage Policy =====
+export interface TickTelemetryCounters {
+  received_packets: number;
+  decoded_packets: number;
+  recognized_instrument_packets: number;
+  valid_price_ticks: number;
+  accepted_ticks: number;
+  rejected_ticks: number;
+  duplicate_ticks: number;
+  out_of_order_ticks: number;
+  persisted_raw_ticks: number;
+  sampled_records: number;
+  dropped_records: number;
+  last_packet_at: string | null;
+  last_accepted_at: string | null;
+  last_rejected_at?: string | null;
+}
+
+export interface StoragePolicyConfig {
+  spot_fut_raw_tick_ms: number;
+  options_raw_tick_ms: number;
+  equity_raw_tick_ms: number;
+  commodity_raw_tick_ms: number;
+  depth_save_ms: number;
+  persist_every_raw_tick_audit: boolean;
+  raw_events_memory_cap: number;
+  live_series_max_points: number;
+}
+
+export interface TickRejectionRecord {
+  rejection_id: string;
+  timestamp: string;
+  received_at?: string;
+  exchange: string | null;
+  symbol_token: string;
+  token?: string | null;
+  instrument: string | null;
+  reason: string;
+  classification: "INVALID" | "UNKNOWN" | "OUT_OF_ORDER" | "DUPLICATE" | "UNRECOGNIZED";
+  exchange_timestamp_raw: number | string | null;
+  raw_exchange_ts?: number | null;
+  raw_price?: number | null;
+  quality_state?: string;
+  local_sequence: number;
+}
+
+// ===== Phase 3: NIFTY 500 Complete Market Universe =====
+export interface Nifty500MemberRecord {
+  index_id: "NIFTY_500" | string;
+  nse_symbol: string;
+  instrument: string;
+  exchange_token: string | null;
+  company_name: string;
+  isin: string | null;
+  sector: string;
+  industry: string;
+  index_weight: number | null;
+  weight_source: "OFFICIAL" | "PROXY" | "UNKNOWN";
+  membership_effective_date: string;
+  addition_date: string | null;
+  removal_date: string | null;
+  instrument_status: "ACTIVE" | "REMOVED" | "SUSPENDED";
+  source: string;
+  source_timestamp: string;
+}
+
+export interface Nifty500StockCoverageSnapshot {
+  nse_symbol: string;
+  instrument: string;
+  exchange_token: string | null;
+  company_name: string;
+  sector: string;
+  industry: string;
+  index_weight: number | null;
+  weight_source: "OFFICIAL" | "PROXY" | "UNKNOWN";
+  instrument_status: "ACTIVE" | "REMOVED" | "SUSPENDED";
+  ltp: number | null;
+  open: number | null;
+  high: number | null;
+  low: number | null;
+  prev_close: number | null;
+  change_pct: number | null;
+  volume: number | null;
+  oi: number | null;
+  bid: number | null;
+  ask: number | null;
+  depth_available: boolean;
+  quote_freshness: PerInstrumentFreshnessState;
+  last_event_timestamp: string | null;
+  history_available: boolean;
+  history_timeframes: TimeframeKey[];
+  feed_quality: "HEALTHY" | "DEGRADED" | "INVALID" | "UNKNOWN";
+  structure_bias: "BULLISH" | "BEARISH" | "NEUTRAL" | "UNKNOWN";
+  liquidity_note: string | null;
+  new_52w_or_session_high: boolean;
+  new_52w_or_session_low: boolean;
+}
+
+export interface Nifty500SectorBreadth {
+  sector: string;
+  total_members: number;
+  observed_members: number;
+  unknown_members: number;
+  advances: number;
+  declines: number;
+  unchanged: number;
+  weighted_breadth_pct: number | null;
+  unweighted_breadth_pct: number | null;
+  avg_change_pct: number | null;
+  sector_contribution_pct: number | null;
+  relative_strength_vs_universe: number | null;
+  weight_source: "OFFICIAL" | "PROXY" | "UNKNOWN";
+}
+
+export interface Nifty500UniverseBreadthReport {
+  generated_at: string;
+  index_id: string;
+  universe_version: string;
+  source: string;
+  weight_disclosure: string;
+  total_members: number;
+  active_members: number;
+  resolved_tokens: number;
+  missing_tokens: number;
+  live_fresh_count: number;
+  historical_count: number;
+  unknown_count: number;
+  advances: number;
+  declines: number;
+  unchanged: number;
+  weighted_breadth_pct: number | null;
+  unweighted_breadth_pct: number | null;
+  volume_participation_pct: number | null;
+  volatility_distribution: {
+    low_vol_count: number;
+    normal_vol_count: number;
+    high_vol_count: number;
+    unknown_count: number;
+  };
+  new_highs: number;
+  new_lows: number;
+  sectors: Nifty500SectorBreadth[];
+  subscription_coverage: SubscriptionCoverageSummary;
+}
+
+export interface SubscriptionCoverageSummary {
+  generated_at: string;
+  broker_session_active: boolean;
+  ws_connected: boolean;
+  tier1_core_subscribed: number;
+  tier2_priority_subscribed: number;
+  tier3_universe_subscribed: number;
+  total_subscribed_tokens: number;
+  unresolved_tokens_count: number;
+  missing_symbols_sample: string[];
+  backfill_queue_depth: number;
+  backfill_completed_count: number;
+  backfill_failed_count: number;
+  rate_limit_throttle_events: number;
+  depth_entitlement_claimed: boolean;
+  note: string;
+}
+
+// ===== Phase 4: MCX Commodity Market Integration =====
+export type McxCommodityCategory = "BULLION" | "ENERGY" | "BASE_METALS" | "OTHER";
+
+export interface McxContractMeta {
+  exchange: "MCX";
+  symbol: string;
+  base_commodity: string;
+  instrument: string;
+  token: string | null;
+  commodity_category: McxCommodityCategory;
+  expiry: string | null;
+  contract_multiplier: number;
+  lot_size: number;
+  tick_size: number;
+  price_unit: string;
+  trading_session: string;
+  settlement_meta: string | null;
+  source: string;
+  effective_date: string;
+  is_next_expiry?: boolean;
+}
+
+export interface McxCommodityAnalyticsSnapshot {
+  instrument: string;
+  base_commodity: string;
+  category: McxCommodityCategory;
+  exchange: "MCX";
+  token: string | null;
+  expiry: string | null;
+  contract_multiplier: number;
+  lot_size: number;
+  tick_size: number;
+  price_unit: string;
+  trading_session: string;
+  session_phase: "MORNING_IST" | "US_OVERLAP_IST" | "LATE_EVENING_IST" | "CLOSED";
+  ltp: number | null;
+  open: number | null;
+  high: number | null;
+  low: number | null;
+  prev_close: number | null;
+  volume: number | null;
+  oi: number | null;
+  oi_delta: number | null;
+  bid: number | null;
+  ask: number | null;
+  depth_available: boolean;
+  quote_freshness: PerInstrumentFreshnessState;
+  last_event_timestamp: string | null;
+  history_bars_count: number;
+  feed_quality: "HEALTHY" | "DEGRADED" | "INVALID" | "UNKNOWN";
+  structure_bias: "BULLISH" | "BEARISH" | "NEUTRAL" | "UNKNOWN";
+  swings_count: number;
+  breaks: Array<Record<string, unknown>>;
+  sweeps: Array<Record<string, unknown>>;
+  fvg_zones_count: number;
+  ob_zones_count: number;
+  atr: number | null;
+  realized_vol_pct: number | null;
+  vwap: number | null;
+  poc: number | null;
+  calendar_spread_next: number | null;
+  rollover_days_remaining: number | null;
+  threshold_profile_note: string;
+}
+
+export interface McxCrossCommodityContext {
+  generated_at: string;
+  note: string;
+  relationships: Array<{
+    pair: string;
+    metric_label: string;
+    value: number | null;
+    status: "OBSERVED_CORRELATION" | "HYPOTHESIS" | "UNKNOWN";
+    causal_claim: false;
+    detail: string;
+  }>;
+}
+
+export interface McxMarketReport {
+  generated_at: string;
+  exchange: "MCX";
+  separate_coverage_note: string;
+  total_contracts: number;
+  resolved_tokens: number;
+  live_fresh_count: number;
+  historical_count: number;
+  unknown_count: number;
+  categories: Record<McxCommodityCategory, number>;
+  contracts: McxCommodityAnalyticsSnapshot[];
+  cross_market_context: McxCrossCommodityContext;
+}
+
+export type CalibrationCohort = "INDEX" | "NIFTY_500_EQUITY" | "MCX_COMMODITY";
+
 
 

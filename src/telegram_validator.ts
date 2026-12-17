@@ -7,22 +7,47 @@ export type AlertCategory =
   | "SYSTEM_HEALTH";
 
 export interface TelegramValidationInput {
-  alert_category: AlertCategory;
+  alert_category?: AlertCategory;
   verdict?: "BUY" | "SELL" | "WAIT" | "UNAVAILABLE" | "BLOCKED" | string;
-  direction?: "BULLISH" | "BEARISH" | "NEUTRAL" | null;
-  asset_class?: "FUTURES" | "OPTIONS" | "EQUITY" | "SPOT" | string;
+  direction?: "BULLISH" | "BEARISH" | "NEUTRAL" | "BUY" | "SELL" | null;
+  asset_class?: "FUTURES" | "OPTIONS" | "EQUITY" | "SPOT" | "COMMODITY" | string;
+  assetClass?: string;
   instrument?: string;
   lots?: number | null;
   shares?: number | null;
   quantity?: number | null;
+  lotsOrQty?: number | null;
   sizing_status?: string | null;
+  sizingStatus?: string | null;
   require_sizing?: boolean;
   rationale?: string;
   message?: string;
+  renderedMessage?: string;
   scenario_id?: string | null;
+  primaryScenarioId?: string | null;
+  primaryScenarioStatus?: string | null;
   scenario_name?: string | null;
   primary_score?: number | null;
+  primaryScore?: number | null;
+  recentStructureBreaks?: string[];
+  conflictAcknowledgedInBody?: boolean;
+  referencedZones?: Array<{ zone_id?: string; zone_freshness?: string }>;
+  optionCheck?: {
+    expiryOk?: boolean;
+    tokenResolved?: boolean;
+    spreadPct?: number | null;
+    eligibilityStatus?: string | null;
+    bid?: number | null;
+    ask?: number | null;
+  };
+  claimedLiveMode?: boolean;
   competing_scenarios?: Array<{
+    scenario_id?: string;
+    score?: number;
+    status?: string;
+    direction?: string;
+  }>;
+  competingScenarios?: Array<{
     scenario_id?: string;
     score?: number;
     status?: string;
@@ -48,6 +73,8 @@ export interface TelegramValidationResult {
   valid: boolean;
   blocked_reasons: string[];
   warnings: string[];
+  allowed: boolean;
+  reasons: string[];
 }
 
 export function validateTelegramAlertPayload(
@@ -56,39 +83,69 @@ export function validateTelegramAlertPayload(
   const blocked: string[] = [];
   const warnings: string[] = [];
 
-  const text = `${input.rationale || ""}\n${input.message || ""}`;
+  const category: AlertCategory = input.alert_category || "RESEARCH_EVENT";
+  const assetClass = String(input.asset_class || input.assetClass || "").toUpperCase();
+  const breaksText = Array.isArray(input.recentStructureBreaks) ? input.recentStructureBreaks.join(" ") : "";
+  const text = `${input.rationale || ""}\n${input.message || ""}\n${input.renderedMessage || ""}\n${breaksText}`;
   const textUpper = text.toUpperCase();
-  const dir = input.direction
-    ? input.direction
-    : input.verdict === "BUY"
-    ? "BULLISH"
-    : input.verdict === "SELL"
-    ? "BEARISH"
-    : "NEUTRAL";
+  const rawVerdict = String(input.verdict || "").toUpperCase();
+  const rawDir = String(input.direction || "").toUpperCase();
+  const dir =
+    rawDir === "BUY" || rawDir === "BULLISH"
+      ? "BULLISH"
+      : rawDir === "SELL" || rawDir === "BEARISH"
+      ? "BEARISH"
+      : rawVerdict === "BUY"
+      ? "BULLISH"
+      : rawVerdict === "SELL"
+      ? "BEARISH"
+      : "NEUTRAL";
+
+  const sizingStatus = input.sizing_status ?? input.sizingStatus ?? null;
+  const lotsVal = input.lots ?? (assetClass !== "EQUITY" ? input.lotsOrQty ?? null : null);
+  const sharesVal = input.shares ?? (assetClass === "EQUITY" ? input.lotsOrQty ?? null : null);
+  const qtyVal = input.quantity ?? input.lotsOrQty ?? null;
+  const primaryScenarioId = input.scenario_id ?? input.primaryScenarioId ?? null;
+  const primaryScore = input.primary_score ?? input.primaryScore ?? null;
+  const competing = input.competing_scenarios ?? input.competingScenarios ?? [];
+
+  // 0. Strict separation: SYSTEM_HEALTH alerts must NEVER contain trade plans, BUY/SELL verdicts, SL, or targets
+  if (category === "SYSTEM_HEALTH") {
+    if (
+      /\b(BUY|SELL)\b/i.test(text) ||
+      /\bSL\s*:/i.test(text) ||
+      /\bT1\b|\bT2\b|\bT3\b|\bTARGET\s*[123]?\s*:/i.test(text)
+    ) {
+      blocked.push(
+        "SYSTEM_HEALTH_CONTAMINATED_WITH_TRADE_SIGNAL: SYSTEM_HEALTH alerts must never contain directional BUY/SELL verdicts, stop-loss, or target instructions"
+      );
+    }
+  }
 
   // 1. Block zero-lot / unsized trade/setup alerts
   if (/\b0\s*LOT\(S\)|\b0\s*LOTS\b|\b0\s*SHARES\b/i.test(text)) {
     blocked.push("ZERO_OR_UNSIZED_POSITION_BLOCKED: Alert text contains 0 lot(s) or 0 shares");
   }
-  if (input.require_sizing) {
-    const isEquity = String(input.asset_class || "").toUpperCase() === "EQUITY";
+  if (sizingStatus && sizingStatus !== "SIZED") {
+    blocked.push(`ZERO_OR_UNSIZED_POSITION_BLOCKED: sizing_status=${sizingStatus}`);
+  }
+  if (input.require_sizing || (typeof input.lotsOrQty === "number" && input.lotsOrQty <= 0)) {
+    const isEquity = assetClass === "EQUITY";
     const qtyOk = isEquity
-      ? typeof input.shares === "number" && input.shares > 0
-      : typeof input.lots === "number" && input.lots > 0;
-    const rawQtyOk =
-      qtyOk || (typeof input.quantity === "number" && input.quantity > 0);
-    const statusOk =
-      !input.sizing_status || input.sizing_status === "SIZED";
+      ? typeof sharesVal === "number" && sharesVal > 0
+      : typeof lotsVal === "number" && lotsVal > 0;
+    const rawQtyOk = qtyOk || (typeof qtyVal === "number" && qtyVal > 0);
+    const statusOk = !sizingStatus || sizingStatus === "SIZED";
     if (!qtyOk || !rawQtyOk || !statusOk) {
       blocked.push(
-        `UNSIZED_SETUP_BLOCKED: sizing_status=${input.sizing_status ?? "MISSING"}, lots=${input.lots ?? "null"}, shares=${input.shares ?? "null"}`
+        `ZERO_OR_UNSIZED_POSITION_BLOCKED: sizing_status=${sizingStatus ?? "MISSING"}, lots=${lotsVal ?? "null"}, shares=${sharesVal ?? "null"}`
       );
     }
   }
 
   // 2. Block directional contradictions (primary setup direction vs embedded evidence)
-  const isBearish = input.verdict === "SELL" || dir === "BEARISH";
-  const isBullish = input.verdict === "BUY" || dir === "BULLISH";
+  const isBearish = rawVerdict === "SELL" || dir === "BEARISH";
+  const isBullish = rawVerdict === "BUY" || dir === "BULLISH";
   if (isBearish) {
     if (
       (/\bBULLISH[\s_]+CHOCH\b|\bBULLISH[\s_]+BOS\b|\bBULLISH[\s_]+DISPLACEMENT\b/i.test(text)) &&
@@ -101,7 +158,7 @@ export function validateTelegramAlertPayload(
   }
   if (isBullish) {
     if (
-      (/\bBEARISH[\s_]+CHOCH\b|\bBEARISH[\s_]+BOS\b|\bBEARISH[\s_]+5M[\s_]+EXPANSION\b|\bBEARISH[\s_]+EXPANSION\b/i.test(text)) &&
+      (/\bBEARISH[\s_]+CHOCH\b|\bBEARISH[\s_]+BOS\b|\bBEARISH[\s_]+5M[\s_]+EXPANSION\b|\bBEARISH[\s_]+EXPANSION\b|\bBEARISH[\s_]+EXPANSION[\s_]+5M\b/i.test(text)) &&
       !/(CONFLICT|OPPOSED BY|WARNING|BLOCKED)/i.test(text)
     ) {
       blocked.push(
@@ -111,23 +168,23 @@ export function validateTelegramAlertPayload(
   }
 
   // 3. Block unacknowledged equal or stronger competing opposing scenario
-  if (
-    Array.isArray(input.competing_scenarios) &&
-    input.competing_scenarios.length &&
-    (isBullish || isBearish)
-  ) {
+  if (Array.isArray(competing) && competing.length && (isBullish || isBearish)) {
     const primaryDir = isBullish ? "BULLISH" : "BEARISH";
-    const opposingStrong = input.competing_scenarios.find((c) => {
-      const cd = String(c.direction || "").toUpperCase();
+    const opposingStrong = competing.find((c) => {
+      const cdRaw = String(c.direction || "").toUpperCase();
+      const cd = cdRaw === "BUY" ? "BULLISH" : cdRaw === "SELL" ? "BEARISH" : cdRaw;
       if (cd !== "BULLISH" && cd !== "BEARISH") return false;
       if (cd === primaryDir) return false;
       const cScore = typeof c.score === "number" ? c.score : 0;
-      const pScore = typeof input.primary_score === "number" ? input.primary_score : 0;
+      const pScore = typeof primaryScore === "number" ? primaryScore : 0;
       const isStrongOrConfirmed =
-        cScore >= pScore || c.status === "CONFIRMED_AS_RESEARCH";
+        cScore >= pScore || c.status === "CONFIRMED_AS_RESEARCH" || c.status === "VALIDATED";
       return isStrongOrConfirmed;
     });
-    if (opposingStrong && !/COMPETING CONFLICT|CONFLICT|OPPOSING/i.test(text)) {
+    const acknowledged =
+      input.conflictAcknowledgedInBody === true ||
+      (input.conflictAcknowledgedInBody !== false && /COMPETING CONFLICT|CONFLICT|OPPOSING/i.test(text));
+    if (opposingStrong && !acknowledged) {
       blocked.push(
         `UNACKNOWLEDGED_COMPETING_SCENARIO_CONFLICT: Opposing scenario ${opposingStrong.scenario_id || "RIVAL"} (${opposingStrong.score ?? "?"}) competes with ${primaryDir} setup without warning`
       );
@@ -135,7 +192,7 @@ export function validateTelegramAlertPayload(
   }
 
   // 4. Block sweep-without-confirmation reversals & continuation/reversal mismatch
-  if (input.scenario_id && /^(S03|S04|S05|S06|S07)$/.test(input.scenario_id)) {
+  if (primaryScenarioId && /^(S03|S04|S05|S06|S07)$/.test(primaryScenarioId)) {
     if (/\bSWEEP_REVERSAL\b|\bFAILED_BREAKOUT_REVERSAL\b/i.test(text) && !/CHOCH/i.test(text)) {
       blocked.push(
         "SCENARIO_RATIONALE_MISMATCH: Continuation scenario carries reversal rationale without structural CHoCH"
@@ -149,11 +206,12 @@ export function validateTelegramAlertPayload(
   }
 
   // 5. Options contract pre-send validation
-  if (String(input.asset_class || "").toUpperCase() === "OPTIONS" && input.alert_category !== "SYSTEM_HEALTH") {
+  if (assetClass === "OPTIONS" && category !== "SYSTEM_HEALTH") {
     const om = input.options_meta;
-    if (!om) {
+    const oc = input.optionCheck;
+    if (!om && !oc) {
       blocked.push("UNVALIDATED_OPTION_CONTRACT: Missing options contract validation metadata");
-    } else {
+    } else if (om) {
       const todayIst = new Intl.DateTimeFormat("en-CA", {
         timeZone: "Asia/Kolkata",
         year: "numeric",
@@ -177,6 +235,18 @@ export function validateTelegramAlertPayload(
       if (om.eligibility && om.eligibility !== "PAPER_SIMULATION_ELIGIBLE" && input.require_sizing) {
         blocked.push(`OPTION_INELIGIBLE: Option eligibility is ${om.eligibility}`);
       }
+    } else if (oc) {
+      if (oc.expiryOk === false) blocked.push("OPTION_EXPIRED_CONTRACT: Option contract expiry check failed");
+      if (oc.tokenResolved === false) blocked.push("OPTION_MISSING_TOKEN: Option contract token unresolved");
+      if (oc.spreadPct != null && oc.spreadPct > 2.5) {
+        blocked.push(`OPTION_WIDE_OR_INVALID_SPREAD: Spread ${oc.spreadPct}% exceeds threshold`);
+      }
+      if (oc.bid != null && oc.ask != null && oc.ask < oc.bid) {
+        blocked.push("OPTION_CROSSED_SPREAD: Option ask < bid");
+      }
+      if (oc.eligibilityStatus && oc.eligibilityStatus !== "PAPER_SIMULATION_ELIGIBLE") {
+        blocked.push(`OPTION_INELIGIBLE: Option eligibility is ${oc.eligibilityStatus}`);
+      }
     }
   }
 
@@ -188,44 +258,61 @@ export function validateTelegramAlertPayload(
   ) {
     blocked.push(`INVALID_ZONE_CLAIMED_ACTIVE: Zone status is ${input.zone_status}`);
   }
-  if (/UNKNOWN\s*[:=]\s*\d+(\.\d+)?\s*%/i.test(text)) {
+  if (Array.isArray(input.referencedZones)) {
+    for (const rz of input.referencedZones) {
+      const zf = String(rz.zone_freshness || "").toUpperCase();
+      if (["INVALIDATED", "EXPIRED", "MISSING"].includes(zf) && /ZONE.*ACTIVE|ACTIVE.*ZONE/i.test(text)) {
+        blocked.push(`INVALID_ZONE_CLAIMED_ACTIVE: Zone ${rz.zone_id || "ZONE"} is ${zf}`);
+      }
+    }
+  }
+  if (/UNKNOWN\s*[:=]?\s*\d+(\.\d+)?\s*%|UNKNOWN%/i.test(text)) {
     blocked.push("UNKNOWN_PROBABILITY_AS_PERCENT: UNKNOWN metric rendered with numeric percentage");
   }
   if (input.is_proxy_flow && /(OBSERVED\s+INSTITUTIONAL\s+ABSORPTION|TRUE\s+ORDER\s+FLOW\s+FOOTPRINT)/i.test(text)) {
     blocked.push("PROXY_OVERSTATED_AS_OBSERVED: Proxy flow overstated as observed institutional footprint");
   }
   if (
-    (input.is_stale || input.freshness === "LIVE_STALE" || input.mode_tag === "HISTORICAL") &&
+    (input.is_stale || input.freshness === "LIVE_STALE" || input.mode_tag === "HISTORICAL" || input.claimedLiveMode === false) &&
     /\bLIVE\b/i.test(textUpper) &&
     !/(HISTORICAL|STALE|LIVE_FUTURES_CONFIRMED|RESEARCH TRACKER)/i.test(textUpper)
   ) {
     blocked.push("STALE_OR_HISTORICAL_PRESENTED_AS_LIVE: Alert labels stale/historical data as LIVE");
   }
 
+  const valid = blocked.length === 0;
   return {
-    valid: blocked.length === 0,
+    valid,
     blocked_reasons: blocked,
     warnings,
+    allowed: valid,
+    reasons: blocked,
   };
 }
 
 export function buildEventIdentitySignalId(params: {
   instrument: string;
+  underlying?: string;
   scenario_id?: string | null;
+  scenarioId?: string | null;
   direction: string;
-  evidence_timestamp: string;
+  evidence_timestamp?: string;
+  evidenceTimestamp?: string;
   timeframe: string;
   config_version?: string;
   transition?: string;
+  entry?: number;
+  stopLoss?: number;
 }): string {
-  const scen = (params.scenario_id || "CORE").replace(/[^A-Za-z0-9_-]/g, "");
+  const scen = (params.scenario_id || params.scenarioId || "CORE").replace(/[^A-Za-z0-9_-]/g, "");
   const inst = params.instrument.replace(/[^A-Za-z0-9_-]/g, "");
   const dir = params.direction.toUpperCase();
+  const evTs = params.evidence_timestamp || params.evidenceTimestamp || "";
   const trans = (params.transition || "NEW_SETUP").toUpperCase();
   const digest = crypto
     .createHash("sha1")
     .update(
-      `${inst}|${scen}|${dir}|${params.evidence_timestamp}|${params.timeframe}|${params.config_version || "1.0"}|${trans}`
+      `${inst}|${scen}|${dir}|${evTs}|${params.timeframe}|${params.config_version || "1.0"}|${trans}`
     )
     .digest("hex")
     .slice(0, 12);

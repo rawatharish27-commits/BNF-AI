@@ -1488,8 +1488,13 @@ export function emitBarRevisionEvent(params: {
 export function evaluateLiquidityLevels(
   bars: RawRow[],
   eqTol = 0.0005,
-  assetClass: "SPOT" | "FUTURES" = "FUTURES"
+  assetClass: "SPOT" | "FUTURES" | "COMMODITY" | "EQUITY" | "OPTIONS" | string = "FUTURES"
 ): LiquidityLevelObject[] {
+  const upAc = String(assetClass || "FUTURES").toUpperCase();
+  const normalizedAsset: LiquidityLevelObject["asset_class"] =
+    upAc === "SPOT" || upAc === "FUTURES" || upAc === "EQUITY" || upAc === "OPTIONS" || upAc === "COMMODITY"
+      ? upAc
+      : "FUTURES";
   if (bars.length < 7) return [];
   const levels: LiquidityLevelObject[] = [];
   const lb = 3;
@@ -1555,7 +1560,7 @@ export function evaluateLiquidityLevels(
     levels.push({
       level_id: `${isEqh ? "EQH" : "BSL"}_${cur.time}_${Math.round(cur.price * 100)}`,
       liquidity_type: isEqh ? "EQH" : "BSL",
-      asset_class: assetClass,
+      asset_class: normalizedAsset,
       price: Math.round(cur.price * 100) / 100,
       source_bar_time: cur.time,
       touches: isEqh ? Math.max(2, st.touches) : st.touches,
@@ -1573,7 +1578,7 @@ export function evaluateLiquidityLevels(
     levels.push({
       level_id: `${isEql ? "EQL" : "SSL"}_${cur.time}_${Math.round(cur.price * 100)}`,
       liquidity_type: isEql ? "EQL" : "SSL",
-      asset_class: assetClass,
+      asset_class: normalizedAsset,
       price: Math.round(cur.price * 100) / 100,
       source_bar_time: cur.time,
       touches: isEql ? Math.max(2, st.touches) : st.touches,
@@ -1598,7 +1603,7 @@ export function evaluateLiquidityLevels(
     levels.push({
       level_id: `PDH_${bars[pdhIdx].timestamp}`,
       liquidity_type: "PDH",
-      asset_class: assetClass,
+      asset_class: normalizedAsset,
       price: Math.round(pdh * 100) / 100,
       source_bar_time: bars[pdhIdx].timestamp,
       touches: st.touches,
@@ -1611,7 +1616,7 @@ export function evaluateLiquidityLevels(
     levels.push({
       level_id: `PDL_${bars[pdlIdx].timestamp}`,
       liquidity_type: "PDL",
-      asset_class: assetClass,
+      asset_class: normalizedAsset,
       price: Math.round(pdl * 100) / 100,
       source_bar_time: bars[pdlIdx].timestamp,
       touches: st.touches,

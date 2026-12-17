@@ -812,3 +812,65 @@ export function evaluateAllEvidenceModules(ctx: EvidenceEvaluationContext): Evid
     provenance: prov,
   }));
 }
+
+export interface ReusableEvidenceModulesInput
+  extends Omit<EvidenceEvaluationContext, "dataContract" | "thresholdProfile" | "marketRegime" | "marketState"> {
+  dataContract?: ScopedDataContract;
+  thresholdProfile?: ThresholdProfile;
+  marketRegime?: MarketRegimeState;
+  marketState?: string;
+  ibHigh?: number | null;
+  ibLow?: number | null;
+  orHigh?: number | null;
+  orLow?: number | null;
+  calibrations?: Map<string, unknown>;
+}
+
+import { resolveThresholdProfile } from "./threshold_profiles.js";
+import { detectAdaptiveMarketRegime } from "./regime_engine.js";
+
+export function evaluateReusableEvidenceModules(input: ReusableEvidenceModulesInput): {
+  modules: EvidenceModuleOutput[];
+} {
+  const nowIso = new Date().toISOString();
+  const fallbackContract: ScopedDataContract = input.dataContract ?? {
+    instrument: input.instrument,
+    asset_class: String(input.assetClass),
+    timeframe: input.timeframe,
+    evaluated_at: nowIso,
+    overall_status: input.bars.length > 0 ? "AVAILABLE" : "UNKNOWN",
+    mode: input.modeTag === "LIVE" ? "LIVE" : "HISTORICAL",
+    stale_after_seconds: input.staleAfterSec ?? 120,
+    age_seconds: input.quoteAgeSec ?? 0,
+    bars_count: input.bars.length,
+    ohlc_valid: true,
+    timestamps_monotonic: true,
+    duplicates_count: 0,
+    missing_required_fields: [],
+    optional_degraded_fields: [],
+    fields: {},
+    issues: [],
+  };
+  const fallbackRegime: MarketRegimeState =
+    input.marketRegime ??
+    detectAdaptiveMarketRegime({
+      instrument: input.instrument,
+      timeframe: input.timeframe,
+      bars: input.bars,
+    });
+  const fallbackProfile: ThresholdProfile =
+    input.thresholdProfile ??
+    resolveThresholdProfile({
+      instrument: input.instrument,
+      timeframe: input.timeframe,
+      market_regime: fallbackRegime.primary_regime,
+    });
+  const ctx: EvidenceEvaluationContext = {
+    ...input,
+    dataContract: fallbackContract,
+    thresholdProfile: fallbackProfile,
+    marketRegime: fallbackRegime,
+    marketState: input.marketState ?? "CLOSED",
+  };
+  return { modules: evaluateAllEvidenceModules(ctx) };
+}

@@ -1,5 +1,6 @@
 import type {
   AdaptiveScenarioId,
+  CalibrationCohort,
   PaperSimulationReport,
   PaperSimulationTrade,
   PaperSimulationVariantSummary,
@@ -8,6 +9,14 @@ import type {
   TimeframeKey,
   UnderlyingSymbol,
 } from "./types.js";
+
+function resolvePaperCohort(assetClass?: string, instrument?: string): CalibrationCohort {
+  const asset = String(assetClass || "").toUpperCase();
+  const inst = String(instrument || "").toUpperCase();
+  if (asset === "COMMODITY" || inst.startsWith("MCX-")) return "MCX_COMMODITY";
+  if (asset === "EQUITY" || inst.endsWith("-EQ")) return "NIFTY_500_EQUITY";
+  return "INDEX";
+}
 
 export const TARGET_SELECTION_RULE_VERSION = "RR_2_0_WITH_OPPOSING_LIQ_AND_HTF_REFS_v1";
 
@@ -386,6 +395,7 @@ export function runChronologicalPaperSimulation(
     underlying: opts.underlying,
     instrument: opts.instrument,
     asset_class: opts.asset_class,
+    calibration_cohort: resolvePaperCohort(opts.asset_class, opts.instrument),
     timeframe: opts.timeframe,
     variant,
     expiry_context: expiryContext,
@@ -566,6 +576,7 @@ export function runAdaptiveSignalsPaperSimulation(params: {
     underlying: opts.underlying,
     instrument: opts.instrument,
     asset_class: opts.asset_class,
+    calibration_cohort: resolvePaperCohort(opts.asset_class, opts.instrument),
     timeframe: opts.timeframe,
     variant: "CLOSE_CONFIRMATION",
     expiry_context: expiryContext,

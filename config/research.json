@@ -16,7 +16,20 @@
   "session_holidays": [],
   "opening_range_minutes": 15,
   "opening_range_start": "09:15",
-  "session_calendar": "NOT_CONFIGURED",
+  "session_calendar": "NSE_FO_2026",
+  "session_holidays_file": "config/nse_fo_holidays_2026.json",
   "source_field_map": "USER_SUPPLIED",
-  "threshold_profile": "STARTER_DEFAULTS_REVIEW_REQUIRED"
+  "threshold_profile": "STARTER_DEFAULTS_REVIEW_REQUIRED",
+  "nifty500_universe_file": null,
+  "mcx_contracts_file": null,
+  "storage_policy": {
+    "spot_fut_raw_tick_ms": 1000,
+    "options_raw_tick_ms": 5000,
+    "equity_raw_tick_ms": 5000,
+    "commodity_raw_tick_ms": 2000,
+    "depth_save_ms": 5000,
+    "persist_every_raw_tick_audit": true,
+    "raw_events_memory_cap": 15000,
+    "live_series_max_points": 1200
+  }
 }

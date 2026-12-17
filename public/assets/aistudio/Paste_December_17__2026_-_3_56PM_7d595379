@@ -1,0 +1,992 @@
+# BNF-AI — Final Repository Correction & Multi-Asset Integration Plan
+
+**Baseline:** `BNF-AI-main (1)(2).zip`  
+**Architecture:** Existing Node.js 22+ / TypeScript / Express / SQLite  
+**Core engines:** E00–E26  
+**Extension engines:** E27–E36  
+**Scenarios:** S01–S15, plus approved A01–J12 and VIS observations  
+**Operating mode:** Read-only market research, historical replay and paper simulation  
+**Broker execution:** Not permitted
+
+---
+
+# 1. Development principles
+
+1. Existing project architecture और working functionality preserve करनी है।
+2. Original repository को overwrite नहीं करना है।
+3. सभी changes isolated development copy/branch में होंगे।
+4. Existing `compileTradeDecision()` को बिना dependency mapping के replace नहीं करना है।
+5. Adaptive decision engine और legacy decision output अलग रहेंगे।
+6. सभी 37 engines का registration, execution और readiness अलग-अलग verify होगा।
+7. सभी eligible scenarios independently evaluate होंगे।
+8. P1–P6 reusable evidence modules होंगे, universal sequential gates नहीं।
+9. Missing data को zero या false नहीं मानना है।
+10. OBSERVED, DERIVED, PROXY, HYPOTHESIS और UNKNOWN स्पष्ट रहेंगे।
+11. Historical, live और synthetic data अलग रहेंगे।
+12. हर output में instrument, source, timestamp, timeframe, methodology और configuration version होगा।
+13. किसी एक instrument की खराब data quality दूसरे instruments को automatically block नहीं करेगी।
+14. Probability केवल independently validated out-of-sample calibration से दिखाई जाएगी।
+15. कोई guaranteed accuracy या profitability claim नहीं होगा।
+
+# 2. Phase 0 — Repository preservation and baseline audit
+
+**Files:** पूरा repository, `README.md`, `CHANGELOG.md`, `docs/`, `package.json`, `src/`, `tests/`, `config/`, `data/`
+
+Deliverables:
+
+- Complete file inventory।
+- API route inventory।
+- Engine dependency map।
+- P1–P6 dependency map।
+- Scenario evaluator map।
+- Database schema and migration map।
+- WebSocket and REST source map।
+- Dashboard panel/API binding map।
+- Telegram message flow।
+- Termux/Windows installation flow।
+- Existing test coverage।
+- Known bugs and regression register।
+- Existing configuration and database backup manifest।
+
+हर feature को इन statuses में classify करना है:
+
+`IMPLEMENTED`, `PARTIAL`, `BLOCKED`, `UNKNOWN`, `NOT_IMPLEMENTED`, `NOT_CONFIGURED`.
+
+किसी feature को सिर्फ file मौजूद होने पर IMPLEMENTED नहीं मानना है।
+
+**Acceptance:** Existing project, database और configuration की recoverable baseline तैयार हो।
+
+# 3. Phase 1 — Spot/Futures price reconciliation and instrument isolation
+
+**Priority: Critical**
+
+**Files:** `src/store.ts`, `src/types.ts`, `src/data_contract.ts`, `src/smartapi.ts`, `server.ts`, `src/dashboard.html`
+
+## 3.1 Fix `getIndexAnalytics()`
+
+वर्तमान implementation में `chartAsset` parameter होने के बावजूद primary analytics selection Futures को प्राथमिकता देता है।
+
+Correction:
+
+- SPOT selection पर केवल Spot bars।
+- FUTURES selection पर केवल selected Futures contract bars।
+- OPTIONS selection पर selected option contract bars।
+- EQUITY selection पर selected stock bars।
+- Custom instrument selection पर exact instrument identity।
+
+Structure, swings, BOS, CHoCH, liquidity, sweeps, FVG, OB, volume profile और VWAP एक ही selected asset context से calculate हों।
+
+Spot और Futures levels को एक ही chart overlay में silently mix नहीं करना है।
+
+## 3.2 Price reconciliation service
+
+एक central reconciliation service बनानी है।
+
+हर underlying के लिए अलग fields:
+
+- Spot LTP
+- Futures LTP
+- Futures contract ID
+- Futures expiry
+- Spot exchange timestamp
+- Futures exchange timestamp
+- Spot receive timestamp
+- Futures receive timestamp
+- Timestamp skew
+- Futures basis
+- Basis percentage
+- Quote freshness
+- Source quality
+
+Basis calculation तभी valid होगी जब दोनों quotes acceptable synchronization window में हों।
+
+Stale या mismatched quotes पर basis `UNKNOWN` होगा।
+
+## 3.3 Daily close versus intraday structure
+
+अलग analytical outputs:
+
+- Official previous completed session close
+- Current session Spot LTP
+- Daily return percentage
+- Daily candle completion status
+- Intraday Spot structure
+- Intraday Futures structure
+- 15m/30m/1h/4h/Daily/Weekly context
+- Cross-timeframe conflict
+
+Positive daily close के बावजूद intraday bearish structure हो सकता है। Dashboard इसे `DAILY BULLISH / INTRADAY BEARISH` जैसे अलग labels में दिखाए।
+
+Daily direction को 5m Futures structure से replace नहीं करना है।
+
+## 3.4 Regression requirements
+
+- Spot chart + Futures bars available।
+- Futures chart + Spot bars available।
+- Spot stale + Futures fresh।
+- Futures stale + Spot fresh।
+- Wrong contract expiry।
+- Different timestamps।
+- Positive daily close + bearish intraday structure।
+- Negative daily close + bullish intraday recovery।
+- Reconnect के बाद price regression।
+- Out-of-order quote arrival।
+
+**Acceptance:** Dashboard, API, research engine और Telegram में selected instrument/timeframe का price और analytical context consistent हो।
+
+# 4. Phase 2 — Tick-by-tick ingestion and data integrity
+
+**Files:** `src/smartapi.ts`, `src/data_contract.ts`, `src/db.ts`, `src/store.ts`, `src/types.ts`
+
+## 4.1 Separate tick counters
+
+अलग counters:
+
+- Received packets
+- Successfully decoded packets
+- Recognized instrument packets
+- Valid price ticks
+- Accepted ticks
+- Rejected ticks
+- Duplicate ticks
+- Out-of-order ticks
+- Persisted raw ticks
+- Sampled records
+- Dropped records
+
+Dashboard का `Live Ticks` label इनका अर्थ स्पष्ट करे।
+
+## 4.2 Correct WebSocket source metadata
+
+वर्तमान handler सभी accepted ticks को `WS_MODE_3` label देता है।
+
+Correction:
+
+- Actual subscription group का mode record हो।
+- Exchange और token mapping validate हो।
+- Source method वास्तविक subscription से मिले।
+- Invalid instrument packets अलग quarantine हों।
+- Packet count instrument validation के बाद अलग accepted counter में बढ़े।
+
+## 4.3 Timestamp and sequence integrity
+
+हर event में:
+
+- event_time
+- receive_time
+- detection_time
+- recording_time
+- confirmation_time
+- exchange sequence
+- local sequence
+- timezone
+- source
+- method
+- quality
+
+Invalid exchange timestamp को local time से replace करके OBSERVED नहीं दिखाना है।
+
+Invalid timestamp को `INVALID` या `UNKNOWN` classification मिले।
+
+Out-of-order packets को audit करना है और latest quote को पुराने packet से regress नहीं होने देना है।
+
+## 4.4 Raw tick persistence
+
+वर्तमान implementation में 1-second और 5-second throttling है।
+
+इसे configurable storage policy में बदलना है:
+
+- Raw tick stream।
+- Sampled quote stream।
+- OHLC bar stream।
+- Depth snapshot stream।
+- Historical backfill stream।
+
+इनकी अलग retention और storage policies हों।
+
+यदि licensed source और account entitlement full tick persistence की अनुमति देते हैं तो raw ticks persist हों। यदि storage/resource limits के कारण sampling लागू हो तो sampling interval, dropped events और retention साफ दिखें।
+
+## 4.5 Data quality and quarantine
+
+Validate:
+
+- Instrument token
+- Exchange
+- Asset class
+- Expiry
+- Strike
+- Option type
+- Tick size
+- Lot size
+- Price validity
+- Quantity validity
+- Sequence
+- Exchange timestamp
+- Receive timestamp
+- Feed freshness
+- Source consistency
+
+**Acceptance:** Data-quality tests में duplicate, invalid, stale, out-of-order और mismatched events सही तरीके से classify हों।
+
+# 5. Phase 3 — NIFTY 500 complete market universe
+
+**Priority: Critical**
+
+**Files:** `src/types.ts`, `src/smartapi.ts`, `src/store.ts`, `src/db.ts`, `src/engines_core.ts`, `server.ts`, `src/dashboard.html`, `config/`
+
+वर्तमान repository में 10 hardcoded Equity constituents हैं। इन्हें full NIFTY 500 universe से replace नहीं, बल्कि versioned constituent-master architecture से manage करना है।
+
+## 5.1 Official universe master
+
+Fields:
+
+- Index identifier
+- NSE trading symbol
+- Exchange token
+- Company name
+- ISIN, where available
+- Sector
+- Industry
+- Index weight
+- Membership effective date
+- Addition/removal date
+- Instrument status
+- Source and source timestamp
+
+Official index constituent and weight files से master refresh होना चाहिए।
+
+पुरानी membership history preserve करनी है, ताकि historical replay survivorship bias से प्रभावित न हो।
+
+## 5.2 Live data coverage
+
+हर stock के लिए:
+
+- LTP
+- OHLC
+- Change percentage
+- Volume
+- Available OI, where supported
+- Bid/ask
+- Available depth
+- Quote freshness
+- Last event timestamp
+- Historical candle availability
+- Feed quality
+
+Unavailable fields `UNKNOWN` होंगे।
+
+## 5.3 Historical data
+
+जहाँ source entitlement उपलब्ध हो:
+
+- 1m
+- 3m
+- 5m
+- 15m
+- 30m
+- 1h
+- 4h
+- Daily
+- Weekly
+
+Backfill queue और subscription queue अलग रहें।
+
+## 5.4 Market breadth and sector analytics
+
+Implement:
+
+- Advances
+- Declines
+- Unchanged
+- Unknown/unavailable constituents
+- Sector advances/declines
+- Weighted breadth
+- Unweighted breadth
+- Relative strength
+- Sector contribution
+- Index contribution
+- Volume participation
+- Volatility distribution
+- New highs/lows
+- Stock-level structure and liquidity observations
+
+Weights approximate हों तो स्पष्ट `PROXY` label होगा।
+
+## 5.5 Subscription management
+
+500 Equities और अन्य instruments को एक साथ subscribe करने से पहले actual SmartAPI limits और account entitlements verify करने हैं।
+
+Implement:
+
+- Subscription quota manager
+- Token batching
+- Priority scheduler
+- Reconnect resubscription
+- Historical backfill queue
+- Subscription coverage report
+- Missing-token report
+- Rate-limit handling
+- Resource monitoring
+
+500 stocks के लिए depth data उपलब्ध होने का दावा तभी करना है जब broker subscription mode और entitlement उसे support करें।
+
+**Acceptance:** Official constituent master के सभी active members resolve हों। हर member का live/history/unknown status dashboard में दिखाई दे। Missing stocks silently disappear न हों।
+
+# 6. Phase 4 — MCX commodity market integration
+
+**Priority: Critical**
+
+**Files:** `src/types.ts`, `src/smartapi.ts`, `src/data_contract.ts`, `src/db.ts`, `src/engines_core.ts`, `src/store.ts`, `server.ts`, `src/dashboard.html`, `config/`
+
+सिर्फ `MCX` exchange code होना commodity integration नहीं है।
+
+## 6.1 Commodity instrument registry
+
+Official broker master से उपलब्ध contracts resolve करने हैं।
+
+Categories:
+
+- Bullion
+- Energy
+- Base metals
+- Other available MCX contracts
+
+हर contract के लिए:
+
+- Exchange
+- Symbol
+- Token
+- Commodity category
+- Expiry
+- Contract multiplier
+- Lot size
+- Tick size
+- Price unit
+- Trading session
+- Settlement/contract metadata, where available
+- Source and effective date
+
+## 6.2 Commodity live and historical feeds
+
+Implement:
+
+- LTP
+- OHLC
+- Volume
+- OI
+- Change in OI
+- Bid/ask
+- Available depth
+- Tick stream
+- Historical candles
+- Quote freshness
+- Contract expiry and rollover
+
+Commodity historical coverage को index historical coverage से अलग report करना है।
+
+## 6.3 Commodity-specific analytics
+
+- Commodity structure
+- Swing and BOS/CHoCH
+- Liquidity references
+- Sweep lifecycle
+- FVG/OB
+- ATR and realized volatility
+- Volume profile, only where volume source supports it
+- VWAP, only where volume and price data support it
+- Futures OI and basis
+- Calendar spreads
+- Expiry and rollover context
+- Session-specific ranges
+- Cross-commodity relationships
+
+NIFTY/BANKNIFTY के thresholds को commodity पर सीधे लागू नहीं करना है।
+
+## 6.4 Cross-market context
+
+Commodity data को equity index research से जोड़ने के लिए separate cross-market relationships:
+
+- Crude Oil and energy context
+- Gold and Silver relationship
+- USD/INR
+- DXY
+- US yields
+- India VIX
+- Event calendar
+
+इन relationships को observed correlation या documented research hypothesis की तरह दिखाना है, guaranteed causation की तरह नहीं।
+
+**Acceptance:** प्रत्येक supported MCX contract का registry, live/history status, expiry, source quality और independent analytics उपलब्ध हो।
+
+# 7. Phase 5 — All 37 engines and multi-asset architecture
+
+37 engines को preserve करना है।
+
+## E00–E26 Core
+
+- E00 Instrument Registry
+- E01 Ingestion and Normalization
+- E02 Data Quality and Synchronization
+- E03 Multi-Timeframe Bars
+- E04 Liquidity References
+- E05 Liquidity Distribution
+- E06 Sweep Research
+- E07 Market Structure
+- E08 FVG/OB Lifecycle
+- E09 Displacement and Response
+- E10 Auction Context
+- E11 Order Flow
+- E12 Microstructure
+- E13 Market Impact
+- E14 Volatility and Regime
+- E15 Futures Positioning
+- E16 Options Context
+- E17 Cross-Market
+- E18 Session and Event Context
+- E19 Behaviour Hypotheses
+- E20 Evidence Governance
+- E21 Classification and Ledger
+- E22 Lifecycle and Alerts
+- E23 Candle Attribution
+- E24 Dashboard and Operator
+- E25 Replay and Version Comparison
+- E26 Storage, Audit and Configuration
+
+## E27–E36 Extensions
+
+- E27 Scenario Registry
+- E28 Event Relationship Engine
+- E29 Deterministic Matcher
+- E30 Provisional Discovery
+- E31 Scenario Competition
+- E32 Regime Transition
+- E33 Outcome Attribution
+- E34 Probability Calibration
+- E35 No-Lookahead Auditor
+- E36 Scenario Dashboard and Paper Evaluation
+
+हर engine में 9-field readiness telemetry maintain हो:
+
+- Registration state
+- Execution state
+- Input availability
+- Input freshness
+- Dependencies
+- Output availability
+- Error/blocker
+- Last successful execution
+- Source/configuration version
+
+हर engine का execution count और failure count भी होना चाहिए।
+
+NIFTY 500 और MCX के लिए engine execution coverage अलग report हो।
+
+**Acceptance:** Registry, actual execution logs, API और dashboard में 37 engines की consistent status दिखाई दे।
+
+# 8. Phase 6 — Permanent Adaptive Multi-Scenario Decision Engine
+
+**Files:** `src/decision_engine.ts`, `src/decision_governance.ts`, `src/scenario_engine.ts`, `src/scenario_evaluators.ts`, `src/evidence_policy.ts`, `src/store.ts`
+
+S01–S15 independent evaluators preserve करने हैं:
+
+- S01 Bullish Reversal
+- S02 Bearish Reversal
+- S03 Bullish Continuation
+- S04 Bearish Continuation
+- S05 Range Rotation
+- S06 Range Breakout
+- S07 Range Breakdown
+- S08 Failed Bullish Breakout
+- S09 Failed Bearish Breakdown
+- S10 Volatility Expansion
+- S11 Volatility Compression
+- S12 Gap Continuation
+- S13 Gap Reversal
+- S14 Auction Failure
+- S15 No Clear Scenario
+
+हर scenario में:
+
+- Required evidence
+- Optional evidence
+- Contradiction rules
+- Invalidation conditions
+- Expiry conditions
+- Applicable instrument types
+- Applicable timeframes
+- Data prerequisites
+- Missing-data behaviour
+- Explanation
+
+## 8.1 Preserve `compileTradeDecision()`
+
+Existing legacy decision output को हटाना नहीं है।
+
+Adaptive decision और legacy result की तुलना जारी रखनी है।
+
+Adaptive decision canonical output तभी रहेगा जब regression tests prove करें कि कोई required evidence या blocker silently disappear नहीं हुआ।
+
+## 8.2 P1–P6 evidence modules
+
+- P1 Structure and Liquidity
+- P2 Displacement and Momentum
+- P3 Zones and Price Reaction
+- P4 Higher-Timeframe Context
+- P5 Derivatives and Microstructure
+- P6 Data Integrity and Session Context
+
+P1–P6 independent modules होंगे।
+
+किसी scenario के लिए irrelevant evidence को mandatory नहीं करना है।
+
+## 8.3 3-of-5 policy
+
+Five evidence groups और applicability rules freeze करने हैं।
+
+- Required threshold
+- Applicable groups
+- Passed groups
+- Contradicted groups
+- Missing groups
+- Scenario-specific exceptions
+
+Missing data के कारण threshold silently reduce नहीं होना चाहिए।
+
+S10/S11 regime-only scenarios की अलग policy documented रहे।
+
+## 8.4 Conflict governance
+
+Global conflict lock नहीं होना चाहिए।
+
+अलग blocker categories:
+
+- DATA_INTEGRITY_BLOCK
+- SCENARIO_PREREQUISITE_FAILURE
+- EVIDENCE_WARNING
+
+Bullish और bearish candidates दोनों credible हों तो दोनों preserve हों।
+
+Final output में `CONFLICTED` या `NO_VALID_SIGNAL` स्वीकार्य outcomes हों।
+
+# 9. Phase 7 — Market structure, liquidity and screenshot regression
+
+Historical screenshot cases को regression suite में बदलना है।
+
+Required cases:
+
+**11 December**
+- Bearish transition followed by bullish recovery.
+- EQL/SSL interaction.
+- LL, CHoCH Up, BOS Up.
+- HL/HH progression.
+- Bullish OB lifecycle.
+- Later BSL interaction.
+
+**3 December**
+- HH/HL progression.
+- CHoCH Down and BOS Down.
+- SSL sweep.
+- Later bearish continuation.
+
+**1 December**
+- Bullish progression and BOS Up.
+- BSL interaction.
+- CHoCH Down.
+- Later bearish structure.
+
+**26 November**
+- Multiple structure and regime transitions in one session.
+
+Correction rules:
+
+1. Earlier event history immutable रहे।
+2. Later bullish event पहले के bearish event को overwrite न करे।
+3. Sweep अपने आप reversal न माने।
+4. Breach, reclaim, rejection, failure और unresolved अलग states हों।
+5. Sweep actual liquidity reference से linked हो।
+6. Known level available हो तो `Level --` न दिखे।
+7. Touch count और consumption अलग हों।
+8. FVG और OB अलग objects रहें।
+9. Zone fresh/tested/mitigated/invalidated status chronological हो।
+10. Protected swing confirmation no-lookahead हो।
+11. Exact screenshot OHLC/timestamps उपलब्ध न हों तो invented values न बनें।
+
+# 10. Phase 8 — Telegram message and signal correction
+
+`src/telegram_validator.ts`, `src/smartapi.ts`, `src/paper_sim.ts`, `server.ts`, `src/db.ts`
+
+Uploaded Telegram defect examples को permanent regression fixtures बनाना है।
+
+## 10.1 Direction contradictions
+
+Cases:
+
+- RELIANCE SELL with bullish CHoCH/BOS.
+- INDUSINDBK SELL with bullish BOS.
+- NIFTY bullish output with bearish 5m expansion.
+- Opposing bullish/bearish scenario evidence.
+
+Correction:
+
+- Structured evidence validation.
+- Signal direction and evidence direction separate.
+- Scenario family consistency.
+- Timeframe-specific contradictions.
+- Contradictory evidence preserved.
+- Inconsistent directional message blocked or downgraded to WATCH/CONFLICTED.
+
+## 10.2 Duplicate alerts
+
+- Stable event ID.
+- Scenario ID.
+- Instrument ID.
+- Timeframe.
+- Lifecycle state.
+- Configuration version.
+- Event transition identity.
+
+Same unchanged setup repeat नहीं होना चाहिए।
+
+Genuine new event या meaningful lifecycle transition पर नया notification allowed हो।
+
+## 10.3 Options alert validation
+
+Zero lot या zero quantity पर alert block।
+
+Validate:
+
+- Option token
+- Expiry
+- Strike
+- CE/PE
+- Underlying quote synchronization
+- Bid/ask
+- Spread
+- Volume
+- OI
+- Greeks
+- IV
+- Freshness
+- Contract eligibility
+
+Missing Greeks या unavailable inputs UNKNOWN हों।
+
+## 10.4 Paper lifecycle correction
+
+Separate outcomes:
+
+- Initial SL hit
+- Trailing SL hit
+- Gap exit
+- Target hit
+- Timeout
+- Expired
+- Invalidated
+- Unresolved
+
+Expected stop price और actual simulated exit अलग हों।
+
+Gross/net P&L, spread, slippage, fees और paper execution assumptions स्पष्ट हों।
+
+## 10.5 Alert categories
+
+अलग message contracts:
+
+- RESEARCH_EVENT
+- PAPER_LIFECYCLE
+- SYSTEM_HEALTH
+
+System-health alert में directional BUY/SELL message या target/SL details नहीं आने चाहिए।
+
+## 10.6 Historical Telegram regression
+
+हर uploaded example पर test:
+
+- Expected direction
+- Expected family
+- Supporting evidence
+- Contradictory evidence
+- Blocker/warning
+- Expected alert status
+- Expected dedupe result
+- Expected paper lifecycle result
+
+# 11. Phase 9 — Options, Futures, Greeks and order flow
+
+Checklist के Sections 2–5 और 10 के अनुसार:
+
+## Futures
+
+- Price
+- Basis
+- OI
+- Change in OI
+- Price/OI regime
+- Volume
+- VWAP
+- Volume profile
+- Near/next month spread
+- Rollover
+- Bid/ask
+- Available depth
+
+## Options
+
+- CE/PE OI
+- Change in OI
+- Volume
+- OI PCR
+- Volume PCR
+- ATM/ITM/OTM
+- Highest OI concentration
+- Strike migration
+- Expiry summary
+- Delta/Gamma/Theta/Vega
+- IV and IV skew
+- IV/RV
+- Expected move, if valid source exists
+- Rho UNKNOWN unless available
+
+## Order flow
+
+- Trade-side source classification
+- CVD
+- Footprint
+- Absorption-like behaviour
+- Stacked imbalance
+- Depth imbalance
+- Additions/cancellations
+- Spread
+- Order-flow divergence
+
+Actual exchange aggressor-side data unavailable हो तो `PROXY` या `UNKNOWN` label रहे।
+
+Chart-based pattern से specific institution, hidden stop order या deliberate manipulation identify करने का दावा नहीं करना है।
+
+# 12. Phase 10 — Intermarket and external feeds
+
+`src/external_feeds.ts`, `src/store.ts`, `server.ts`
+
+Integrate, where licensed/available:
+
+- GIFT NIFTY
+- USD/INR
+- DXY
+- US 10Y yield
+- Crude Oil
+- FII/DII published data
+- RBI and economic event calendar
+- India VIX
+- NIFTY/BANKNIFTY constituents
+
+हर feed में source, timestamp, delay, timezone, freshness और licence/entitlement status दर्ज हो।
+
+External Crude Oil macro feed और MCX Crude Oil futures अलग instruments और data sources होंगे।
+
+# 13. Phase 11 — Replay, calibration and historical evaluation
+
+`src/replay_harness.ts`, `src/scenario_engine.ts`, `src/paper_sim.ts`, `src/threshold_profiles.ts`
+
+Implement and verify:
+
+- Chronological replay
+- Completed-bar-only logic
+- HTF as-of filtering
+- No future candle access
+- No outcome leakage
+- No look-ahead
+- Deterministic replay
+- Config-version comparison
+- Historical screenshot regression
+- Walk-forward calibration
+- Independent train/validation/test splits
+- Scenario-specific sample counts
+- Wilson confidence intervals
+- Synthetic data exclusion from empirical calibration
+- Unresolved outcome handling
+
+Minimum sample requirement पूरा न होने पर probability UNKNOWN रहे।
+
+NIFTY 500 और MCX के लिए separate calibration cohorts हों। एक asset class का performance दूसरे asset class की probability में mix नहीं होना चाहिए।
+
+# 14. Phase 12 — Dashboard reconstruction and reconciliation
+
+`src/dashboard.html`, `server.ts`
+
+Dashboard sections:
+
+1. System Overview
+2. Index Monitor
+3. Market Structure
+4. Liquidity Map
+5. Futures and OI
+6. Options Chain
+7. Greeks and IV
+8. Order Flow
+9. Auction Profile
+10. Scenario Intelligence
+11. Evidence Ledger
+12. Replay and Backtest
+13. Paper Simulation
+14. System Health
+15. Settings
+16. NIFTY 500 Universe
+17. Sector and Breadth
+18. Commodity Market
+
+Required UI corrections:
+
+- Spot/Futures prices अलग।
+- Basis and synchronization age।
+- Daily direction अलग।
+- Intraday structure अलग।
+- Timeframe conflict visible।
+- Tick received/accepted/persisted counters अलग।
+- Live feed और usable quote coverage अलग।
+- Missing Greeks visible।
+- UNKNOWN feeds का accurate count।
+- Sweep level and lifecycle visible।
+- Research family and contradiction explanation।
+- Active and historical signal counts अलग।
+- Replay bar count visible।
+- Undefined values कभी PASS न दिखें।
+- Degraded quality का exact reason visible।
+- Engine execution state and input coverage visible।
+
+API, dashboard और Telegram एक ही canonical stored research state इस्तेमाल करें।
+
+# 15. Phase 13 — Database, migrations and audit
+
+`src/db.ts`, `src/store.ts`, `src/data_contract.ts`
+
+Additive migrations only।
+
+New domains:
+
+- Instrument universe master
+- NIFTY 500 membership history
+- Sector and index weights
+- MCX contract master
+- Commodity session metadata
+- Raw tick audit
+- Tick quality and rejection ledger
+- Subscription coverage
+- Cross-asset synchronization
+- Feed entitlement and availability
+- Engine execution ledger
+- Telegram regression and delivery ledger
+
+Existing database records delete या silently rewrite नहीं करने हैं।
+
+Backup, restore, integrity check और migration rollback test अनिवार्य हैं।
+
+# 16. Phase 14 — Test suite and build verification
+
+`package.json`, `tsconfig.json`, `tests/`
+
+Current repository में `tests/master_spec_regression.test.ts` मौजूद है, लेकिन package test script में शामिल नहीं है।
+
+इस mismatch को ठीक करना है।
+
+Required test layers:
+
+1. TypeScript build
+2. Existing test suite
+3. Master T01–T15 regression suite
+4. Data contract tests
+5. Instrument isolation tests
+6. Spot/Futures reconciliation tests
+7. Tick chronology tests
+8. NIFTY 500 universe tests
+9. MCX contract tests
+10. Scenario independence tests
+11. P1–P6 evidence tests
+12. 3-of-5 policy tests
+13. Telegram historical message tests
+14. Paper lifecycle tests
+15. No-lookahead tests
+16. Replay determinism tests
+17. Database migration tests
+18. API/dashboard consistency tests
+19. Failure injection tests
+20. Long-running resource tests
+
+Tests में API contract और actual implementation के field names match होने चाहिए।
+
+No test may pass merely because the tested data set is empty.
+
+# 17. Phase 15 — Termux and Windows deployment
+
+Preserve existing:
+
+- `ONE-CLICK.sh`
+- `deployment/termux/install.sh`
+- `deployment/termux/run.sh`
+- `deployment/windows/install.ps1`
+- `deployment/windows/run.ps1`
+- `scripts/bnf-ops.mjs`
+
+Corrections:
+
+- Node version detection.
+- Dependency installation.
+- Reproducible dependency lockfile.
+- Clean installation.
+- Existing database preservation.
+- `.env` creation without overwriting user secrets.
+- Storage permission checks.
+- Network interruption recovery.
+- Bounded memory queues.
+- Log rotation.
+- SQLite backup and restore.
+- Graceful shutdown.
+- Restart and reconnect.
+- Health endpoint.
+- CPU/RAM/storage telemetry.
+
+The 4 GB RAM requirement is a measured acceptance target, not an assumed result.
+
+# 18. Release acceptance gates
+
+| Gate | Required proof |
+|---|---|
+| G0 Baseline | Original files and DB recoverable |
+| G1 Data integrity | Instrument/timestamp/freshness tests pass |
+| G2 Price correctness | Spot/Futures reconciliation tests pass |
+| G3 Tick reliability | Valid/accepted/persisted counters reconcile |
+| G4 NIFTY 500 | Universe and coverage report complete |
+| G5 MCX | Supported contract registry and feed validation complete |
+| G6 Engines | 37-engine execution and readiness report |
+| G7 Adaptive decision | Scenario independence and contradiction tests pass |
+| G8 Telegram | Historical defect fixtures pass |
+| G9 Paper | Lifecycle and P&L reconciliation pass |
+| G10 Replay | Determinism and no-lookahead tests pass |
+| G11 Dashboard | API/dashboard consistency tests pass |
+| G12 Deployment | Termux and Windows acceptance tests pass |
+
+No phase can be marked complete without its exit-gate evidence.
+
+# 19. Required delivery package
+
+Final implementation must include:
+
+1. Updated source code.
+2. Additive database migrations.
+3. Updated configuration examples.
+4. Updated data dictionary.
+5. Engine dependency and readiness matrix.
+6. NIFTY 500 universe and coverage report.
+7. MCX instrument and coverage report.
+8. Tick-data integrity report.
+9. Spot/Futures reconciliation report.
+10. Telegram regression report.
+11. Screenshot regression report.
+12. Replay/no-lookahead report.
+13. Build and test report.
+14. Termux installation report.
+15. Windows installation report.
+16. Change log and rollback instructions.
+
+**Final completion rule:** A feature is complete only when its code, source data, runtime behaviour, tests, dashboard output and audit record agree.
+
+**The original repository must remain recoverable. No broker order placement or automated live execution may be introduced.**

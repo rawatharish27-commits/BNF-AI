@@ -517,7 +517,12 @@ test("Spec Step 5 (T11-T15): Paper signal idempotency, TRAILED_STOP_HIT distinct
   const prevSignals = [...store.activeSignals];
   const prevRisk = { ...store.riskSettings };
   try {
-    store.updateRiskSettings({ slippage_per_unit: 1, estimated_cost_per_lot: 40 });
+    store.updateRiskSettings({
+      capital: prevRisk.capital ?? 500000,
+      risk_percent: prevRisk.risk_percent ?? 0.5,
+      slippage_per_unit: 1,
+      estimated_cost_per_lot: 40,
+    });
     store.instrumentMap["NFO:TEST999"] = {
       instrument: "BANKNIFTY-FUT-TEST",
       asset_class: "FUTURES",
@@ -585,7 +590,12 @@ test("Spec Step 5 (T11-T15): Paper signal idempotency, TRAILED_STOP_HIT distinct
     db.db.prepare("DELETE FROM active_signals WHERE signal_id = ?").run("SPEC_T13_TEST");
   } finally {
     store.activeSignals = prevSignals;
-    store.updateRiskSettings(prevRisk);
+    store.updateRiskSettings({
+      capital: prevRisk.capital ?? 500000,
+      risk_percent: prevRisk.risk_percent ?? 0.5,
+      estimated_cost_per_lot: prevRisk.estimated_cost_per_lot ?? 40,
+      slippage_per_unit: prevRisk.slippage_per_unit ?? 2,
+    });
     delete store.instrumentMap["NFO:TEST999"];
   }
 });

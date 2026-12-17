@@ -1,0 +1,31 @@
+{
+  "version": "2026.12-mcx-template",
+  "source": "MCX_CONTRACT_SPEC_TEMPLATE",
+  "note": "Copy to config/mcx_contracts.json to override or pin specific MCX tokens/expiries.",
+  "contracts": [
+    {
+      "exchange": "MCX",
+      "symbol": "GOLD",
+      "base_commodity": "GOLD",
+      "instrument": "MCX-GOLD-FUT",
+      "commodity_category": "BULLION",
+      "contract_multiplier": 100,
+      "lot_size": 1,
+      "tick_size": 1,
+      "price_unit": "INR / 10g",
+      "trading_session": "09:00-23:30 IST"
+    },
+    {
+      "exchange": "MCX",
+      "symbol": "CRUDEOIL",
+      "base_commodity": "CRUDEOIL",
+      "instrument": "MCX-CRUDEOIL-FUT",
+      "commodity_category": "ENERGY",
+      "contract_multiplier": 100,
+      "lot_size": 1,
+      "tick_size": 1,
+      "price_unit": "INR / bbl",
+      "trading_session": "09:00-23:30 IST"
+    }
+  ]
+}

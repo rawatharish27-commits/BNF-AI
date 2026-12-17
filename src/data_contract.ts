@@ -8,7 +8,7 @@ import type {
   TimeframeKey,
 } from "./types.js";
 
-export type AssetClassType = "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY";
+export type AssetClassType = "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | "COMMODITY";
 
 export interface AssetFieldCapability {
   required: string[];
@@ -37,11 +37,16 @@ export const ASSET_FIELD_CAPABILITIES: Record<AssetClassType, AssetFieldCapabili
     optional: ["volume", "bid", "ask", "bid_size", "ask_size", "depth"],
     notSupported: ["oi", "greeks", "iv"],
   },
+  COMMODITY: {
+    required: ["open", "high", "low", "close", "timestamp"],
+    optional: ["volume", "oi", "bid", "ask", "bid_size", "ask_size", "depth"],
+    notSupported: ["greeks", "iv"],
+  },
 };
 
 export function normalizeAssetClass(raw: string): AssetClassType {
   const up = String(raw || "").toUpperCase();
-  if (up === "FUTURES" || up === "OPTIONS" || up === "EQUITY") return up;
+  if (up === "FUTURES" || up === "OPTIONS" || up === "EQUITY" || up === "COMMODITY") return up;
   return "SPOT";
 }
 

@@ -692,8 +692,8 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- Left Navigation: 15 Dedicated Research Pages -->
-    <aside id="sidebar" class="sidebar" aria-label="BNF-AI 15-Page Navigation">
+    <!-- Left Navigation: 18 Dedicated Institutional Research Pages -->
+    <aside id="sidebar" class="sidebar" aria-label="BNF-AI 18-Page Navigation">
       <div class="brand-bar">
         <span class="brand-title">BNF-AI Terminal</span>
         <span class="brand-sub">READ-ONLY</span>
@@ -701,9 +701,9 @@
 
       <nav class="nav-scroll">
         <div class="nav-group-title">Markets &amp; Structure</div>
-        <button class="nav-item active" data-tab="system-overview" type="button"><span class="nav-num">00</span><span>System Overview</span></button>
-        <button class="nav-item" data-tab="overview" type="button"><span class="nav-num">01</span><span>Overview</span></button>
-        <button class="nav-item" data-tab="monitor" type="button"><span class="nav-num">02</span><span>Market Monitor</span></button>
+        <button class="nav-item active" data-tab="system-overview" type="button"><span class="nav-num">01</span><span>System Overview</span></button>
+        <button class="nav-item" data-tab="overview" type="button"><span class="nav-num">01B</span><span>Chart Workbench</span></button>
+        <button class="nav-item" data-tab="monitor" type="button"><span class="nav-num">02</span><span>Index Monitor</span></button>
         <button class="nav-item" data-tab="structure" type="button"><span class="nav-num">03</span><span>Market Structure</span></button>
         <button class="nav-item" data-tab="liquidity" type="button"><span class="nav-num">04</span><span>Liquidity Map</span></button>
         <button class="nav-item" data-tab="futures" type="button"><span class="nav-num">05</span><span>Futures &amp; OI</span></button>
@@ -711,6 +711,11 @@
         <button class="nav-item" data-tab="greeks" type="button"><span class="nav-num">07</span><span>Greeks &amp; IV</span></button>
         <button class="nav-item" data-tab="orderflow" type="button"><span class="nav-num">08</span><span>Order Flow</span></button>
         <button class="nav-item" data-tab="auction" type="button"><span class="nav-num">09</span><span>Auction Profile</span></button>
+
+        <div class="nav-group-title">Equities &amp; Commodities</div>
+        <button class="nav-item" data-tab="nifty500" type="button"><span class="nav-num">16</span><span>NIFTY 500 Universe</span></button>
+        <button class="nav-item" data-tab="sector-breadth" type="button"><span class="nav-num">17</span><span>Sector &amp; Breadth</span></button>
+        <button class="nav-item" data-tab="commodities" type="button"><span class="nav-num">18</span><span>Commodity Market</span></button>
 
         <div class="nav-group-title">Research &amp; Intelligence</div>
         <button class="nav-item" data-tab="scenarios" type="button"><span class="nav-num">10</span><span>Scenario Intelligence</span></button>
@@ -737,7 +742,7 @@
       <header class="topbar">
         <div class="topbar-left">
           <button id="mobile-menu-btn" class="mobile-menu-btn" type="button">Menu</button>
-          <span class="breadcrumb" id="active-workspace-title">00 · System Overview</span>
+          <span class="breadcrumb" id="active-workspace-title">01 · System Overview</span>
           <span class="tag-muted">·</span>
           <span class="mono" style="font-size: 12px; color: var(--text-secondary);" id="tb-active-target">BANKNIFTY 5m</span>
           <span id="tb-mode-tag" class="mono tag-warn" style="font-size: 11px;">HISTORICAL</span>
@@ -745,11 +750,12 @@
 
         <div class="topbar-metrics">
           <span>Spot <strong class="mono num" id="tb-spot">--</strong></span>
-          <span>Futures <strong class="mono num" id="tb-fut">--</strong></span>
+          <span>Fut (<span id="tb-fut-id" class="mono" style="font-size:10px;">Near</span>) <strong class="mono num" id="tb-fut">--</strong></span>
           <span>Basis <strong class="mono num" id="tb-basis">--</strong></span>
+          <span>Skew <strong class="mono num" id="tb-skew">UNKNOWN</strong></span>
           <span>VIX <strong class="mono num" id="tb-vix">--</strong></span>
           <span>PCR <strong class="mono num" id="tb-pcr">--</strong></span>
-          <span>Live Ticks <strong class="mono num tag-info" id="tb-ticks">0</strong></span>
+          <span>Ticks (Rec/Acc/Pers) <strong class="mono num tag-info" id="tb-ticks">0/0/0</strong></span>
         </div>
 
         <div class="topbar-actions">
@@ -780,6 +786,8 @@
         <div class="freshness-left">
           <span>Spot Source: <strong id="fr-spot-src" class="mono">--</strong></span>
           <span>Futures Source: <strong id="fr-fut-src" class="mono">--</strong></span>
+          <span>Reconciliation: <strong id="fr-recon-status" class="mono">UNKNOWN</strong></span>
+          <span>1D vs Intraday: <strong id="fr-daily-intraday" class="mono">--</strong></span>
           <span>Quote Age: <strong id="fr-quote-age" class="mono">--</strong></span>
           <span>Depth Age: <strong id="fr-depth-age" class="mono">--</strong></span>
           <span>Last Bar: <strong id="fr-hist-ts" class="mono">--</strong></span>
@@ -1081,6 +1089,7 @@
                   <button class="seg-btn" data-chart-asset="FUTURES" type="button">Futures</button>
                   <button class="seg-btn" data-chart-asset="OPTIONS" type="button">Options</button>
                   <button class="seg-btn" data-chart-asset="EQUITY" type="button">Equities</button>
+                  <button class="seg-btn" data-chart-asset="COMMODITY" type="button">MCX Commodity</button>
                 </div>
                 <select id="chart-instrument-select" class="select" style="width: auto; min-width: 210px;" aria-label="Contract or Stock Selector">
                   <option value="">Auto Select Active Stream</option>
@@ -1178,6 +1187,7 @@
                 <button class="seg-btn" data-sig-asset="FUTURES" type="button">Futures</button>
                 <button class="seg-btn" data-sig-asset="OPTIONS" type="button">Options</button>
                 <button class="seg-btn" data-sig-asset="EQUITY" type="button">Cash Stocks</button>
+                <button class="seg-btn" data-sig-asset="COMMODITY" type="button">MCX</button>
               </div>
             </div>
             <div id="sig-analytics-strip" class="metric-strip"></div>
@@ -1842,7 +1852,7 @@
             </div>
             <div class="form-grid" style="margin-bottom: 14px;">
               <div><label class="field-label" for="strat-underlying">Underlying</label><select id="strat-underlying" class="select"><option value="BANKNIFTY">BANKNIFTY</option><option value="NIFTY">NIFTY</option></select></div>
-              <div><label class="field-label" for="strat-asset">Stream Class</label><select id="strat-asset" class="select"><option value="FUTURES">FUTURES</option><option value="SPOT">SPOT</option><option value="EQUITY">EQUITY</option></select></div>
+              <div><label class="field-label" for="strat-asset">Stream Class</label><select id="strat-asset" class="select"><option value="FUTURES">FUTURES</option><option value="SPOT">SPOT</option><option value="EQUITY">EQUITY</option><option value="COMMODITY">COMMODITY (MCX)</option></select></div>
               <div><label class="field-label" for="strat-instrument">Instrument (optional)</label><input id="strat-instrument" class="input" placeholder="e.g. HDFCBANK-EQ" /></div>
               <div><label class="field-label" for="strat-tf">Timeframe</label><select id="strat-tf" class="select"><option value="3m">3m</option><option value="5m" selected>5m</option><option value="15m">15m</option><option value="1h">1h</option></select></div>
               <div><label class="field-label" for="strat-variant">Entry Variant</label><select id="strat-variant" class="select"><option value="CLOSE_CONFIRMATION">Close Confirmation</option><option value="RETEST_ZONE">Retest Zone</option><option value="ZONE_RESPONSE">Zone Response</option></select></div>
@@ -1937,6 +1947,45 @@
             <div id="health-integrations-list" class="divider-list"></div>
           </div>
 
+          <div class="panel section-gap">
+            <div class="panel-head">
+              <h2 class="panel-title">Tick Ingestion Telemetry (11 Counters), Rejection Ledger &amp; Storage Policy</h2>
+              <span class="panel-meta mono" id="health-tick-meta">Zero hidden tick drops</span>
+            </div>
+            <div id="health-tick-telemetry-strip" class="metric-strip"></div>
+            <div class="grid-2">
+              <div>
+                <div class="field-label">Tick Rejection &amp; Out-of-Order Ledger (Recent 25)</div>
+                <div class="table-wrap" style="max-height:220px; overflow-y:auto;">
+                  <table>
+                    <thead><tr><th>Time</th><th>Instrument</th><th>Class</th><th>Reason</th></tr></thead>
+                    <tbody id="health-tick-rejections-body"></tbody>
+                  </table>
+                </div>
+              </div>
+              <div>
+                <div class="field-label">Asset-Class Storage Sampling &amp; Memory Bounds</div>
+                <div class="form-grid" style="margin-bottom:8px;">
+                  <div><label class="field-label" for="sp-spot-fut-ms">Spot/Fut Tick ms</label><input id="sp-spot-fut-ms" class="input" type="number" min="0" max="60000" /></div>
+                  <div><label class="field-label" for="sp-options-ms">Options Tick ms</label><input id="sp-options-ms" class="input" type="number" min="0" max="60000" /></div>
+                  <div><label class="field-label" for="sp-equity-ms">Equity Tick ms</label><input id="sp-equity-ms" class="input" type="number" min="0" max="60000" /></div>
+                  <div><label class="field-label" for="sp-commodity-ms">MCX Tick ms</label><input id="sp-commodity-ms" class="input" type="number" min="0" max="60000" /></div>
+                  <div><label class="field-label" for="sp-depth-ms">Depth Save ms</label><input id="sp-depth-ms" class="input" type="number" min="0" max="60000" /></div>
+                  <div><label class="field-label" for="sp-mem-cap">Raw Memory Cap</label><input id="sp-mem-cap" class="input" type="number" min="1000" max="100000" /></div>
+                </div>
+                <button id="btn-save-storage-policy" class="btn btn-primary btn-sm" type="button">Save Storage Policy</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel section-gap">
+            <div class="panel-head">
+              <h2 class="panel-title">Multi-Asset Feed Coverage &amp; Subscription Quota Breakdown</h2>
+              <span class="panel-meta mono" id="health-cov-meta">Index · NIFTY 500 · MCX isolated</span>
+            </div>
+            <div id="health-coverage-strip" class="metric-strip"></div>
+          </div>
+
           <div class="grid-2 section-gap">
             <div class="panel">
               <div class="panel-head">
@@ -1947,7 +1996,7 @@
               <div id="ops-engines-breakdown" class="divider-list" style="margin-bottom:10px;"></div>
               <div class="table-wrap" style="max-height:260px; overflow-y:auto;">
                 <table>
-                  <thead><tr><th>ID</th><th>Engine</th><th>Group</th><th>Readiness / Exec</th><th>Freshness</th><th>Detail / Blocker</th></tr></thead>
+                  <thead><tr><th>ID</th><th>Engine</th><th>Group</th><th>Readiness / Exec</th><th>Exec / Fail</th><th>Freshness</th><th>Detail / Blocker</th></tr></thead>
                   <tbody id="health-engines-body"></tbody>
                 </table>
               </div>
@@ -2027,6 +2076,162 @@
             </div>
           </div>
         </section>
+
+        <!-- ================================================================ -->
+        <!-- PAGE 16: NIFTY 500 UNIVERSE -->
+        <!-- ================================================================ -->
+        <section id="ws-nifty500" class="workspace">
+          <div class="panel">
+            <div class="panel-head">
+              <h2 class="panel-title">NIFTY 500 Universe Master, Feed Subscription &amp; Token Coverage</h2>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                <span id="n500-version-badge" class="panel-meta mono">--</span>
+                <button id="btn-n500-refresh" class="btn btn-sm" type="button">Refresh Universe</button>
+                <button id="btn-n500-import-open" class="btn btn-primary btn-sm" type="button">Import Official Weights JSON</button>
+              </div>
+            </div>
+            <div id="n500-weight-banner" class="stale-banner show" style="display:flex; margin-bottom:12px;">
+              <span id="n500-weight-text">Weight disclosure loading...</span>
+              <span class="ev-tag ev-PROXY" id="n500-weight-tag">PROXY</span>
+            </div>
+            <div id="n500-summary-strip" class="metric-strip"></div>
+            <div id="n500-quota-bar" class="mono" style="font-size:11.5px; color:var(--text-secondary); margin-bottom:12px;"></div>
+
+            <div id="n500-import-box" style="display:none; padding:12px; border:1px solid var(--border); border-radius:8px; background:var(--bg-canvas); margin-bottom:12px;">
+              <div class="field-label">Paste Official NSE NIFTY 500 Constituent Weights JSON (Array of { symbol, sector, weight_pct })</div>
+              <textarea id="n500-import-json" class="input" rows="4" placeholder='[{"symbol":"RELIANCE","sector":"Energy","weight_pct":9.12}]'></textarea>
+              <div style="display:flex; gap:8px; margin-top:8px;">
+                <button id="btn-n500-import-submit" class="btn btn-primary btn-sm" type="button">Validate &amp; Import Universe</button>
+                <button id="btn-n500-import-cancel" class="btn btn-sm" type="button">Cancel</button>
+              </div>
+            </div>
+
+            <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
+              <input id="n500-search" class="input" style="max-width:240px;" placeholder="Search symbol or name..." />
+              <select id="n500-sector-filter" class="select select-inline"><option value="ALL">All Sectors</option></select>
+              <select id="n500-status-filter" class="select select-inline">
+                <option value="ALL">All Statuses</option>
+                <option value="LIVE_FRESH">LIVE_FRESH</option>
+                <option value="HISTORICAL_RESEARCH">HISTORICAL_RESEARCH</option>
+                <option value="UNAVAILABLE">UNAVAILABLE</option>
+              </select>
+            </div>
+            <div class="table-wrap" style="max-height:460px; overflow-y:auto;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Symbol</th>
+                    <th>Sector / Industry</th>
+                    <th>Tier</th>
+                    <th class="num-cell">Weight%</th>
+                    <th>Token</th>
+                    <th class="num-cell">LTP</th>
+                    <th class="num-cell">Day Chg%</th>
+                    <th>Freshness</th>
+                    <th class="num-cell">Hist Bars</th>
+                    <th>Inspect</th>
+                  </tr>
+                </thead>
+                <tbody id="n500-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================ -->
+        <!-- PAGE 17: SECTOR & BREADTH -->
+        <!-- ================================================================ -->
+        <section id="ws-sector-breadth" class="workspace">
+          <div class="panel">
+            <div class="panel-head">
+              <h2 class="panel-title">NIFTY 500 Sector Analytics &amp; Multi-Stock Breadth</h2>
+              <span class="panel-meta mono" id="sb-cohort-note">Isolated NIFTY 500 Equity Cohort</span>
+            </div>
+            <div id="sb-breadth-strip" class="metric-strip"></div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Sector</th>
+                    <th class="num-cell">Stocks</th>
+                    <th class="num-cell">Adv / Dec / Unk</th>
+                    <th class="num-cell">Avg Chg%</th>
+                    <th class="num-cell">Rel Strength</th>
+                    <th class="num-cell">Proxy Wt%</th>
+                    <th>Cohort Status</th>
+                  </tr>
+                </thead>
+                <tbody id="sb-sector-body"></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="panel section-gap">
+            <div class="panel-head">
+              <h2 class="panel-title">Breadth Extremes, New Day Highs/Lows &amp; Volatility Distribution</h2>
+              <span class="panel-meta">Never blended with index options/futures calibration</span>
+            </div>
+            <div id="sb-vol-dist-list" class="divider-list"></div>
+          </div>
+        </section>
+
+        <!-- ================================================================ -->
+        <!-- PAGE 18: COMMODITY MARKET (MCX) -->
+        <!-- ================================================================ -->
+        <section id="ws-commodities" class="workspace">
+          <div class="panel">
+            <div class="panel-head">
+              <h2 class="panel-title">MCX Commodity Futures Analytics (Bullion · Energy · Base Metals)</h2>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                <span id="mcx-session-phase" class="ev-tag ev-OBSERVED">SESSION CHECKING</span>
+                <button id="btn-mcx-sync" class="btn btn-primary btn-sm" type="button">Sync MCX History</button>
+              </div>
+            </div>
+            <div class="seg-group" id="mcx-cat-filter" style="margin-bottom:12px;">
+              <button class="seg-btn active" data-mcx-cat="ALL" type="button">All Categories</button>
+              <button class="seg-btn" data-mcx-cat="BULLION" type="button">Bullion</button>
+              <button class="seg-btn" data-mcx-cat="ENERGY" type="button">Energy</button>
+              <button class="seg-btn" data-mcx-cat="BASE_METALS" type="button">Base Metals</button>
+              <button class="seg-btn" data-mcx-cat="OTHER" type="button">Other</button>
+            </div>
+            <div id="mcx-summary-strip" class="metric-strip"></div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Contract</th>
+                    <th>Category</th>
+                    <th>Expiry (Roll)</th>
+                    <th class="num-cell">Specs (Lot / Mult / Tick)</th>
+                    <th class="num-cell">LTP</th>
+                    <th class="num-cell">OI (Δ)</th>
+                    <th>Bias</th>
+                    <th class="num-cell">ATR / VWAP</th>
+                    <th>Freshness</th>
+                    <th>Inspect</th>
+                  </tr>
+                </thead>
+                <tbody id="mcx-contracts-body"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="grid-2 section-gap">
+            <div class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title">Selected Commodity Contract Isolation Card</h2>
+                <span class="panel-meta mono" id="mcx-detail-title">Select a row</span>
+              </div>
+              <div id="mcx-detail-body" class="divider-list"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title">Cross-Commodity &amp; Macro Context (Non-Causal)</h2>
+                <span class="ev-tag ev-HYPOTHESIS">causal_claim = false</span>
+              </div>
+              <div id="mcx-cross-list" class="divider-list"></div>
+            </div>
+          </div>
+        </section>
       </main>
     </div>
   </div>
@@ -2085,9 +2290,9 @@
 
       const PREFS_KEY = "bnf_ui_prefs_v1";
       const TAB_TITLES = {
-        "system-overview": "00 · System Overview",
-        overview: "01 · Overview",
-        monitor: "02 · Market Monitor",
+        "system-overview": "01 · System Overview",
+        overview: "01B · Chart Workbench",
+        monitor: "02 · Index Monitor",
         structure: "03 · Market Structure",
         liquidity: "04 · Liquidity Map",
         futures: "05 · Futures & OI",
@@ -2095,6 +2300,9 @@
         greeks: "07 · Greeks & IV",
         orderflow: "08 · Order Flow",
         auction: "09 · Auction Profile",
+        nifty500: "16 · NIFTY 500 Universe",
+        "sector-breadth": "17 · Sector & Breadth",
+        commodities: "18 · Commodity Market",
         scenarios: "10 · Scenario Intelligence",
         evidence: "11 · Evidence Ledger",
         replay: "12 · Replay & Backtest",
@@ -2117,6 +2325,16 @@
         tickInstrument: "",
         analytics: null,
         niftyAnalytics: null,
+        reconciliation: null,
+        tickTelemetry: null,
+        tickRejections: [],
+        storagePolicy: null,
+        nifty500Data: null,
+        nifty500Breadth: null,
+        nifty500Coverage: null,
+        mcxMarket: null,
+        mcxSelected: null,
+        mcxCategoryFilter: "ALL",
         decision: null,
         decisionsAll: null,
         signalsData: null,
@@ -2146,6 +2364,23 @@
       const CFG_INPUT_IDS = ["cfg-swing", "cfg-eqtol", "cfg-disp", "cfg-fvg", "cfg-ob", "cfg-sweep", "cfg-skew", "cfg-profile"];
 
       function $(id) { return document.getElementById(id); }
+
+      function safeStatus(val, fallback = "UNKNOWN") {
+        if (val === null || val === undefined || val === "") return fallback;
+        return String(val);
+      }
+
+      function countUnknownExternalFeeds(an) {
+        const cm = an?.cross_market || {};
+        const ext = cm.external_feeds;
+        if (ext && ext.gift_nifty && ext.macro) {
+          const all = [ext.gift_nifty, ...Object.values(ext.macro), ext.event_calendar].filter(Boolean);
+          const unk = all.filter((f) => !f.available || f.status === "UNKNOWN" || f.evidence_class === "UNKNOWN").length;
+          return { total: all.length, unknown: unk, observed: all.length - unk };
+        }
+        const arr = cm.unknown_feeds || [];
+        return { total: arr.length, unknown: arr.length, observed: 0 };
+      }
 
       function esc(str) {
         return String(str ?? "")
@@ -2277,7 +2512,7 @@
               ? apiGet(`/ticks?underlying=${encodeURIComponent(state.underlying)}&asset=${encodeURIComponent(state.chartAsset)}&limit=240${instQ}`)
               : apiGet(`/candles?underlying=${encodeURIComponent(state.underlying)}&asset=${encodeURIComponent(state.chartAsset)}&tf=${encodeURIComponent(effectiveTf)}${instQ}`);
 
-          const [an, decsAll, sigs, mkt, conn, seriesRes, catalogRes] = await Promise.all([
+          const [an, decsAll, sigs, mkt, conn, seriesRes, catalogRes, reconRes, tickTelemRes] = await Promise.all([
             apiGet(`/analytics?${qs}${instQ}`),
             apiGet("/decisions"),
             apiGet("/signals"),
@@ -2285,6 +2520,8 @@
             apiGet("/connection"),
             seriesPromise,
             apiGet("/history/catalog"),
+            apiGet(`/reconciliation?underlying=${encodeURIComponent(state.underlying)}`).catch(() => null),
+            apiGet("/ticks/telemetry").catch(() => null),
           ]);
           state.analytics = an;
           state.decisionsAll = decsAll;
@@ -2292,8 +2529,12 @@
           state.signalsData = sigs;
           state.marketState = mkt;
           state.connection = conn;
+          state.reconciliation = reconRes || an.reconciliation || null;
+          state.tickTelemetry = tickTelemRes || an.tick_telemetry || null;
           const streamObj = an.stream || {};
-          const tickCount = Number(streamObj.received || an.live_ticks?.ticks || 0);
+          const recCount = Number(state.tickTelemetry?.received_packets ?? streamObj.received ?? an.live_ticks?.ticks ?? 0);
+          const accCount = Number(state.tickTelemetry?.accepted_ticks ?? streamObj.accepted ?? recCount);
+          const persCount = Number(state.tickTelemetry?.persisted_raw_ticks ?? 0);
           state.streamConnected = Boolean(
             streamObj.state === "CONNECTED" ||
             conn.worker_running ||
@@ -2308,14 +2549,25 @@
           }
           state.catalogSeries = catalogRes.series || [];
 
-          $("tb-spot").textContent = fmtNum(an.spot_ltp);
-          $("tb-fut").textContent = fmtNum(an.futures_ltp);
-          $("tb-basis").textContent = an.basis != null ? `${an.basis > 0 ? "+" : ""}${fmtNum(an.basis)}` : "--";
+          const rec = state.reconciliation || {};
+          $("tb-spot").textContent = fmtNum(rec.spot_ltp ?? an.spot_ltp);
+          if ($("tb-fut-id")) $("tb-fut-id").textContent = rec.futures_instrument || an.basis_context?.futures_instrument || "Near";
+          $("tb-fut").textContent = fmtNum(rec.futures_ltp ?? an.futures_ltp);
+          $("tb-basis").textContent =
+            rec.basis_status === "UNKNOWN"
+              ? "UNKNOWN"
+              : (rec.basis ?? an.basis) != null
+              ? `${Number(rec.basis ?? an.basis) > 0 ? "+" : ""}${fmtNum(rec.basis ?? an.basis)}`
+              : "UNKNOWN";
+          if ($("tb-skew")) {
+            const skewSec = rec.sync_skew_seconds ?? rec.basis_age_sec;
+            $("tb-skew").textContent = skewSec != null ? `${fmtInt(skewSec)}s` : "UNKNOWN";
+          }
           $("tb-vix").textContent = fmtNum(an.india_vix);
           $("tb-pcr").textContent = an.options?.oi_pcr != null ? fmtNum(an.options.oi_pcr, 2) : "--";
-          $("tb-ticks").textContent = fmtInt(tickCount);
-          $("sb-market-clock").textContent = `Market: ${String(mkt.state || "--").replace(/_/g, " ")}`;
-          $("sb-stream-state").textContent = `Feed: ${String(streamObj.state || conn.state || (conn.credentials_configured ? "READY" : "NOT_CONFIGURED"))} (${fmtInt(tickCount)} ticks)`;
+          $("tb-ticks").textContent = `${fmtInt(recCount)}/${fmtInt(accCount)}/${fmtInt(persCount)}`;
+          $("sb-market-clock").textContent = `Market: ${String(mkt.state || "UNKNOWN").replace(/_/g, " ")}`;
+          $("sb-stream-state").textContent = `Feed: ${String(streamObj.state || conn.state || (conn.credentials_configured ? "READY" : "NOT_CONFIGURED"))} (Rec ${fmtInt(recCount)} · Acc ${fmtInt(accCount)})`;
 
           const fr = an.freshness || {};
           const computedMode =
@@ -2328,8 +2580,19 @@
           modeEl.textContent = computedMode;
           modeEl.className = `mono ${biasClass(computedMode)}`;
 
-          $("fr-spot-src").textContent = fr.spot_source || "--";
-          $("fr-fut-src").textContent = fr.futures_source || "--";
+          $("fr-spot-src").textContent = fr.spot_source || "UNKNOWN";
+          $("fr-fut-src").textContent = fr.futures_source || "UNKNOWN";
+          if ($("fr-recon-status")) {
+            const rSt = rec.reconciliation_status || (rec.basis_status === "VALID" ? "ALIGNED" : "UNKNOWN");
+            $("fr-recon-status").textContent = rSt + (rec.reconciliation_reason ? ` (${rec.reconciliation_reason})` : "");
+            $("fr-recon-status").className = `mono ${rSt === "ALIGNED" ? "tag-bull" : "tag-warn"}`;
+          }
+          if ($("fr-daily-intraday")) {
+            const dvi = an.daily_vs_intraday || {};
+            const dviLbl = dvi.combined_label || `1D ${dvi.daily_direction || "UNKNOWN"} / Intra ${dvi.intraday_structure || "--"}`;
+            $("fr-daily-intraday").textContent = dvi.timeframe_conflict ? `${dviLbl} [CONFLICT]` : dviLbl;
+            $("fr-daily-intraday").className = `mono ${dvi.timeframe_conflict ? "tag-warn" : ""}`;
+          }
           $("fr-quote-age").textContent = fr.quote_age_sec != null ? `${fr.quote_age_sec}s` : "--";
           $("fr-depth-age").textContent = fr.depth_age_sec != null ? `${fr.depth_age_sec}s` : "--";
           $("fr-hist-ts").textContent = fmtTime(fr.history_as_of);
@@ -2338,13 +2601,17 @@
           const banner = $("global-stale-banner");
           const reconnectBtn = $("btn-reconnect-feed");
           const needFeedReconnect = !state.streamConnected || fr.is_stale || computedMode === "HISTORICAL";
-          if (fr.is_stale || qg.overall_state === "INVALID" || (qg.overall_state === "DEGRADED" && fr.is_stale) || (computedMode === "HISTORICAL" && mkt.state === "OPEN")) {
+          const hasDegradedReason = (qg.degraded_reasons && qg.degraded_reasons.length > 0) || qg.overall_state === "DEGRADED" || qg.overall_state === "INVALID";
+          if (fr.is_stale || hasDegradedReason || (computedMode === "HISTORICAL" && mkt.state === "OPEN")) {
             const iss = qg.issues && qg.issues[0];
+            const degReason = Array.isArray(qg.degraded_reasons) && qg.degraded_reasons.length ? qg.degraded_reasons.join("; ") : null;
             const firstIssue = iss
               ? `${iss.code || iss.type || "QUALITY_NOTICE"} (${iss.severity || "WARNING"})${iss.detail ? ": " + iss.detail : " — verify feed or mixed stream ordering."}`
+              : degReason
+              ? `DEGRADED REASON: ${degReason}`
               : (conn.message || "Live feed not streaming yet; displaying persisted historical / last-recorded data.");
             $("stale-banner-text").textContent = firstIssue;
-            $("stale-banner-gate").textContent = `QUALITY: ${qg.overall_state || "UNKNOWN"} · MODE: ${computedMode}`;
+            $("stale-banner-gate").textContent = `QUALITY: ${safeStatus(qg.overall_state)} · MODE: ${computedMode}`;
             reconnectBtn.style.display = needFeedReconnect ? "inline-flex" : "none";
             banner.classList.add("show");
           } else {
@@ -2410,6 +2677,29 @@
           } else if (tab === "options" || tab === "greeks") {
             if (tab === "options") renderOptionsWorkspace();
             else renderGreeksWorkspace();
+          } else if (tab === "nifty500") {
+            const [uRes, covRes] = await Promise.all([
+              apiGet("/universe/nifty500"),
+              apiGet("/universe/nifty500/coverage"),
+            ]);
+            state.nifty500Data = uRes;
+            state.nifty500Coverage = covRes;
+            renderNifty500Workspace();
+          } else if (tab === "sector-breadth") {
+            const [bRes, covRes] = await Promise.all([
+              apiGet("/universe/nifty500/breadth"),
+              apiGet("/universe/nifty500/coverage"),
+            ]);
+            state.nifty500Breadth = bRes;
+            state.nifty500Coverage = covRes;
+            renderSectorBreadthWorkspace();
+          } else if (tab === "commodities") {
+            const mcxRes = await apiGet("/commodities");
+            state.mcxMarket = mcxRes;
+            if (!state.mcxSelected && mcxRes?.contracts?.length) {
+              state.mcxSelected = mcxRes.contracts[0];
+            }
+            renderCommoditiesWorkspace();
           } else if (tab === "scenarios") {
             const [scen, lib] = await Promise.all([
               apiGet(`/scenarios?underlying=${state.underlying}&tf=${effectiveTf}`),
@@ -2444,7 +2734,7 @@
             }
             renderPaperWorkspace();
           } else if (tab === "health") {
-            const [eng, res, logs, qual, hlth, strm, ledger, adec] = await Promise.all([
+            const [eng, res, logs, qual, hlth, strm, ledger, adec, tickTelem, tickRej, stPolicy, n500Cov] = await Promise.all([
               apiGet("/engines"),
               apiGet("/system/resources"),
               apiGet("/system/logs"),
@@ -2453,9 +2743,17 @@
               apiGet("/stream"),
               apiGet("/alerts/ledger"),
               apiGet(`/adaptive-decision?underlying=${state.underlying}&tf=${effectiveTf}`),
+              apiGet("/ticks/telemetry").catch(() => null),
+              apiGet("/ticks/rejections?limit=25").catch(() => ({ rejections: [] })),
+              apiGet("/storage-policy").catch(() => null),
+              apiGet("/universe/nifty500/coverage").catch(() => null),
             ]);
             state.engines = eng;
-            renderHealthWorkspace({ eng, res, logs, qual, hlth, strm, ledger, adec });
+            state.tickTelemetry = tickTelem;
+            state.tickRejections = tickRej?.rejections || [];
+            state.storagePolicy = stPolicy;
+            state.nifty500Coverage = n500Cov;
+            renderHealthWorkspace({ eng, res, logs, qual, hlth, strm, ledger, adec, tickTelem, tickRej, stPolicy, n500Cov });
           } else if (tab === "settings") {
             const [cfg, conn, hist, ledger, scen] = await Promise.all([
               apiGet("/config"),
@@ -2484,6 +2782,7 @@
           if (state.chartAsset === "OPTIONS" && s.asset_class !== "OPTIONS") continue;
           if (state.chartAsset === "FUTURES" && s.asset_class !== "FUTURES") continue;
           if (state.chartAsset === "SPOT" && s.asset_class !== "SPOT") continue;
+          if (state.chartAsset === "COMMODITY" && s.asset_class !== "COMMODITY") continue;
           seen.add(s.instrument);
           opts.push(`<option value="${esc(s.instrument)}">${esc(s.instrument)} (${esc(s.interval || s.asset_class)})</option>`);
         }
@@ -2566,8 +2865,11 @@
       function renderSignalsAndDecisionsPanel() {
         const sigRes = state.signalsData || { active_signals: [], signals: [], analytics: {} };
         const sa = sigRes.analytics || {};
+        const activeCount = Number(sa.active ?? (sigRes.active_signals || []).length);
+        const totalCount = Number(sa.total_signals ?? (sigRes.signals || []).length);
+        const historicalCount = Math.max(0, totalCount - activeCount);
         $("sig-analytics-strip").innerHTML = `
-          <div class="metric-cell"><span class="metric-label">Research Signals</span><span class="metric-val">${fmtInt(sa.total_signals || 0)}</span><span class="metric-sub">Active: ${fmtInt(sa.active || 0)}</span></div>
+          <div class="metric-cell"><span class="metric-label">Active vs Historical Signals</span><span class="metric-val">${fmtInt(activeCount)} Active / ${fmtInt(historicalCount)} Hist</span><span class="metric-sub">Total Tracked: ${fmtInt(totalCount)} (Never blended)</span></div>
           <div class="metric-cell"><span class="metric-label">T1 / T2 / T3 Hits</span><span class="metric-val tag-bull">${fmtInt(sa.t1_hits || 0)} / ${fmtInt(sa.t2_hits || 0)} / ${fmtInt(sa.t3_hits || 0)}</span><span class="metric-sub">SL/Trail: ${fmtInt(sa.sl_hits || 0)} (${fmtInt(sa.trailed_stop_hits || 0)} trailed)</span></div>
           <div class="metric-cell"><span class="metric-label">Resolved Hit Rate</span><span class="metric-val">${sa.win_rate_pct != null ? `${sa.win_rate_pct}%` : "UNKNOWN"}</span><span class="metric-sub">Historical tracker</span></div>
           <div class="metric-cell"><span class="metric-label">Simulated Net PnL</span><span class="metric-val ${(sa.total_pnl_points || 0) >= 0 ? "tag-bull" : "tag-bear"}">${sa.total_pnl_points != null ? `${sa.total_pnl_points >= 0 ? "+" : ""}${fmtNum(sa.total_pnl_points)} pts` : "--"}</span><span class="metric-sub">${sa.total_net_pnl_inr != null ? `Net ₹${fmtNum(sa.total_net_pnl_inr)}` : "Costs modeled"}</span></div>
@@ -2600,7 +2902,7 @@
           .slice().reverse().slice(0, 40);
 
         $("cmd-signals-body").innerHTML = rows.map((s) => {
-          const ac = s.asset_class || (String(s.instrument || "").endsWith("-EQ") ? "EQUITY" : (String(s.instrument || "").endsWith("CE") || String(s.instrument || "").endsWith("PE")) ? "OPTIONS" : "FUTURES");
+          const ac = s.asset_class || (String(s.instrument || "").startsWith("MCX-") ? "COMMODITY" : String(s.instrument || "").endsWith("-EQ") ? "EQUITY" : (String(s.instrument || "").endsWith("CE") || String(s.instrument || "").endsWith("PE")) ? "OPTIONS" : "FUTURES");
           const tStr = Array.isArray(s.targets) ? s.targets.map((v) => fmtNum(v, 1)).join(" / ") : "--";
           const pnlVal = s.net_pnl_points ?? s.pnl_points;
           const pnlStr = pnlVal != null ? `${pnlVal >= 0 ? "+" : ""}${fmtNum(pnlVal)} pts` : "--";
@@ -2639,10 +2941,11 @@
         vEl.className = `metric-val ${biasClass(dec.verdict)}`;
         $("cmd-mode").textContent = `${dec.execution_mode} · ${dec.source_label}`;
 
+        const dvi = an.daily_vs_intraday || {};
         const htfEl = $("cmd-htf");
-        htfEl.textContent = dec.htf_trend;
-        htfEl.className = `metric-val ${biasClass(dec.htf_trend)}`;
-        $("cmd-dealing").textContent = `${an.structure?.premium_discount || "--"} (${an.structure?.position_pct ?? "--"}%)`;
+        htfEl.textContent = dvi.combined_label || `1D ${dvi.daily_direction || dec.htf_trend} / Intra ${dvi.intraday_structure || "--"}`;
+        htfEl.className = `metric-val ${dvi.timeframe_conflict ? "tag-warn" : biasClass(dec.htf_trend)}`;
+        $("cmd-dealing").textContent = `${dvi.timeframe_conflict ? "TIMEFRAME CONFLICT · " : ""}${an.structure?.premium_discount || "--"} (${an.structure?.position_pct ?? "--"}%)`;
 
         const tp = dec.trade_plan || {};
         const sctx = dec.scenario_context || {};
@@ -3337,7 +3640,8 @@
 
         const compList = sc?.competing_hypotheses || [];
         const adComp = ad?.competing_signals || [];
-        $("so-db-scen-badge").textContent = `No-Lookahead: ${sc?.no_lookahead_audit?.passed ? "PASS" : "--"} · Active: ${adComp.length}`;
+        const noLookAudit = sc?.no_lookahead_audit?.passed;
+        $("so-db-scen-badge").textContent = `No-Lookahead: ${noLookAudit === true ? "PASS" : noLookAudit === false ? "FAIL" : "UNKNOWN"} · Active: ${adComp.length}`;
         const soBoxes = adComp.length
           ? adComp.slice(0, 2).map((s, i) => `
               <div class="hypo-box">
@@ -3501,16 +3805,24 @@
         `).join("") || '<tr><td colspan="4" class="tag-muted">MTF bars loading...</td></tr>';
 
         const breadth = state.stocksReport?.breadth || {};
+        const extFeedStats = countUnknownExternalFeeds(an);
+        const soSig = state.signalsData?.analytics || {};
+        const soActive = Number(soSig.active || 0);
+        const soTotal = Number(soSig.total_signals || 0);
+        const soHist = Math.max(0, soTotal - soActive);
+        const rec = state.reconciliation || an.reconciliation || {};
+        const tt = state.tickTelemetry || {};
         $("so-card-intermarket").innerHTML = [
           ["India VIX", fmtNum(an.india_vix)],
           ["BNF Breadth", breadth.advancing != null ? `${breadth.advancing} Adv / ${breadth.declining} Dec` : "--"],
-          ["Market State", String(state.marketState?.state || "--")],
-          ["Macro Feeds (GIFT/USD/FII)", "UNKNOWN (No Feed)"],
-          ["Signals Tracked", `${fmtInt(state.signalsData?.analytics?.total_signals || 0)} (${fmtInt(state.signalsData?.analytics?.active || 0)} active)`],
-          ["Connection State", String(conn.state || "--")],
+          ["Market State", safeStatus(state.marketState?.state)],
+          ["Macro Feeds", extFeedStats.total ? `${extFeedStats.unknown} UNKNOWN / ${extFeedStats.total} feeds (${extFeedStats.observed} obs)` : "UNKNOWN"],
+          ["Signals (Act/Hist)", `${fmtInt(soActive)} active / ${fmtInt(soHist)} hist`],
+          ["Tick Telemetry", `Rec ${fmtInt(tt.received_packets || 0)} · Acc ${fmtInt(tt.accepted_ticks || 0)} · Pers ${fmtInt(tt.persisted_raw_ticks || 0)}`],
+          ["Basis Recon", `${safeStatus(rec.basis_status)} (Skew ${rec.sync_skew_seconds ?? "--"}s)`],
         ].map(([k, v]) => `<div class="kv-row"><span style="color:var(--text-secondary);">${k}</span><strong class="mono">${esc(v)}</strong></div>`).join("");
 
-        $("so-footer-left").textContent = `Data Source: ${fr.spot_source || "--"} · Freshness: Quote ${fr.quote_age_sec ?? "--"}s · Depth ${fr.depth_age_sec ?? "--"}s · Blocked Streams: ${(qg.blocked_dependencies || []).length}`;
+        $("so-footer-left").textContent = `Data Source: ${fr.spot_source || "UNKNOWN"} · Freshness: Quote ${fr.quote_age_sec ?? "--"}s · Depth ${fr.depth_age_sec ?? "--"}s · Blocked Streams: ${(qg.blocked_dependencies || []).length}`;
       }
 
       function drawLineSeriesChart(canvasId, height, seriesList, yZeroLine = false) {
@@ -3742,7 +4054,7 @@
 
         const swps = (an.structure?.sweeps && an.structure.sweeps.length) ? an.structure.sweeps : (sc?.sweep_lifecycles || []);
         $("liq-sweeps-body").innerHTML = swps.slice(-12).map((s) => `
-          <tr><td class="${biasClass(s.direction)}">${esc(s.event || s.sweep_type || "SWEEP")}${s.liquidity_id ? ` <span class="tag-muted">(${esc(s.liquidity_id)})</span>` : ""}</td><td class="num-cell">${fmtNum(s.level ?? s.reference_level ?? s.reference_price)}</td><td class="${biasClass(s.lifecycle_state || s.state)}">${esc(s.lifecycle_state || s.state || "OBSERVED")}${s.touches ? ` (${s.touches}t)` : ""}</td><td class="mono">${esc(fmtTime(s.time || s.breach_time))}</td></tr>
+          <tr><td class="${biasClass(s.direction)}">${esc(s.event || s.sweep_type || "SWEEP")}${s.liquidity_id ? ` <span class="tag-muted">(${esc(s.liquidity_id)})</span>` : ""}</td><td class="num-cell">${fmtNum(s.sweep_level ?? s.level ?? s.reference_level ?? s.reference_price)}${s.reclaimed_level != null ? ` → ${fmtNum(s.reclaimed_level)}` : ""}</td><td class="${biasClass(s.lifecycle_state || s.state)}">${esc(safeStatus(s.lifecycle_state || s.state))}${s.touches ? ` (${s.touches}t)` : ""}</td><td class="mono">${esc(fmtTime(s.time || s.breach_time))}</td></tr>
         `).join("") || '<tr><td colspan="4" class="tag-muted">No sweeps recorded in current window.</td></tr>';
 
         $("liq-depth-conc").innerHTML = `
@@ -3759,11 +4071,12 @@
         const sc = state.scenarios;
         if (!an) return;
         const ff = an.futures_flow || {};
+        const rec = state.reconciliation || an.reconciliation || {};
         $("fut-summary-strip").innerHTML = `
-          <div class="metric-cell"><span class="metric-label">Near Futures LTP</span><span class="metric-val">${fmtNum(an.futures_ltp)}</span><span class="metric-sub">${esc(an.basis_context?.futures_instrument || "--")}</span></div>
-          <div class="metric-cell"><span class="metric-label">Next-Month LTP</span><span class="metric-val">${fmtNum(an.next_futures_ltp)}</span><span class="metric-sub">Cal Spread: ${an.calendar_spread != null ? fmtNum(an.calendar_spread) : "--"}</span></div>
-          <div class="metric-cell"><span class="metric-label">Futures Basis</span><span class="metric-val">${an.basis != null ? fmtNum(an.basis) : "--"} (${an.basis_pct ?? "--"}%)</span><span class="ev-tag ev-DERIVED">DERIVED</span></div>
-          <div class="metric-cell"><span class="metric-label">Futures OI Regime</span><span class="metric-val ${biasClass(ff.oi_regime)}">${esc(ff.oi_regime || "NEUTRAL")}</span><span class="metric-sub">OI: ${fmtInt(ff.oi)} (Δ ${fmtInt(ff.oi_delta)})</span></div>
+          <div class="metric-cell"><span class="metric-label">Near Futures LTP</span><span class="metric-val">${fmtNum(rec.futures_ltp ?? an.futures_ltp)}</span><span class="metric-sub">${esc(rec.futures_instrument || an.basis_context?.futures_instrument || "--")} · Skew ${rec.sync_skew_seconds ?? "--"}s</span></div>
+          <div class="metric-cell"><span class="metric-label">Next-Month LTP</span><span class="metric-val">${fmtNum(rec.next_futures_ltp ?? an.next_futures_ltp)}</span><span class="metric-sub">Cal Spread: ${(rec.calendar_spread ?? an.calendar_spread) != null ? fmtNum(rec.calendar_spread ?? an.calendar_spread) : "UNKNOWN"}</span></div>
+          <div class="metric-cell"><span class="metric-label">Futures Basis (${safeStatus(rec.basis_status)})</span><span class="metric-val">${rec.basis_status === "UNKNOWN" ? "UNKNOWN" : `${(rec.basis ?? an.basis) != null ? fmtNum(rec.basis ?? an.basis) : "UNKNOWN"} (${an.basis_pct ?? "--"}%)`}</span><span class="ev-tag ev-DERIVED">${esc(rec.reconciliation_reason || "DERIVED")}</span></div>
+          <div class="metric-cell"><span class="metric-label">Futures OI Regime</span><span class="metric-val ${biasClass(ff.oi_regime)}">${esc(ff.oi_regime || "UNKNOWN")}</span><span class="metric-sub">OI: ${fmtInt(ff.oi)} (Δ ${fmtInt(ff.oi_delta)})</span></div>
         `;
         const calSer = ff.calendar_spread_series || [];
         const basSer = ff.basis_series || [];
@@ -3790,13 +4103,15 @@
         const opt = an.options || {};
         const rsk = an.options_risk || {};
         const sm = opt.strike_migration || {};
+        const chain = opt.chain || [];
+        const missingGreeksCount = chain.filter((c) => c.ce_delta == null || c.pe_delta == null || c.ce_iv == null || c.pe_iv == null).length;
         $("opt-summary-strip").innerHTML = `
           <div class="metric-cell"><span class="metric-label">Spot ATM Strike</span><span class="metric-val">${fmtInt(opt.atm_strike)}</span><span class="metric-sub">Spot-referenced only</span></div>
           <div class="metric-cell"><span class="metric-label">OI PCR / Vol PCR</span><span class="metric-val">${opt.oi_pcr ?? "--"} / ${opt.vol_pcr ?? "--"}</span><span class="metric-sub">CE OI ${fmtInt(opt.total_ce_oi)} · PE OI ${fmtInt(opt.total_pe_oi)}</span></div>
           <div class="metric-cell"><span class="metric-label">Max OI Strikes (CE / PE)</span><span class="metric-val">${fmtInt(opt.max_ce_oi_strike)} / ${fmtInt(opt.max_pe_oi_strike)}</span><span class="metric-sub">Expiry: ${esc(rsk.expiry || "--")}</span></div>
-          <div class="metric-cell"><span class="metric-label">ATM IV% / %ile</span><span class="metric-val">${an.volatility?.atm_iv ?? "--"}%</span><span class="metric-sub">${opt.iv_percentile != null ? `${opt.iv_percentile}%ile` : esc(opt.iv_percentile_status || "UNKNOWN")}</span></div>
+          <div class="metric-cell"><span class="metric-label">ATM IV% / Missing Greeks</span><span class="metric-val">${an.volatility?.atm_iv ?? "UNKNOWN"}%</span><span class="metric-sub">Missing Greeks: ${fmtInt(missingGreeksCount)}/${fmtInt(chain.length)} strikes</span></div>
         `;
-        $("opt-strike-migration").textContent = `Strike migration: CE ${sm.ce_shift_pts ?? "--"} pts · PE ${sm.pe_shift_pts ?? "--"} pts (${sm.status || "--"}) · Broker Rho: UNKNOWN`;
+        $("opt-strike-migration").textContent = `Strike migration: CE ${sm.ce_shift_pts ?? "--"} pts · PE ${sm.pe_shift_pts ?? "--"} pts (${safeStatus(sm.status)}) · Missing Greeks: ${missingGreeksCount}/${chain.length} · Broker Rho: UNKNOWN`;
         $("opt-chain-body").innerHTML = (opt.chain || []).map((c) => `
           <tr style="${c.strike === opt.atm_strike ? "background:rgba(66,165,245,0.09);" : ""}">
             <td class="num-cell">${fmtInt(c.ce_oi)} <span class="tag-muted">(${c.ce_oi_change ?? "--"})</span></td>
@@ -4159,15 +4474,17 @@
           const vc = replayRes.version_comparison || {};
           const ar = replayRes.adaptive_replay || null;
           const replayedBars = rp.bars_replayed ?? rp.bars_count ?? 0;
-          const rpStatus = rp.audit_status || (replayedBars === 0 ? "INCOMPLETE" : rp.deterministic ? "PASS" : "FAILED");
-          const rpCls = rpStatus === "PASS" ? "tag-bull" : rpStatus === "INCOMPLETE" ? "tag-warn" : "tag-bear";
-          const rpText = rpStatus === "PASS" ? "DETERMINISTIC PASS" : rpStatus === "INCOMPLETE" ? "INCOMPLETE" : "DRIFT DETECTED";
+          const rpStatus = rp.audit_status || (replayedBars === 0 ? "INCOMPLETE" : rp.deterministic === true ? "PASS" : rp.deterministic === false ? "FAILED" : "UNKNOWN");
+          const rpCls = rpStatus === "PASS" ? "tag-bull" : rpStatus === "INCOMPLETE" || rpStatus === "UNKNOWN" ? "tag-warn" : "tag-bear";
+          const rpText = rpStatus === "PASS" ? "DETERMINISTIC PASS" : rpStatus === "INCOMPLETE" ? "INCOMPLETE" : rpStatus === "UNKNOWN" ? "UNKNOWN" : "DRIFT DETECTED";
+          const nlPassed = au.passed === true && replayedBars > 0 ? "ZERO LEAKAGE (PASS)" : replayedBars === 0 ? "INCOMPLETE (0 BARS)" : au.passed === false ? `${(au.violations || []).length} VIOLATIONS` : "UNKNOWN";
           $("strat-audit-list").innerHTML = `
+            <div style="display:flex; justify-content:space-between;"><span>Replay Bars Evaluated</span><strong class="mono tag-info">${fmtInt(ar?.bars_evaluated ?? replayedBars)} adaptive bars · ${fmtInt(replayedBars)} structural bars</strong></div>
             <div style="display:flex; justify-content:space-between;"><span>Deterministic Replay (E25)</span><strong class="${rpCls}">${rpText} (${fmtInt(replayedBars)} bars${rp.skipped_bars ? `, ${rp.skipped_bars} skipped` : ""})</strong></div>
-            <div style="display:flex; justify-content:space-between;"><span>No-Lookahead Auditor (E35)</span><strong class="${au.passed && replayedBars > 0 ? "tag-bull" : replayedBars === 0 ? "tag-warn" : "tag-bear"}">${replayedBars === 0 ? "INCOMPLETE (0 BARS)" : au.passed ? "ZERO LEAKAGE" : `${(au.violations || []).length} VIOLATIONS`}</strong></div>
+            <div style="display:flex; justify-content:space-between;"><span>No-Lookahead Auditor (E35)</span><strong class="${au.passed === true && replayedBars > 0 ? "tag-bull" : replayedBars === 0 || au.passed == null ? "tag-warn" : "tag-bear"}">${nlPassed}</strong></div>
             <div style="display:flex; justify-content:space-between;"><span>Config Version Comparison</span><strong class="mono">${esc(vc.version_a)} (${vc.zones_a} zones) vs ${esc(vc.version_b)} (${vc.zones_b} zones)</strong></div>
-            ${ar ? `<div style="display:flex; justify-content:space-between;"><span>Causal Adaptive Replay SHA-256</span><strong class="${ar.deterministic && ar.lookahead_violations === 0 ? "tag-bull" : "tag-bear"}">${ar.deterministic ? "IDENTICAL PASSES" : "DRIFT"} · ${ar.bars_evaluated} bars · Lookahead violations: ${ar.lookahead_violations}</strong></div>` : ""}
-            ${(au.checks || []).map((c) => `<div style="display:flex; justify-content:space-between; font-size:11.5px;"><span>${esc(c.check)}</span><span class="${c.passed ? "tag-bull" : "tag-bear"}">${esc(c.detail)}</span></div>`).join("")}
+            ${ar ? `<div style="display:flex; justify-content:space-between;"><span>Causal Adaptive Replay SHA-256</span><strong class="${ar.deterministic === true && ar.lookahead_violations === 0 ? "tag-bull" : "tag-bear"}">${ar.deterministic === true ? "IDENTICAL PASSES" : "DRIFT"} · ${ar.bars_evaluated} bars · Lookahead violations: ${ar.lookahead_violations}</strong></div>` : ""}
+            ${(au.checks || []).map((c) => `<div style="display:flex; justify-content:space-between; font-size:11.5px;"><span>${esc(c.check)}</span><span class="${c.passed === true ? "tag-bull" : c.passed === false ? "tag-bear" : "tag-warn"}">${esc(c.detail)}</span></div>`).join("")}
           `;
           if (ar) {
             $("rep-adaptive-meta").textContent = `Engine v${ar.engine_version} · cfg v${ar.config_version} · ${ar.instrument}`;
@@ -4275,14 +4592,15 @@
       }
 
       // Page 14: System Health
-      function renderHealthWorkspace({ eng, res, logs, qual, hlth, strm, ledger, adec }) {
+      function renderHealthWorkspace({ eng, res, logs, qual, hlth, strm, ledger, adec, tickTelem, tickRej, stPolicy, n500Cov }) {
         const wm = res.watermarks || {}, mem = res.memory_mb || {}, cm = res.cpu_metrics || {};
-        $("ops-sys-watermarks").textContent = `Node ${res.node_version} (${res.platform}/${res.arch}) · Integrity: ${res.sqlite_integrity?.result || "--"}`;
+        const intRes = res.sqlite_integrity?.ok === true ? res.sqlite_integrity.result : res.sqlite_integrity?.ok === false ? "FAIL" : "UNKNOWN";
+        $("ops-sys-watermarks").textContent = `Node ${res.node_version || "--"} (${res.platform}/${res.arch}) · Integrity: ${intRes}`;
         $("health-resource-strip").innerHTML = `
           <div class="metric-cell"><span class="metric-label">Process RAM (RSS)</span><span class="metric-val">${mem.rss ?? "--"} MB</span><span class="metric-sub">Heap: ${mem.heap_used ?? "--"}/${mem.heap_total ?? "--"} MB</span></div>
           <div class="metric-cell"><span class="metric-label">Interval CPU / Load</span><span class="metric-val">${cm.process_cpu_pct ?? "--"}%</span><span class="metric-sub">Load1m: ${cm.load_avg_1m ?? "--"} · ${cm.cpu_cores ?? "--"} cores</span></div>
           <div class="metric-cell"><span class="metric-label">Storage Usage</span><span class="metric-val">${wm.disk_used_mb ?? "--"} MB</span><span class="metric-sub">Limit warn: ${wm.disk_warn_mb ?? "--"} MB</span></div>
-          <div class="metric-cell"><span class="metric-label">SQLite Integrity</span><span class="metric-val ${res.sqlite_integrity?.ok ? "tag-bull" : "tag-bear"}">${esc(res.sqlite_integrity?.result || "--")}</span><span class="metric-sub">Uptime: ${fmtInt(res.uptime_seconds)}s</span></div>
+          <div class="metric-cell"><span class="metric-label">SQLite Integrity</span><span class="metric-val ${res.sqlite_integrity?.ok === true ? "tag-bull" : res.sqlite_integrity?.ok === false ? "tag-bear" : "tag-warn"}">${esc(intRes)}</span><span class="metric-sub">Uptime: ${fmtInt(res.uptime_seconds)}s</span></div>
         `;
         $("ops-resources-list").innerHTML = `
           <div style="display:flex; justify-content:space-between;"><span>Raw / Depth / Research Bounded Queues</span><strong class="mono">${res.queues?.raw_events ?? 0} / ${res.queues?.depth_events ?? 0} / ${res.queues?.research_events ?? 0}</strong></div>
@@ -4292,10 +4610,10 @@
         const tgRecs = (ledger?.records || []).length;
         const intRows = [
           ["Angel One SmartAPI Auth / REST", conn.credentials_configured ? (conn.session_active ? "CONNECTED" : "CREDS_SAVED") : "NOT_CONFIGURED", conn.message || "Read-only historical/quote/greeks auth only (no order APIs)"],
-          ["SmartAPI Mode 3 WebSocket", strm?.state || conn.state || "DISCONNECTED", `Ticks: ${fmtInt(strm?.received || 0)} · Stale guard: 120s`],
-          ["SQLite WAL Persistence", hlth?.database_connected && res.sqlite_integrity?.ok ? "HEALTHY" : "CHECK", `Candles/Logs persisted locally · ${wm.disk_used_mb ?? "--"} MB`],
+          ["SmartAPI WebSocket Stream", safeStatus(strm?.state || conn.state, "DISCONNECTED"), `Received ${fmtInt(tickTelem?.received_packets ?? strm?.received ?? 0)} · Accepted ${fmtInt(tickTelem?.accepted_ticks ?? 0)} · Persisted ${fmtInt(tickTelem?.persisted_raw_ticks ?? 0)}`],
+          ["SQLite WAL Persistence", hlth?.database_connected && res.sqlite_integrity?.ok === true ? "HEALTHY" : "CHECK", `Candles/Logs persisted locally · ${wm.disk_used_mb ?? "--"} MB`],
           ["Telegram Research Alerts", ledger?.paused ? "PAUSED" : conn.telegram_configured ? "READY" : "NOT_CONFIGURED", `Ledger records: ${tgRecs} (Research snapshot alerts only)`],
-          ["Adaptive Multi-Scenario Engine", adec ? "ACTIVE" : "CHECKING", adec ? `v${adec.engine_version} · Regime: ${adec.market_regime?.primary_regime || "--"} · ${adec.overall_status}` : "Phases 1–11"],
+          ["Adaptive Multi-Scenario Engine", adec ? "ACTIVE" : "UNKNOWN", adec ? `v${adec.engine_version} · Regime: ${safeStatus(adec.market_regime?.primary_regime)} · ${safeStatus(adec.overall_status)}` : "Phases 1–11"],
           ["Read-Only Execution Safety Guard", hlth?.order_execution === false ? "ENFORCED_READ_ONLY" : "CHECK", "Zero broker trading or live order-routing capabilities"],
         ];
         $("health-integrations-list").innerHTML = intRows.map(([name, st, detail]) => `
@@ -4304,7 +4622,41 @@
             <span class="mono ${biasClass(st)}">${esc(st)}</span>
           </div>
         `).join("");
-        $("ops-quality-state").textContent = `Quality Gate: ${qual.quality_gate?.overall_state || "--"}`;
+
+        const tt = tickTelem || {};
+        $("health-tick-meta").textContent = `Last packet: ${fmtTime(tt.last_packet_at)} · Last accepted: ${fmtTime(tt.last_accepted_at)} · Depth Claimed: ${Boolean(n500Cov?.subscription?.depth_entitlement_claimed)}`;
+        $("health-tick-telemetry-strip").innerHTML = `
+          <div class="metric-cell"><span class="metric-label">Received / Decoded</span><span class="metric-val">${fmtInt(tt.received_packets || 0)} / ${fmtInt(tt.decoded_packets || 0)}</span><span class="metric-sub">Recognized: ${fmtInt(tt.recognized_instrument_packets || 0)}</span></div>
+          <div class="metric-cell"><span class="metric-label">Valid / Accepted</span><span class="metric-val tag-bull">${fmtInt(tt.valid_price_ticks || 0)} / ${fmtInt(tt.accepted_ticks || 0)}</span><span class="metric-sub">Last Acc: ${fmtTime(tt.last_accepted_at)}</span></div>
+          <div class="metric-cell"><span class="metric-label">Persisted / Sampled</span><span class="metric-val tag-info">${fmtInt(tt.persisted_raw_ticks || 0)} / ${fmtInt(tt.sampled_records || 0)}</span><span class="metric-sub">Explicit sampling</span></div>
+          <div class="metric-cell"><span class="metric-label">Rejected / Dup / OOO / Drop</span><span class="metric-val ${(tt.rejected_ticks || 0) > 0 || (tt.out_of_order_ticks || 0) > 0 ? "tag-warn" : "tag-muted"}">${fmtInt(tt.rejected_ticks || 0)} / ${fmtInt(tt.duplicate_ticks || 0)} / ${fmtInt(tt.out_of_order_ticks || 0)} / ${fmtInt(tt.dropped_records || 0)}</span><span class="metric-sub">Logged in SQLite</span></div>
+        `;
+        const rejs = tickRej?.rejections || state.tickRejections || [];
+        $("health-tick-rejections-body").innerHTML = rejs.map((r) => `
+          <tr><td class="mono" style="font-size:10.5px;">${esc(fmtTime(r.timestamp))}</td><td class="mono">${esc(r.instrument || r.token || "--")}</td><td class="${biasClass(r.classification)}">${esc(safeStatus(r.classification))}</td><td style="font-size:10.5px;">${esc(r.reason)}</td></tr>
+        `).join("") || '<tr><td colspan="4" class="tag-muted">Zero rejected or out-of-order ticks recorded.</td></tr>';
+
+        if (stPolicy) {
+          if ($("sp-spot-fut-ms")) $("sp-spot-fut-ms").value = stPolicy.spot_fut_raw_tick_ms ?? 1000;
+          if ($("sp-options-ms")) $("sp-options-ms").value = stPolicy.options_raw_tick_ms ?? 5000;
+          if ($("sp-equity-ms")) $("sp-equity-ms").value = stPolicy.equity_raw_tick_ms ?? 5000;
+          if ($("sp-commodity-ms")) $("sp-commodity-ms").value = stPolicy.commodity_raw_tick_ms ?? 2000;
+          if ($("sp-depth-ms")) $("sp-depth-ms").value = stPolicy.depth_save_ms ?? 5000;
+          if ($("sp-mem-cap")) $("sp-mem-cap").value = stPolicy.raw_events_memory_cap ?? 15000;
+        }
+
+        const acov = eng.asset_coverage || {};
+        const subCov = n500Cov?.subscription || {};
+        $("health-cov-meta").textContent = `WS Subscribed: ${fmtInt(subCov.total_subscribed_tokens || 0)} · Unresolved: ${fmtInt(subCov.unresolved_tokens_count ?? 500)} · Depth Claimed: FALSE`;
+        $("health-coverage-strip").innerHTML = `
+          <div class="metric-cell"><span class="metric-label">Index (Spot/Fut/Opt)</span><span class="metric-val">${fmtInt(acov.index?.active_feeds || 0)} live / ${fmtInt(acov.index?.historical_series || 0)} hist</span><span class="metric-sub">${esc(safeStatus(acov.index?.coverage_status))} · ${fmtInt(acov.index?.registered_instruments || 0)} reg</span></div>
+          <div class="metric-cell"><span class="metric-label">NIFTY 500 Equities</span><span class="metric-val">${fmtInt(acov.nifty_500?.active_feeds || 0)} live / ${fmtInt(acov.nifty_500?.historical_series || 0)} hist</span><span class="metric-sub">${esc(safeStatus(acov.nifty_500?.coverage_status))} · ${fmtInt(acov.nifty_500?.registered_instruments || 500)} reg</span></div>
+          <div class="metric-cell"><span class="metric-label">MCX Commodities</span><span class="metric-val">${fmtInt(acov.mcx_commodity?.active_feeds || 0)} live / ${fmtInt(acov.mcx_commodity?.historical_series || 0)} hist</span><span class="metric-sub">${esc(safeStatus(acov.mcx_commodity?.coverage_status))} · ${fmtInt(acov.mcx_commodity?.registered_instruments || 0)} contracts</span></div>
+          <div class="metric-cell"><span class="metric-label">WS Tiers (1/2/3)</span><span class="metric-val">${fmtInt(subCov.tier1_core_subscribed || 0)} / ${fmtInt(subCov.tier2_priority_subscribed || 0)} / ${fmtInt(subCov.tier3_universe_subscribed || 0)}</span><span class="metric-sub">Throttle: ${fmtInt(subCov.rate_limit_throttle_events || 0)} · Unres: ${fmtInt(subCov.unresolved_tokens_count ?? 500)}</span></div>
+        `;
+
+        const degReasons = Array.isArray(qual.quality_gate?.degraded_reasons) && qual.quality_gate.degraded_reasons.length ? ` (${qual.quality_gate.degraded_reasons.join("; ")})` : "";
+        $("ops-quality-state").textContent = `Quality Gate: ${safeStatus(qual.quality_gate?.overall_state)}${degReasons}`;
         const allEngines = eng.engines || [];
         const coreEng = allEngines.filter((e) => e.id < "E27"), propEng = allEngines.filter((e) => e.id >= "E27");
         const rCount = allEngines.filter((e) => e.status === "PASS").length;
@@ -4321,11 +4673,152 @@
           <div style="display:flex; justify-content:space-between; font-size:12px;"><strong>Implemented Extensions (E27–E36)</strong><span class="mono">${propEng.filter((e) => e.status === "PASS").length}/${propEng.length} IMPLEMENTED</span></div>
         `;
         $("health-engines-body").innerHTML = allEngines.map((e) => `
-          <tr><td class="mono"><strong>${esc(e.id)}</strong></td><td>${esc(e.engine)}</td><td class="tag-muted">${e.id < "E27" ? "CORE" : "EXTENSION"}</td><td class="${biasClass(e.status)}">${esc(e.execution_state || e.status)}</td><td class="mono" style="font-size:10.5px;">${esc(e.input_freshness || "--")}</td><td style="font-size:11px; color:var(--text-secondary);">${esc(e.error_or_blocker || e.detail)}</td></tr>
+          <tr><td class="mono"><strong>${esc(e.id)}</strong></td><td>${esc(e.engine)}</td><td class="tag-muted">${e.id < "E27" ? "CORE" : "EXTENSION"}</td><td class="${biasClass(e.status)}">${esc(safeStatus(e.execution_state || e.status))}</td><td class="mono" style="font-size:10.5px;">${fmtInt(e.execution_count ?? 0)} / ${fmtInt(e.failure_count ?? 0)}</td><td class="mono" style="font-size:10.5px;">${esc(safeStatus(e.input_freshness))}</td><td style="font-size:11px; color:var(--text-secondary);">${esc(e.error_or_blocker || e.detail)}</td></tr>
         `).join("");
         $("ops-logs-list").innerHTML = (logs.logs || []).slice(-35).reverse().map((l) => `
           <div style="padding:4px 0; border-bottom:1px solid var(--border);">[${esc(fmtTime(l.timestamp))}] ${esc(l.level)} ${esc(l.component)}: ${esc(l.message)}</div>
         `).join("") || "No recent logs.";
+      }
+
+      // Page 16: NIFTY 500 Universe
+      function renderNifty500Workspace() {
+        const u = state.nifty500Data || {};
+        const cov = state.nifty500Coverage || {};
+        const sub = cov.subscription || {};
+        const members = u.members || cov.members || [];
+        $("n500-version-badge").textContent = `${u.version || "--"} · ${u.source || "BUNDLED"}`;
+        const wSrc = u.weight_source || members[0]?.weight_source || "PROXY";
+        $("n500-weight-text").textContent = u.weight_disclosure || "Constituent weights use PROXY tiering until official NSE weight file is imported.";
+        $("n500-weight-tag").textContent = wSrc;
+        $("n500-weight-tag").className = `ev-tag ev-${wSrc === "OFFICIAL" ? "OBSERVED" : "PROXY"}`;
+        $("n500-summary-strip").innerHTML = `
+          <div class="metric-cell"><span class="metric-label">Total Members</span><span class="metric-val">${fmtInt(u.total_count ?? members.length)}</span><span class="metric-sub">NIFTY 500 Master</span></div>
+          <div class="metric-cell"><span class="metric-label">Live Fresh Quotes</span><span class="metric-val tag-bull">${fmtInt(cov.live_fresh_count || 0)}</span><span class="metric-sub">Stale: ${fmtInt(cov.live_stale_count || 0)}</span></div>
+          <div class="metric-cell"><span class="metric-label">Historical Coverage</span><span class="metric-val tag-info">${fmtInt(cov.historical_only_count || 0)}</span><span class="metric-sub">Queued backfill: ${fmtInt(sub.backfill_queue_depth || 0)}</span></div>
+          <div class="metric-cell"><span class="metric-label">Unresolved / Unavailable</span><span class="metric-val tag-warn">${fmtInt(cov.unavailable_count || 0)}</span><span class="metric-sub">Missing tokens: ${fmtInt(sub.unresolved_tokens_count ?? 0)}</span></div>
+        `;
+        $("n500-quota-bar").textContent = `Subscriptions — Tier 1 Core: ${sub.tier1_core_subscribed || 0} · Tier 2 Priority: ${sub.tier2_priority_subscribed || 0} · Tier 3 NIFTY500: ${sub.tier3_universe_subscribed || 0} (Total WS: ${sub.total_subscribed_tokens || 0}/950) · Depth Claimed: ${Boolean(sub.depth_entitlement_claimed)}`;
+
+        const secSel = $("n500-sector-filter");
+        const prevSec = secSel.value || "ALL";
+        const sectors = Array.from(new Set(members.map((m) => m.sector).filter(Boolean))).sort();
+        secSel.innerHTML = ['<option value="ALL">All Sectors</option>', ...sectors.map((s) => `<option value="${esc(s)}">${esc(s)}</option>`)].join("");
+        if (sectors.includes(prevSec)) secSel.value = prevSec;
+
+        const q = ($("n500-search").value || "").trim().toLowerCase();
+        const stFilter = $("n500-status-filter").value || "ALL";
+        const snapMap = new Map((cov.snapshots || []).map((s) => [s.symbol, s]));
+        const filtered = members.filter((m) => {
+          if (secSel.value !== "ALL" && m.sector !== secSel.value) return false;
+          const snap = snapMap.get(m.nse_symbol);
+          const fresh = snap?.quote_freshness || "UNAVAILABLE";
+          if (stFilter !== "ALL" && fresh !== stFilter) return false;
+          if (q && !`${m.nse_symbol} ${m.company_name || ""} ${m.sector}`.toLowerCase().includes(q)) return false;
+          return true;
+        });
+
+        $("n500-table-body").innerHTML = filtered.slice(0, 250).map((m) => {
+          const snap = snapMap.get(m.nse_symbol) || {};
+          const chg = snap.day_change_pct;
+          return `<tr>
+            <td><strong>${esc(m.nse_symbol)}</strong><div style="font-size:10px; color:var(--text-muted);">${esc(m.company_name || "")}</div></td>
+            <td>${esc(m.sector)}<div style="font-size:10px; color:var(--text-muted);">${esc(m.industry || "")}</div></td>
+            <td class="tag-muted">${esc(m.priority_tier || "TIER_3_UNIVERSE")}</td>
+            <td class="num-cell mono">${m.weight_pct != null ? `${fmtNum(m.weight_pct, 2)}%` : "--"}</td>
+            <td class="mono">${esc(m.smartapi_token || "MISSING")}</td>
+            <td class="num-cell">${fmtNum(snap.ltp)}</td>
+            <td class="num-cell ${chg > 0 ? "tag-bull" : chg < 0 ? "tag-bear" : "tag-muted"}">${chg != null ? `${chg > 0 ? "+" : ""}${fmtNum(chg, 2)}%` : "--"}</td>
+            <td class="${biasClass(snap.quote_freshness || "UNAVAILABLE")}">${esc(safeStatus(snap.quote_freshness))}</td>
+            <td class="num-cell">${fmtInt(snap.history_bars_count || 0)}</td>
+            <td><button class="btn btn-sm inspect-stock-btn" data-inst="${esc(`${m.nse_symbol}-EQ`)}" type="button">Chart</button></td>
+          </tr>`;
+        }).join("") || '<tr><td colspan="10" class="tag-muted">No NIFTY 500 symbols match filter.</td></tr>';
+      }
+
+      // Page 17: Sector & Breadth
+      function renderSectorBreadthWorkspace() {
+        const b = state.nifty500Breadth || {};
+        $("sb-cohort-note").textContent = `Cohort: NIFTY_500_EQUITY · Weight Source: ${safeStatus(b.weight_source, "PROXY")}`;
+        $("sb-breadth-strip").innerHTML = `
+          <div class="metric-cell"><span class="metric-label">Adv / Dec / Unch / Unk</span><span class="metric-val">${fmtInt(b.advancing || 0)}↑ / ${fmtInt(b.declining || 0)}↓ / ${fmtInt(b.unchanged || 0)}=</span><span class="metric-sub">Unknown: ${fmtInt(b.unknown || 0)} / ${fmtInt(b.total_universe || 500)}</span></div>
+          <div class="metric-cell"><span class="metric-label">Unweighted Breadth</span><span class="metric-val ${b.unweighted_breadth_pct > 50 ? "tag-bull" : "tag-warn"}">${b.unweighted_breadth_pct != null ? `${fmtNum(b.unweighted_breadth_pct, 1)}%` : "UNKNOWN"}</span><span class="metric-sub">Equal weight across available quotes</span></div>
+          <div class="metric-cell"><span class="metric-label">Weighted Breadth</span><span class="metric-val ${b.weighted_breadth_pct > 50 ? "tag-bull" : "tag-warn"}">${b.weighted_breadth_pct != null ? `${fmtNum(b.weighted_breadth_pct, 1)}%` : "UNKNOWN"}</span><span class="metric-sub">Source: ${esc(safeStatus(b.weight_source, "PROXY"))}</span></div>
+          <div class="metric-cell"><span class="metric-label">Day Highs / Lows</span><span class="metric-val">${fmtInt(b.new_day_highs || 0)} / ${fmtInt(b.new_day_lows || 0)}</span><span class="metric-sub">Separate from index cohort</span></div>
+        `;
+        $("sb-sector-body").innerHTML = (b.sectors || []).map((s) => `
+          <tr>
+            <td><strong>${esc(s.sector)}</strong></td>
+            <td class="num-cell">${fmtInt(s.total_constituents)}</td>
+            <td class="num-cell"><span class="tag-bull">${fmtInt(s.advancing)}</span> / <span class="tag-bear">${fmtInt(s.declining)}</span> / <span class="tag-muted">${fmtInt(s.unknown)}</span></td>
+            <td class="num-cell ${s.avg_change_pct > 0 ? "tag-bull" : s.avg_change_pct < 0 ? "tag-bear" : "tag-muted"}">${s.avg_change_pct != null ? `${s.avg_change_pct > 0 ? "+" : ""}${fmtNum(s.avg_change_pct, 2)}%` : "--"}</td>
+            <td class="num-cell mono">${s.relative_strength_vs_universe != null ? `${s.relative_strength_vs_universe > 0 ? "+" : ""}${fmtNum(s.relative_strength_vs_universe, 2)}%` : "--"}</td>
+            <td class="num-cell mono">${fmtNum(s.sector_weight_pct || 0, 2)}%</td>
+            <td class="${biasClass(s.breadth_status)}">${esc(safeStatus(s.breadth_status))}</td>
+          </tr>
+        `).join("") || '<tr><td colspan="7" class="tag-muted">Sync constituent stocks or live stream to populate NIFTY 500 sector breadth.</td></tr>';
+
+        const vd = b.volatility_distribution || {};
+        $("sb-vol-dist-list").innerHTML = [
+          ["Low Vol Constituents (< 15% ann)", fmtInt(vd.low_vol_count || 0)],
+          ["Moderate Vol Constituents (15%–30%)", fmtInt(vd.moderate_vol_count || 0)],
+          ["Elevated Vol Constituents (> 30%)", fmtInt(vd.high_vol_count || 0)],
+          ["Unknown Vol (Insufficient bars)", fmtInt(vd.unknown_vol_count || 0)],
+          ["Weight Disclosure", b.weight_disclosure || "PROXY equal/tier weights until official NSE import."],
+        ].map(([k, v]) => `<div style="display:flex; justify-content:space-between; font-size:12px;"><span>${esc(k)}</span><strong class="mono">${esc(v)}</strong></div>`).join("");
+      }
+
+      // Page 18: Commodity Market (MCX)
+      function renderCommoditiesWorkspace() {
+        const rep = state.mcxMarket || {};
+        const contracts = rep.contracts || [];
+        const firstPhase = contracts[0]?.session_phase || "UNKNOWN";
+        $("mcx-session-phase").textContent = `MCX IST SESSION: ${firstPhase}`;
+        $("mcx-session-phase").className = `ev-tag ${firstPhase === "CLOSED" ? "ev-UNKNOWN" : "ev-OBSERVED"}`;
+        $("mcx-summary-strip").innerHTML = `
+          <div class="metric-cell"><span class="metric-label">Configured Contracts</span><span class="metric-val">${fmtInt(rep.total_contracts ?? contracts.length)}</span><span class="metric-sub">Resolved Tokens: ${fmtInt(rep.resolved_tokens || 0)}</span></div>
+          <div class="metric-cell"><span class="metric-label">Live Fresh MCX</span><span class="metric-val tag-bull">${fmtInt(rep.live_fresh_count || 0)}</span><span class="metric-sub">100% isolated from NSE</span></div>
+          <div class="metric-cell"><span class="metric-label">Historical / Stale</span><span class="metric-val tag-info">${fmtInt(rep.historical_count || 0)}</span></div>
+          <div class="metric-cell"><span class="metric-label">Unavailable / Unknown</span><span class="metric-val tag-warn">${fmtInt(rep.unknown_count || 0)}</span><span class="metric-sub">Never fabricated</span></div>
+        `;
+        const cat = state.mcxCategoryFilter || "ALL";
+        const filtered = contracts.filter((c) => cat === "ALL" || c.category === cat);
+        $("mcx-contracts-body").innerHTML = filtered.map((c) => `
+          <tr class="tr-click mcx-select-row" data-sym="${esc(c.base_commodity)}">
+            <td><strong>${esc(c.instrument)}</strong><div style="font-size:10px; color:var(--text-muted);">${esc(c.base_commodity)} · ${esc(c.price_unit)}</div></td>
+            <td class="tag-muted">${esc(c.category)}</td>
+            <td class="mono">${esc(c.expiry)} (${c.rollover_days_remaining != null ? `${c.rollover_days_remaining}d` : "--"})</td>
+            <td class="num-cell mono">${fmtInt(c.lot_size)} / ${c.contract_multiplier}x / ${c.tick_size}</td>
+            <td class="num-cell">${c.ltp != null ? fmtNum(c.ltp) : "UNKNOWN"}</td>
+            <td class="num-cell mono">${fmtInt(c.oi)} (${c.oi_delta != null ? `${c.oi_delta > 0 ? "+" : ""}${fmtInt(c.oi_delta)}` : "--"})</td>
+            <td class="${biasClass(c.structure_bias)}">${esc(safeStatus(c.structure_bias))}</td>
+            <td class="num-cell mono">${c.atr != null ? fmtNum(c.atr) : "--"} / ${c.vwap != null ? fmtNum(c.vwap) : "--"}</td>
+            <td class="${biasClass(c.quote_freshness)}">${esc(safeStatus(c.quote_freshness))}</td>
+            <td><button class="btn btn-sm inspect-mcx-btn" data-inst="${esc(c.instrument)}" type="button">Chart</button></td>
+          </tr>
+        `).join("") || '<tr><td colspan="10" class="tag-muted">No MCX contracts match filter.</td></tr>';
+
+        const sel = state.mcxSelected || filtered[0] || null;
+        if (sel) {
+          $("mcx-detail-title").textContent = `${sel.instrument} · ${sel.category}`;
+          $("mcx-detail-body").innerHTML = [
+            ["Session Hours", `${sel.trading_session} (Phase: ${sel.session_phase})`],
+            ["Contract Specs", `Lot ${sel.lot_size} · Multiplier ${sel.contract_multiplier} · Tick ${sel.tick_size} · ${sel.price_unit}`],
+            ["Structure & Zones", `${sel.structure_bias} · Swings ${sel.swings_count} · FVG ${sel.fvg_zones_count} · OB ${sel.ob_zones_count}`],
+            ["Calendar Spread (Next-Near)", sel.calendar_spread_next != null ? fmtNum(sel.calendar_spread_next) : "UNKNOWN"],
+            ["Realized Vol / POC", `${sel.realized_vol_pct != null ? sel.realized_vol_pct + "%" : "UNKNOWN"} / ${fmtNum(sel.poc)}`],
+            ["Cohort Isolation", sel.threshold_profile_note || "Isolated MCX_COMMODITY cohort"],
+          ].map(([k, v]) => `<div style="display:flex; justify-content:space-between; gap:8px; font-size:11.5px;"><span>${esc(k)}</span><strong class="mono">${esc(v)}</strong></div>`).join("");
+        }
+        const cross = rep.cross_market_context?.relationships || [];
+        $("mcx-cross-list").innerHTML = [
+          `<div style="font-size:11px; color:var(--text-secondary);">${esc(rep.cross_market_context?.note || "")}</div>`,
+          ...cross.map((r) => `
+            <div style="display:flex; justify-content:space-between; gap:8px; font-size:11.5px;">
+              <div><strong>${esc(r.pair)}</strong><div style="font-size:10.5px; color:var(--text-secondary);">${esc(r.detail)}</div></div>
+              <span class="ev-tag ev-${r.status === "UNKNOWN" ? "UNKNOWN" : "HYPOTHESIS"}">${esc(r.status)}</span>
+            </div>
+          `),
+        ].join("");
       }
 
       // Page 15: Settings
@@ -4585,7 +5078,56 @@
           switchTab(cardNav.dataset.openTab);
           window.scrollTo({ top: 0, behavior: "smooth" });
         }
+        const mcxBtn = e.target.closest(".inspect-mcx-btn");
+        if (mcxBtn) {
+          state.chartAsset = "COMMODITY";
+          state.customInstrument = mcxBtn.dataset.inst || "";
+          document.querySelectorAll("[data-chart-asset]").forEach((b) => b.classList.toggle("active", b.dataset.chartAsset === "COMMODITY"));
+          switchTab("overview");
+          refreshCore();
+          return;
+        }
+        const mcxRow = e.target.closest(".mcx-select-row");
+        if (mcxRow && !e.target.closest("button")) {
+          const found = (state.mcxMarket?.contracts || []).find((c) => c.base_commodity === mcxRow.dataset.sym);
+          if (found) { state.mcxSelected = found; renderCommoditiesWorkspace(); }
+        }
       });
+
+      $("btn-save-storage-policy")?.addEventListener("click", () => apiPost("/storage-policy", {
+        spot_fut_raw_tick_ms: Number($("sp-spot-fut-ms").value),
+        options_raw_tick_ms: Number($("sp-options-ms").value),
+        equity_raw_tick_ms: Number($("sp-equity-ms").value),
+        commodity_raw_tick_ms: Number($("sp-commodity-ms").value),
+        depth_save_ms: Number($("sp-depth-ms").value),
+        raw_events_memory_cap: Number($("sp-mem-cap").value),
+      }).then(() => { showToast("Saved storage sampling & memory bounds policy."); loadTabData("health"); }).catch((e) => showToast(e.message)));
+
+      $("n500-search")?.addEventListener("input", renderNifty500Workspace);
+      $("n500-sector-filter")?.addEventListener("change", renderNifty500Workspace);
+      $("n500-status-filter")?.addEventListener("change", renderNifty500Workspace);
+      $("btn-n500-refresh")?.addEventListener("click", () => loadTabData("nifty500"));
+      $("btn-n500-import-open")?.addEventListener("click", () => { $("n500-import-box").style.display = "block"; });
+      $("btn-n500-import-cancel")?.addEventListener("click", () => { $("n500-import-box").style.display = "none"; });
+      $("btn-n500-import-submit")?.addEventListener("click", () => {
+        try {
+          const parsed = JSON.parse($("n500-import-json").value || "[]");
+          apiPost("/universe/nifty500/import", { members: Array.isArray(parsed) ? parsed : parsed.members || [], source: "OFFICIAL_NSE_IMPORT", weight_disclosure: "Official NSE weights imported via UI" })
+            .then((r) => { $("n500-import-box").style.display = "none"; showToast(`Imported ${r.total_count} NIFTY 500 symbols.`); loadTabData("nifty500"); })
+            .catch((e) => showToast(e.message));
+        } catch {
+          showToast("Invalid JSON payload for NIFTY 500 import.");
+        }
+      });
+
+      $("mcx-cat-filter")?.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-mcx-cat]");
+        if (!btn) return;
+        state.mcxCategoryFilter = btn.dataset.mcxCat;
+        $("mcx-cat-filter").querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        renderCommoditiesWorkspace();
+      });
+      $("btn-mcx-sync")?.addEventListener("click", () => apiPost("/commodities/sync").then((r) => showToast(r.message || "Started MCX commodities history sync.")).catch((e) => showToast(e.message)));
 
       window.addEventListener("resize", () => {
         if (state.tab === "overview") scheduleChartDraw();

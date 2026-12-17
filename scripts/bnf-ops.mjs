@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
 import crypto from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
-
+import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 
 const ROOT = process.cwd();
 const IS_WIN = process.platform === "win32";
@@ -16,13 +17,18 @@ const DB_PATH = path.join(DATA_DIR, "bnf_research.sqlite");
 const BACKUP_DIR = path.join(DATA_DIR, "backups");
 const PID_FILE = path.join(DATA_DIR, "bnf.pid");
 const LOG_FILE = path.join(LOGS_DIR, "bnf_terminal.log");
+const DAEMON_LOG_FILE = path.join(LOGS_DIR, "bnf_daemon.log");
 const ENV_FILE = path.join(ROOT, ".env");
 const ENV_EXAMPLE_FILE = path.join(ROOT, ".env.example");
+const LOCKFILE_PATH = path.join(ROOT, "package-lock.json");
+const BUN_LOCKFILE_PATH = path.join(ROOT, "bun.lock");
+const DEFAULT_MAX_LOG_BYTES = 5 * 1024 * 1024;
+const MOBILE_RAM_BUDGET_MB = 4096;
 
-function loadDotEnv() {
-  if (!fs.existsSync(ENV_FILE)) return;
+export function loadDotEnv(envFile = ENV_FILE) {
+  if (!fs.existsSync(envFile)) return;
   try {
-    const lines = fs.readFileSync(ENV_FILE, "utf-8").split(/\r?\n/);
+    const lines = fs.readFileSync(envFile, "utf-8").split(/\r?\n/);
     for (const line of lines) {
       const t = line.trim();
       if (!t || t.startsWith("#")) continue;
@@ -40,16 +46,11 @@ function loadDotEnv() {
   }
 }
 
-loadDotEnv();
-const PORT = Number(process.env.PORT || 3000);
-const args = process.argv.slice(2);
-const cmd = (args[0] || "status").toLowerCase();
-
-function bytesToMb(n) {
+export function bytesToMb(n) {
   return Math.round((n / 1024 / 1024) * 100) / 100;
 }
 
-function getDirSizeBytes(dirPath) {
+export function getDirSizeBytes(dirPath) {
   if (!fs.existsSync(dirPath)) return 0;
   let total = 0;
   try {
@@ -64,27 +65,136 @@ function getDirSizeBytes(dirPath) {
   return total;
 }
 
-function checkNodeVersion() {
-  const major = Number(process.versions.node.split(".")[0] || 0);
-  if (major < 22) {
-    console.error(`Node.js >= 22 required (detected ${process.version}).`);
-    process.exit(1);
+export function getDiskFreeMb(targetPath = ROOT) {
+  try {
+    if (typeof fs.statfsSync === "function") {
+      const stat = fs.statfsSync(targetPath);
+      return bytesToMb(Number(stat.bavail) * Number(stat.bsize));
+    }
+  } catch {
+    // ignore on platforms without statfsSync
   }
+  return null;
 }
 
-function cmdInstall() {
-  checkNodeVersion();
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.mkdirSync(LOGS_DIR, { recursive: true });
-  fs.mkdirSync(EXPORTS_DIR, { recursive: true });
-  fs.mkdirSync(BACKUP_DIR, { recursive: true });
-  if (!fs.existsSync(ENV_FILE) && fs.existsSync(ENV_EXAMPLE_FILE)) {
-    fs.copyFileSync(ENV_EXAMPLE_FILE, ENV_FILE);
-    console.log("[BNF-AI] Created starter .env from .env.example — fill ANGEL_* credentials to enable live auto-connect.");
+export function checkNodeVersion(versionString = process.versions.node) {
+  const major = Number(String(versionString).split(".")[0] || 0);
+  if (major < 22) {
+    throw new Error(`Node.js >= 22 required (detected ${versionString}).`);
   }
-  const res = spawnSync("npm", ["install"], { cwd: ROOT, stdio: "inherit", shell: IS_WIN });
-  if (res.status !== 0) process.exit(res.status ?? 1);
-  cmdStatus();
+  return { ok: true, major, version: versionString };
+}
+
+export function checkStoragePermissions(dirs = [ROOT, DATA_DIR, LOGS_DIR, EXPORTS_DIR]) {
+  const results = {};
+  let allWritable = true;
+  for (const dir of dirs) {
+    try {
+      if (!fs.existsSync(dir) && dir !== ROOT) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      fs.accessSync(dir, fs.constants.R_OK | fs.constants.W_OK);
+      results[dir] = "READ_WRITE";
+    } catch (err) {
+      allWritable = false;
+      results[dir] = err instanceof Error ? `DENIED: ${err.message}` : "DENIED";
+    }
+  }
+  return { ok: allWritable, directories: results, disk_free_mb: getDiskFreeMb(ROOT) };
+}
+
+export function ensureEnvWithoutOverwrite(envFile = ENV_FILE, exampleFile = ENV_EXAMPLE_FILE) {
+  if (fs.existsSync(envFile)) {
+    return { created: false, preserved: true, path: envFile };
+  }
+  if (fs.existsSync(exampleFile)) {
+    fs.copyFileSync(exampleFile, envFile);
+    try {
+      fs.chmodSync(envFile, 0o600);
+    } catch {
+      // ignore on Windows
+    }
+    return { created: true, preserved: true, path: envFile };
+  }
+  return { created: false, preserved: false, path: envFile };
+}
+
+export function rotateLogFiles(logsDir = LOGS_DIR, maxBytes = DEFAULT_MAX_LOG_BYTES, maxBackups = 3) {
+  const rotated = [];
+  if (!fs.existsSync(logsDir)) return { rotated, max_bytes: maxBytes, max_backups: maxBackups };
+  for (const entry of fs.readdirSync(logsDir, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith(".log")) continue;
+    const filePath = path.join(logsDir, entry.name);
+    let size = 0;
+    try {
+      size = fs.statSync(filePath).size;
+    } catch {
+      continue;
+    }
+    if (size < maxBytes) continue;
+    try {
+      for (let i = maxBackups; i >= 1; i--) {
+        const src = i === 1 ? filePath : `${filePath}.${i - 1}`;
+        const dst = `${filePath}.${i}`;
+        if (i === maxBackups && fs.existsSync(dst)) {
+          fs.unlinkSync(dst);
+        }
+        if (fs.existsSync(src)) {
+          fs.renameSync(src, dst);
+        }
+      }
+      fs.writeFileSync(filePath, "", { encoding: "utf-8", mode: 0o600 });
+      rotated.push({ file: entry.name, previous_bytes: size, archived_to: `${entry.name}.1` });
+    } catch {
+      // non-fatal log rotation failure
+    }
+  }
+  return { rotated, max_bytes: maxBytes, max_backups: maxBackups };
+}
+
+export async function probeServerHealth(port = Number(process.env.PORT || 3000), timeoutMs = 1500) {
+  const probeOnce = (p) =>
+    new Promise((resolve) => {
+      const url = `http://127.0.0.1:${p}/health`;
+      const req = http.get(url, (res) => {
+        let body = "";
+        res.on("data", (chunk) => {
+          if (body.length < 16_384) body += chunk;
+        });
+        res.on("end", () => {
+          let parsed = null;
+          try {
+            parsed = JSON.parse(body);
+          } catch {
+            parsed = null;
+          }
+          resolve({
+            reachable: Boolean(res.statusCode && res.statusCode < 400),
+            status_code: res.statusCode || null,
+            url,
+            status: parsed?.status || null,
+            order_execution: parsed?.order_execution ?? null,
+          });
+        });
+      });
+      req.on("error", () => resolve({ reachable: false, status_code: null, url, status: null, order_execution: null }));
+      req.setTimeout(timeoutMs, () => {
+        req.destroy();
+        resolve({ reachable: false, status_code: null, url, status: null, order_execution: null });
+      });
+    });
+
+  const primary = await probeOnce(port);
+  if (primary.reachable || port === 3000) return primary;
+  const fallback = await probeOnce(3000);
+  return fallback.reachable ? fallback : primary;
+}
+
+function resolveInstallArgs() {
+  if (fs.existsSync(LOCKFILE_PATH)) {
+    return ["ci", "--no-audit", "--no-fund"];
+  }
+  return ["install", "--no-audit", "--no-fund"];
 }
 
 function openDashboardWhenReady(url) {
@@ -118,19 +228,60 @@ function openDashboardWhenReady(url) {
   setTimeout(poll, 800);
 }
 
-function cmdStart() {
+async function cmdInstall() {
   checkNodeVersion();
   fs.mkdirSync(DATA_DIR, { recursive: true });
   fs.mkdirSync(LOGS_DIR, { recursive: true });
+  fs.mkdirSync(EXPORTS_DIR, { recursive: true });
+  fs.mkdirSync(BACKUP_DIR, { recursive: true });
+  const storage = checkStoragePermissions();
+  if (!storage.ok) {
+    console.error("[BNF-AI] Storage permission check failed:", JSON.stringify(storage.directories));
+    process.exit(1);
+  }
+  const envResult = ensureEnvWithoutOverwrite();
+  if (envResult.created) {
+    console.log("[BNF-AI] Created starter .env from .env.example — fill ANGEL_* credentials to enable live auto-connect.");
+  } else if (fs.existsSync(ENV_FILE)) {
+    console.log("[BNF-AI] Preserved existing .env configuration.");
+  }
+  if (fs.existsSync(DB_PATH)) {
+    console.log("[BNF-AI] Preserved existing SQLite research database at", DB_PATH);
+  }
+  const npmArgs = resolveInstallArgs();
+  console.log(`[BNF-AI] Running npm ${npmArgs.join(" ")} ...`);
+  let res = spawnSync("npm", npmArgs, { cwd: ROOT, stdio: "inherit", shell: IS_WIN });
+  if (res.status !== 0 && npmArgs[0] === "ci") {
+    console.warn("[BNF-AI] npm ci failed; falling back to npm install --no-audit --no-fund ...");
+    res = spawnSync("npm", ["install", "--no-audit", "--no-fund"], { cwd: ROOT, stdio: "inherit", shell: IS_WIN });
+  }
+  if (res.status !== 0) process.exit(res.status ?? 1);
+  await cmdStatus();
+}
+
+function cmdStart(args) {
+  checkNodeVersion();
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.mkdirSync(LOGS_DIR, { recursive: true });
+  checkStoragePermissions([DATA_DIR, LOGS_DIR, EXPORTS_DIR]);
+  ensureEnvWithoutOverwrite();
+  rotateLogFiles(LOGS_DIR);
+
+  const PORT = Number(process.env.PORT || 3000);
   const dashUrl = `http://127.0.0.1:${PORT}`;
-  const hasCreds = Boolean(process.env.ANGEL_API_KEY && process.env.ANGEL_CLIENT_CODE && process.env.ANGEL_PIN && process.env.ANGEL_TOTP_SECRET);
+  const hasCreds = Boolean(
+    process.env.ANGEL_API_KEY &&
+      process.env.ANGEL_CLIENT_CODE &&
+      process.env.ANGEL_PIN &&
+      process.env.ANGEL_TOTP_SECRET
+  );
   console.log(`[BNF-AI] Server target: ${dashUrl} | Auto-connect .env credentials: ${hasCreds ? "READY" : "NOT_CONFIGURED (manual/UI entry)"}`);
 
   if (args.includes("--open")) {
     openDashboardWhenReady(dashUrl);
   }
   if (args.includes("--daemon")) {
-    const out = fs.openSync(LOG_FILE, "a");
+    const out = fs.openSync(DAEMON_LOG_FILE, "a");
     const child = spawn("npm", ["run", "dev"], {
       cwd: ROOT,
       detached: true,
@@ -139,14 +290,33 @@ function cmdStart() {
     });
     child.unref();
     fs.writeFileSync(PID_FILE, String(child.pid), { encoding: "utf-8", mode: 0o600 });
-    console.log(JSON.stringify({ ok: true, mode: "daemon", url: dashUrl, pid: child.pid, log: LOG_FILE, auto_connect: hasCreds }, null, 2));
+    console.log(
+      JSON.stringify(
+        { ok: true, mode: "daemon", url: dashUrl, pid: child.pid, log: DAEMON_LOG_FILE, auto_connect: hasCreds },
+        null,
+        2
+      )
+    );
     return;
   }
   const run = spawnSync("npm", ["run", "dev"], { cwd: ROOT, stdio: "inherit", shell: IS_WIN });
   process.exit(run.status ?? 0);
 }
 
-function cmdStop() {
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isPidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function cmdStop() {
   if (!fs.existsSync(PID_FILE)) {
     console.log(JSON.stringify({ ok: true, stopped: false, reason: "No daemon PID file found." }, null, 2));
     return;
@@ -157,10 +327,23 @@ function cmdStop() {
     console.log(JSON.stringify({ ok: true, stopped: false, reason: "Removed invalid PID file." }, null, 2));
     return;
   }
+  let signalUsed = "SIGTERM";
   try {
     process.kill(pid, "SIGTERM");
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline && isPidAlive(pid)) {
+      await sleepMs(150);
+    }
+    if (isPidAlive(pid)) {
+      signalUsed = "SIGKILL";
+      if (IS_WIN) {
+        spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" });
+      } else {
+        process.kill(pid, "SIGKILL");
+      }
+    }
     fs.rmSync(PID_FILE, { force: true });
-    console.log(JSON.stringify({ ok: true, stopped: true, pid, signal: "SIGTERM" }, null, 2));
+    console.log(JSON.stringify({ ok: true, stopped: true, pid, signal: signalUsed }, null, 2));
   } catch (err) {
     fs.rmSync(PID_FILE, { force: true });
     console.log(
@@ -178,42 +361,77 @@ function cmdStop() {
   }
 }
 
-function cmdStatus() {
+export async function getOpsStatusReport() {
   const mem = process.memoryUsage();
+  const totalRamMb = bytesToMb(os.totalmem());
+  const freeRamMb = bytesToMb(os.freemem());
+  const cpuCores = Math.max(1, os.cpus().length);
+  const loadAvg = os.loadavg().map((v) => Math.round(v * 100) / 100);
+  const storage = checkStoragePermissions();
+  const rotation = rotateLogFiles(LOGS_DIR);
+
   const dbExists = fs.existsSync(DB_PATH);
   let integrity = "MISSING_DB";
+  let migrationsCount = 0;
   let sizeBytes = 0;
   if (dbExists) {
     sizeBytes = fs.statSync(DB_PATH).size;
     const db = new DatabaseSync(DB_PATH, { readOnly: true });
     try {
+      db.exec("PRAGMA busy_timeout = 5000;");
       const row = db.prepare("PRAGMA integrity_check").get();
       integrity = row?.integrity_check || "unknown";
+      try {
+        const mig = db.prepare("SELECT COUNT(*) AS cnt FROM schema_migrations").get();
+        migrationsCount = Number(mig?.cnt || 0);
+      } catch {
+        migrationsCount = 0;
+      }
     } finally {
       db.close();
     }
   }
   const logSize = fs.existsSync(LOG_FILE) ? fs.statSync(LOG_FILE).size : 0;
   const diskUsedBytes = getDirSizeBytes(DATA_DIR) + getDirSizeBytes(LOGS_DIR) + getDirSizeBytes(EXPORTS_DIR);
-  console.log(
-    JSON.stringify(
-      {
-        status: integrity.toLowerCase() === "ok" || !dbExists ? "OK" : "DEGRADED",
-        node_version: process.version,
-        platform: process.platform,
-        arch: process.arch,
-        sqlite_path: DB_PATH,
-        sqlite_exists: dbExists,
-        sqlite_integrity: integrity,
-        sqlite_size_mb: bytesToMb(sizeBytes),
-        disk_used_mb: bytesToMb(diskUsedBytes),
-        log_size_kb: Math.round((logSize / 1024) * 100) / 100,
-        process_rss_mb: bytesToMb(mem.rss),
-      },
-      null,
-      2
-    )
-  );
+  const rssMb = bytesToMb(mem.rss);
+  const PORT = Number(process.env.PORT || 3000);
+  const health = await probeServerHealth(PORT, 800);
+
+  return {
+    status: (integrity.toLowerCase() === "ok" || !dbExists) && storage.ok ? "OK" : "DEGRADED",
+    node_version: process.version,
+    node_requirement_ok: Number(process.versions.node.split(".")[0] || 0) >= 22,
+    platform: process.platform,
+    arch: process.arch,
+    is_termux: Boolean(process.env.TERMUX_VERSION),
+    lockfile_present: fs.existsSync(LOCKFILE_PATH) || fs.existsSync(BUN_LOCKFILE_PATH),
+    npm_lockfile_present: fs.existsSync(LOCKFILE_PATH),
+    bun_lockfile_present: fs.existsSync(BUN_LOCKFILE_PATH),
+    env_present: fs.existsSync(ENV_FILE),
+    storage_writable: storage.ok,
+    disk_free_mb: storage.disk_free_mb,
+    sqlite_path: DB_PATH,
+    sqlite_exists: dbExists,
+    sqlite_integrity: integrity,
+    sqlite_migrations_count: migrationsCount,
+    sqlite_size_mb: bytesToMb(sizeBytes),
+    disk_used_mb: bytesToMb(diskUsedBytes),
+    log_size_kb: Math.round((logSize / 1024) * 100) / 100,
+    logs_rotated_count: rotation.rotated.length,
+    process_rss_mb: rssMb,
+    system_total_ram_mb: totalRamMb,
+    system_free_ram_mb: freeRamMb,
+    ram_budget_target_mb: MOBILE_RAM_BUDGET_MB,
+    ram_within_4gb_target: rssMb < MOBILE_RAM_BUDGET_MB * 0.5,
+    cpu_cores: cpuCores,
+    load_avg_1m: loadAvg[0] ?? 0,
+    server_health: health,
+  };
+}
+
+async function cmdStatus() {
+  const report = await getOpsStatusReport();
+  console.log(JSON.stringify(report, null, 2));
 }
 
 function cmdBackup() {
@@ -226,6 +444,7 @@ function cmdBackup() {
   const dest = path.join(BACKUP_DIR, `bnf_research_${stamp}.sqlite`);
   const db = new DatabaseSync(DB_PATH);
   try {
+    db.exec("PRAGMA busy_timeout = 5000;");
     db.exec(`VACUUM INTO '${dest.replace(/'/g, "''")}'`);
   } finally {
     db.close();
@@ -270,20 +489,21 @@ function cmdRestore(targetPath) {
   console.log(JSON.stringify({ ok: true, restored_from: resolved, preserved_copy: preserved }, null, 2));
 }
 
-function cmdUpdate() {
+async function cmdUpdate() {
   if (fs.existsSync(DB_PATH)) {
     cmdBackup();
   }
   const build = spawnSync("npm", ["run", "build"], { cwd: ROOT, stdio: "inherit", shell: IS_WIN });
   if (build.status !== 0) process.exit(build.status ?? 1);
-  cmdStatus();
+  await cmdStatus();
 }
 
-function cmdCleanup() {
+function cmdCleanup(args) {
   if (!args.includes("--confirm")) {
     console.error("Refusing cleanup without explicit --confirm flag. User data (SQLite, .env, credentials.env) is never deleted automatically.");
     process.exit(1);
   }
+  const rotation = rotateLogFiles(LOGS_DIR);
   const removed = [];
   for (const dir of [ROOT, DATA_DIR, LOGS_DIR]) {
     if (!fs.existsSync(dir)) continue;
@@ -299,7 +519,7 @@ function cmdCleanup() {
       }
     }
   }
-  console.log(JSON.stringify({ ok: true, non_destructive: true, removed }, null, 2));
+  console.log(JSON.stringify({ ok: true, non_destructive: true, removed, rotated_logs: rotation.rotated }, null, 2));
 }
 
 function cmdReplay() {
@@ -384,6 +604,7 @@ function cmdBenchmark() {
       rss_mb: Math.round((mem1.rss / 1024 / 1024) * 100) / 100,
       heap_used_mb: Math.round((mem1.heapUsed / 1024 / 1024) * 100) / 100,
       heap_delta_mb: Math.round(((mem1.heapUsed - mem0.heapUsed) / 1024 / 1024) * 100) / 100,
+      ram_within_4gb_target: mem1.rss < 2048 * 1024 * 1024,
       replay_deterministic: replay.deterministic,
       paper_trades: paper.sample_size
     }, null, 2));
@@ -401,6 +622,7 @@ function cmdCompact() {
   const db = new DatabaseSync(DB_PATH);
   let integrity = "unknown";
   try {
+    db.exec("PRAGMA busy_timeout = 5000;");
     db.exec("PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA optimize;");
     const row = db.prepare("PRAGMA integrity_check").get();
     integrity = String(row?.integrity_check || "unknown");
@@ -411,13 +633,13 @@ function cmdCompact() {
   console.log(JSON.stringify({ ok: integrity.toLowerCase() === "ok", integrity, before_bytes: before, after_bytes: after }, null, 2));
 }
 
-function cmdSeed() {
+function cmdSeed(args) {
   const code = `
     import { store } from "./src/store.ts";
-    const result = store.seedInbuiltMarketConditions(args.includes("--force"));
+    const result = store.seedInbuiltMarketConditions(${JSON.stringify(args.includes("--force"))});
     console.log(JSON.stringify(result, null, 2));
   `;
-  const run = spawnSync("npx", ["tsx", "-e", code.replace('args.includes("--force")', JSON.stringify(args.includes("--force")))], {
+  const run = spawnSync("npx", ["tsx", "-e", code], {
     cwd: ROOT,
     stdio: "inherit",
     shell: IS_WIN,
@@ -458,7 +680,7 @@ function cmdBacktest() {
   process.exit(run.status ?? 0);
 }
 
-function cmdFetchAll() {
+function cmdFetchAll(args) {
   const scope = (args[1] || "ALL").toUpperCase();
   const code = `
     import { store } from "./src/store.ts";
@@ -484,38 +706,66 @@ function cmdFetchAll() {
   process.exit(run.status ?? 0);
 }
 
-if (cmd === "install") {
-  cmdInstall();
-} else if (cmd === "start") {
-  cmdStart();
-} else if (cmd === "stop") {
-  cmdStop();
-} else if (cmd === "status" || cmd === "integrity") {
-  cmdStatus();
-} else if (cmd === "compact") {
-  cmdCompact();
-} else if (cmd === "backup") {
-  cmdBackup();
-} else if (cmd === "restore") {
-  cmdRestore(args[1]);
-} else if (cmd === "update") {
-  cmdUpdate();
-} else if (cmd === "cleanup") {
-  cmdCleanup();
-} else if (cmd === "replay") {
-  cmdReplay();
-} else if (cmd === "benchmark") {
-  cmdBenchmark();
-} else if (cmd === "seed") {
-  cmdSeed();
-} else if (cmd === "scenarios") {
-  cmdScenarios();
-} else if (cmd === "backtest") {
-  cmdBacktest();
-} else if (cmd === "fetch-all") {
-  cmdFetchAll();
-} else {
-  console.log("BNF-AI Ops CLI (Read-Only Research Platform)");
-  console.log("Commands: install | start [--daemon] [--open] | stop | status | integrity | compact | backup | restore <path> | update | cleanup --confirm | replay | benchmark | seed [--force] | scenarios | backtest | fetch-all [ALL|SPOT|FUTURES|OPTIONS|STOCKS]");
+async function runCli() {
+  loadDotEnv();
+  const args = process.argv.slice(2);
+  const cmd = (args[0] || "status").toLowerCase();
+
+  if (cmd === "install") {
+    await cmdInstall();
+  } else if (cmd === "start") {
+    cmdStart(args);
+  } else if (cmd === "stop") {
+    await cmdStop();
+  } else if (cmd === "restart") {
+    await cmdStop();
+    cmdStart(args.filter((a) => a !== "restart"));
+  } else if (cmd === "status" || cmd === "integrity") {
+    await cmdStatus();
+  } else if (cmd === "rotate-logs") {
+    console.log(JSON.stringify(rotateLogFiles(LOGS_DIR), null, 2));
+  } else if (cmd === "compact") {
+    cmdCompact();
+  } else if (cmd === "backup") {
+    cmdBackup();
+  } else if (cmd === "restore") {
+    cmdRestore(args[1]);
+  } else if (cmd === "update") {
+    await cmdUpdate();
+  } else if (cmd === "cleanup") {
+    cmdCleanup(args);
+  } else if (cmd === "replay") {
+    cmdReplay();
+  } else if (cmd === "benchmark") {
+    cmdBenchmark();
+  } else if (cmd === "seed") {
+    cmdSeed(args);
+  } else if (cmd === "scenarios") {
+    cmdScenarios();
+  } else if (cmd === "backtest") {
+    cmdBacktest();
+  } else if (cmd === "fetch-all") {
+    cmdFetchAll(args);
+  } else {
+    console.log("BNF-AI Ops CLI (Read-Only Research Platform)");
+    console.log(
+      "Commands: install | start [--daemon] [--open] | stop | restart [--daemon] | status | integrity | rotate-logs | compact | backup | restore <path> | update | cleanup --confirm | replay | benchmark | seed [--force] | scenarios | backtest | fetch-all [ALL|SPOT|FUTURES|OPTIONS|STOCKS]"
+    );
+  }
 }
 
+let isMain = false;
+try {
+  if (process.argv[1]) {
+    isMain = fs.realpathSync(fileURLToPath(import.meta.url)) === fs.realpathSync(process.argv[1]);
+  }
+} catch {
+  isMain = false;
+}
+
+if (isMain) {
+  runCli().catch((err) => {
+    console.error("[BNF-AI Ops Error]", err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  });
+}

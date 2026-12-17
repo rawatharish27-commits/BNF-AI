@@ -295,6 +295,162 @@ class ResearchDatabase {
           created_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_mcond_family ON market_condition_library(family, scenario_id);
+
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+          migration_id TEXT PRIMARY KEY,
+          description TEXT NOT NULL,
+          applied_at TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'APPLIED',
+          rollback_sql TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS instrument_universe_master (
+          instrument_key TEXT PRIMARY KEY,
+          index_id TEXT NOT NULL,
+          nse_symbol TEXT NOT NULL,
+          exchange_token TEXT,
+          company_name TEXT NOT NULL,
+          isin TEXT,
+          sector TEXT NOT NULL,
+          industry TEXT NOT NULL,
+          index_weight REAL,
+          weight_source TEXT NOT NULL,
+          membership_effective_date TEXT NOT NULL,
+          addition_date TEXT,
+          removal_date TEXT,
+          instrument_status TEXT NOT NULL,
+          source TEXT NOT NULL,
+          source_timestamp TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_univ_sym ON instrument_universe_master(nse_symbol, instrument_status);
+
+        CREATE TABLE IF NOT EXISTS nifty500_membership_history (
+          event_id TEXT PRIMARY KEY,
+          index_id TEXT NOT NULL,
+          nse_symbol TEXT NOT NULL,
+          action TEXT NOT NULL,
+          effective_date TEXT NOT NULL,
+          source TEXT NOT NULL,
+          recorded_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS sector_index_weights (
+          sector TEXT PRIMARY KEY,
+          index_id TEXT NOT NULL,
+          member_count INTEGER NOT NULL,
+          total_weight REAL,
+          weight_source TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS mcx_contract_master (
+          instrument TEXT PRIMARY KEY,
+          exchange TEXT NOT NULL DEFAULT 'MCX',
+          symbol TEXT NOT NULL,
+          base_commodity TEXT NOT NULL,
+          token TEXT,
+          commodity_category TEXT NOT NULL,
+          expiry TEXT,
+          contract_multiplier REAL NOT NULL,
+          lot_size REAL NOT NULL,
+          tick_size REAL NOT NULL,
+          price_unit TEXT NOT NULL,
+          trading_session TEXT NOT NULL,
+          settlement_meta TEXT,
+          source TEXT NOT NULL,
+          effective_date TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS commodity_session_metadata (
+          commodity TEXT PRIMARY KEY,
+          trading_session TEXT NOT NULL,
+          morning_open TEXT NOT NULL,
+          evening_close TEXT NOT NULL,
+          timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata',
+          updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS raw_tick_audit (
+          tick_id TEXT PRIMARY KEY,
+          instrument TEXT NOT NULL,
+          exchange TEXT NOT NULL,
+          token TEXT NOT NULL,
+          event_time TEXT,
+          receive_time TEXT NOT NULL,
+          exchange_sequence TEXT,
+          local_sequence INTEGER NOT NULL,
+          method TEXT NOT NULL,
+          quality TEXT NOT NULL,
+          price REAL NOT NULL,
+          volume REAL,
+          oi REAL
+        );
+        CREATE INDEX IF NOT EXISTS idx_raw_tick_inst ON raw_tick_audit(instrument, receive_time DESC);
+
+        CREATE TABLE IF NOT EXISTS tick_quality_ledger (
+          rejection_id TEXT PRIMARY KEY,
+          timestamp TEXT NOT NULL,
+          exchange TEXT NOT NULL,
+          symbol_token TEXT NOT NULL,
+          instrument TEXT,
+          reason TEXT NOT NULL,
+          classification TEXT NOT NULL,
+          exchange_timestamp_raw TEXT,
+          local_sequence INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_tick_rej_ts ON tick_quality_ledger(timestamp DESC);
+
+        CREATE TABLE IF NOT EXISTS subscription_coverage (
+          snapshot_id TEXT PRIMARY KEY,
+          recorded_at TEXT NOT NULL,
+          total_requested INTEGER NOT NULL,
+          subscribed_count INTEGER NOT NULL,
+          queued_count INTEGER NOT NULL,
+          missing_count INTEGER NOT NULL,
+          payload_json TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS cross_asset_sync_audit (
+          sync_id TEXT PRIMARY KEY,
+          underlying TEXT NOT NULL,
+          evaluated_at TEXT NOT NULL,
+          spot_ltp REAL,
+          futures_ltp REAL,
+          skew_seconds REAL,
+          basis REAL,
+          basis_status TEXT NOT NULL,
+          source_quality TEXT NOT NULL,
+          payload_json TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS feed_entitlement_status (
+          feed_name TEXT PRIMARY KEY,
+          status TEXT NOT NULL,
+          source TEXT NOT NULL,
+          entitlement_note TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS engine_execution_ledger (
+          ledger_id TEXT PRIMARY KEY,
+          recorded_at TEXT NOT NULL,
+          engine_id TEXT NOT NULL,
+          asset_universe TEXT NOT NULL,
+          execution_state TEXT NOT NULL,
+          execution_count INTEGER NOT NULL,
+          failure_count INTEGER NOT NULL,
+          error_or_blocker TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS telegram_regression_ledger (
+          case_id TEXT PRIMARY KEY,
+          recorded_at TEXT NOT NULL,
+          instrument TEXT NOT NULL,
+          expected_status TEXT NOT NULL,
+          actual_status TEXT NOT NULL,
+          passed INTEGER NOT NULL,
+          detail TEXT NOT NULL
+        );
       `);
       this.migrateTables(db);
       try {
@@ -368,6 +524,28 @@ class ResearchDatabase {
     safeAlter("ALTER TABLE active_signals ADD COLUMN net_pnl_inr REAL");
     safeAlter("ALTER TABLE active_signals ADD COLUMN processed_lifecycle_events_json TEXT");
     safeAlter("ALTER TABLE alert_ledger ADD COLUMN alert_category TEXT");
+    safeAlter("ALTER TABLE raw_events ADD COLUMN exchange TEXT");
+    safeAlter("ALTER TABLE raw_events ADD COLUMN detection_time TEXT");
+    safeAlter("ALTER TABLE raw_events ADD COLUMN recording_time TEXT");
+    safeAlter("ALTER TABLE raw_events ADD COLUMN confirmation_time TEXT");
+    safeAlter("ALTER TABLE raw_events ADD COLUMN local_sequence INTEGER");
+
+    try {
+      const migrations: Array<[string, string, string]> = [
+        ["2026-12-17-001-universe-mcx", "Add NIFTY 500 universe, MCX contract master, and tick audit tables", "DROP TABLE IF EXISTS telegram_regression_ledger;"],
+        ["2026-12-17-002-raw-timestamps", "Add 5-timestamp Blueprint provenance columns on raw_events", ""],
+      ];
+      const stmt = db.prepare(
+        `INSERT OR IGNORE INTO schema_migrations (migration_id, description, applied_at, status, rollback_sql)
+         VALUES (?, ?, ?, 'APPLIED', ?)`
+      );
+      const nowIso = new Date().toISOString();
+      for (const [id, desc, rb] of migrations) {
+        stmt.run(id, desc, nowIso, rb);
+      }
+    } catch {
+      // ignore migration ledger errors
+    }
   }
 
   ping(): {
@@ -415,6 +593,11 @@ class ResearchDatabase {
           audit_logs: countOf("audit_logs"),
           backtest_runs: countOf("backtest_runs"),
           market_condition_library: countOf("market_condition_library"),
+          instrument_universe_master: countOf("instrument_universe_master"),
+          mcx_contract_master: countOf("mcx_contract_master"),
+          raw_tick_audit: countOf("raw_tick_audit"),
+          tick_quality_ledger: countOf("tick_quality_ledger"),
+          schema_migrations: countOf("schema_migrations"),
         },
       };
     } catch (err) {
@@ -648,7 +831,9 @@ class ResearchDatabase {
       if (!rows.length) return null;
       const instUpper = instrument.toUpperCase();
       const underlying = instUpper.split("-")[0] || (instUpper.startsWith("NIFTY") ? "NIFTY" : "BANKNIFTY");
-      const assetClass: RawRow["asset_class"] = instUpper.includes("-FUT")
+      const assetClass: RawRow["asset_class"] = instUpper.startsWith("MCX-")
+        ? "COMMODITY"
+        : instUpper.includes("-FUT")
         ? "FUTURES"
         : instUpper.includes("-CE-") || instUpper.includes("-PE-") || instUpper.endsWith("-CE") || instUpper.endsWith("-PE")
         ? "OPTIONS"
@@ -720,7 +905,9 @@ class ResearchDatabase {
       return rows.map((r) => {
         const inst = String(r.instrument);
         const up = inst.toUpperCase();
-        const assetClass = up.includes("-FUT")
+        const assetClass = up.startsWith("MCX-")
+          ? "COMMODITY"
+          : up.includes("-FUT")
           ? "FUTURES"
           : up.includes("-CE-") || up.includes("-PE-") || up.endsWith("-CE") || up.endsWith("-PE")
           ? "OPTIONS"
@@ -2079,6 +2266,275 @@ class ResearchDatabase {
       integrity: integrity.result,
       compacted_at: new Date().toISOString(),
     };
+  }
+
+  listSchemaMigrations(): Array<{ migration_id: string; description: string; applied_at: string; status: string }> {
+    if (!this.db) return [];
+    try {
+      return this.db
+        .prepare("SELECT migration_id, description, applied_at, status FROM schema_migrations ORDER BY applied_at ASC")
+        .all() as Array<{ migration_id: string; description: string; applied_at: string; status: string }>;
+    } catch {
+      return [];
+    }
+  }
+
+  saveUniverseMembers(
+    members: Array<{
+      index_id: string;
+      nse_symbol: string;
+      exchange_token: string | null;
+      company_name: string;
+      isin: string | null;
+      sector: string;
+      industry: string;
+      index_weight: number | null;
+      weight_source: string;
+      membership_effective_date: string;
+      addition_date: string | null;
+      removal_date: string | null;
+      instrument_status: string;
+      source: string;
+      source_timestamp: string;
+    }>,
+    universeVersion?: string
+  ): number {
+    if (!this.db || !members.length) return 0;
+    try {
+      const stmt = this.db.prepare(`
+        INSERT OR REPLACE INTO instrument_universe_master (
+          instrument_key, index_id, nse_symbol, exchange_token, company_name, isin,
+          sector, industry, index_weight, weight_source, membership_effective_date,
+          addition_date, removal_date, instrument_status, source, source_timestamp
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      this.db.exec("BEGIN");
+      let count = 0;
+      try {
+        for (const m of members) {
+          stmt.run(
+            `${m.index_id}:${m.nse_symbol}`,
+            m.index_id,
+            m.nse_symbol,
+            m.exchange_token,
+            m.company_name,
+            m.isin,
+            m.sector,
+            m.industry,
+            m.index_weight,
+            m.weight_source,
+            m.membership_effective_date,
+            m.addition_date,
+            m.removal_date,
+            m.instrument_status,
+            m.source,
+            m.source_timestamp
+          );
+          count++;
+        }
+        if (universeVersion) {
+          this.db
+            .prepare(
+              "INSERT OR REPLACE INTO kv_state (key, value_json, updated_at) VALUES ('nifty500_universe_version', ?, ?)"
+            )
+            .run(JSON.stringify(universeVersion), new Date().toISOString());
+        }
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
+      return count;
+    } catch {
+      return 0;
+    }
+  }
+
+  saveMcxContracts(contracts: Array<{
+    instrument: string;
+    exchange: string;
+    symbol: string;
+    base_commodity: string;
+    token: string | null;
+    commodity_category: string;
+    expiry: string | null;
+    contract_multiplier: number;
+    lot_size: number;
+    tick_size: number;
+    price_unit: string;
+    trading_session: string;
+    settlement_meta: string | null;
+    source: string;
+    effective_date: string;
+  }>): number {
+    if (!this.db || !contracts.length) return 0;
+    try {
+      const stmt = this.db.prepare(`
+        INSERT OR REPLACE INTO mcx_contract_master (
+          instrument, exchange, symbol, base_commodity, token, commodity_category,
+          expiry, contract_multiplier, lot_size, tick_size, price_unit,
+          trading_session, settlement_meta, source, effective_date
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      this.db.exec("BEGIN");
+      let count = 0;
+      try {
+        for (const c of contracts) {
+          stmt.run(
+            c.instrument,
+            c.exchange,
+            c.symbol,
+            c.base_commodity,
+            c.token,
+            c.commodity_category,
+            c.expiry,
+            c.contract_multiplier,
+            c.lot_size,
+            c.tick_size,
+            c.price_unit,
+            c.trading_session,
+            c.settlement_meta,
+            c.source,
+            c.effective_date
+          );
+          count++;
+        }
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
+      return count;
+    } catch {
+      return 0;
+    }
+  }
+
+  recordTickRejection(entry: {
+    rejection_id: string;
+    timestamp: string;
+    exchange: string | null;
+    symbol_token: string;
+    instrument: string | null;
+    reason: string;
+    classification: string;
+    exchange_timestamp_raw: number | string | null;
+    local_sequence: number;
+  }): void {
+    if (!this.db) return;
+    try {
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO tick_quality_ledger (
+            rejection_id, timestamp, exchange, symbol_token, instrument, reason,
+            classification, exchange_timestamp_raw, local_sequence
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          entry.rejection_id,
+          entry.timestamp,
+          entry.exchange || "UNKNOWN",
+          entry.symbol_token,
+          entry.instrument,
+          entry.reason,
+          entry.classification,
+          entry.exchange_timestamp_raw == null ? null : String(entry.exchange_timestamp_raw),
+          entry.local_sequence
+        );
+      this.db.exec(
+        "DELETE FROM tick_quality_ledger WHERE rowid NOT IN (SELECT rowid FROM tick_quality_ledger ORDER BY rowid DESC LIMIT 2000)"
+      );
+    } catch {
+      // non-fatal
+    }
+  }
+
+  loadTickRejections(limit = 100): Array<{
+    rejection_id: string;
+    timestamp: string;
+    received_at: string;
+    exchange: string;
+    symbol_token: string;
+    token: string | null;
+    instrument: string | null;
+    reason: string;
+    classification: "INVALID" | "UNKNOWN" | "OUT_OF_ORDER" | "DUPLICATE" | "UNRECOGNIZED";
+    exchange_timestamp_raw: number | string | null;
+    local_sequence: number;
+  }> {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM tick_quality_ledger ORDER BY rowid DESC LIMIT ?")
+        .all(limit) as Array<Record<string, unknown>>;
+      return rows.map((r) => ({
+        rejection_id: String(r.rejection_id || ""),
+        timestamp: String(r.timestamp || ""),
+        received_at: String(r.timestamp || ""),
+        exchange: String(r.exchange || "UNKNOWN"),
+        symbol_token: String(r.symbol_token || ""),
+        token: r.symbol_token ? String(r.symbol_token) : null,
+        instrument: r.instrument ? String(r.instrument) : null,
+        reason: String(r.reason || ""),
+        classification: (String(r.classification || "INVALID").toUpperCase() as
+          | "INVALID"
+          | "UNKNOWN"
+          | "OUT_OF_ORDER"
+          | "DUPLICATE"
+          | "UNRECOGNIZED"),
+        exchange_timestamp_raw: r.exchange_timestamp_raw != null ? String(r.exchange_timestamp_raw) : null,
+        local_sequence: Number(r.local_sequence || 0),
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  recordRawTickAudit(entry: {
+    tick_id: string;
+    instrument: string;
+    exchange: string;
+    token: string;
+    event_time: string | null;
+    receive_time: string;
+    exchange_sequence: string | number | null;
+    local_sequence: number;
+    method: string;
+    quality: string;
+    price: number;
+    volume: number | null;
+    oi: number | null;
+  }): void {
+    if (!this.db) return;
+    try {
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO raw_tick_audit (
+            tick_id, instrument, exchange, token, event_time, receive_time,
+            exchange_sequence, local_sequence, method, quality, price, volume, oi
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          entry.tick_id,
+          entry.instrument,
+          entry.exchange,
+          entry.token,
+          entry.event_time,
+          entry.receive_time,
+          entry.exchange_sequence == null ? null : String(entry.exchange_sequence),
+          entry.local_sequence,
+          entry.method,
+          entry.quality,
+          entry.price,
+          entry.volume,
+          entry.oi
+        );
+      this.db.exec(
+        "DELETE FROM raw_tick_audit WHERE rowid NOT IN (SELECT rowid FROM raw_tick_audit ORDER BY rowid DESC LIMIT 5000)"
+      );
+    } catch {
+      // non-fatal
+    }
   }
 
   close(): void {

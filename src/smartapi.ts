@@ -11,6 +11,7 @@ import {
   type AlertCategory,
   type TelegramValidationInput,
 } from "./telegram_validator.js";
+import { resolveMcxContractsFromMaster } from "./mcx_commodities.js";
 import type {
   CredentialsMap,
   DepthLevel,
@@ -54,6 +55,7 @@ let stopRequested = false;
 const prevCumVolByInstrument = new Map<string, number>();
 const lastDepthSaveMs = new Map<string, number>();
 const lastTickRawSaveMs = new Map<string, number>();
+const subscriptionModeByKey = new Map<string, number>();
 let feedSequenceCounter = 0;
 let lastLiveCandleFlushMs = 0;
 let lastScenarioSyncMs = 0;
@@ -739,31 +741,65 @@ async function resolveUnderlyingSuite(
   return { spotToken: String(spot.token), nfoTokens, entries, atm: atm! };
 }
 
-function resolveEquityStocksFromMaster(
+export function resolveEquityStocksFromMaster(
   master: Array<Record<string, unknown>>
-): { eqTokens: string[]; eqEntries: Record<string, InstrumentMeta> } {
+): {
+  eqTokens: string[];
+  tier2Tokens: string[];
+  tier3Tokens: string[];
+  eqEntries: Record<string, InstrumentMeta>;
+  missingSymbols: string[];
+} {
   const eqTokens: string[] = [];
+  const tier2Tokens: string[] = [];
+  const tier3Tokens: string[] = [];
   const eqEntries: Record<string, InstrumentMeta> = {};
-  for (const cfg of CONSTITUENT_STOCKS) {
-    const targetSym = `${cfg.symbol}-EQ`;
-    const match = master.find(
-      (x) =>
-        x.exch_seg === "NSE" &&
-        (String(x.symbol || "").toUpperCase() === targetSym ||
-          (String(x.name || "").toUpperCase() === cfg.symbol && String(x.symbol || "").toUpperCase().endsWith("-EQ")))
-    );
-    if (!match) continue;
+  const missingSymbols: string[] = [];
+
+  const nseEqBySymbol = new Map<string, Record<string, unknown>>();
+  for (const row of master) {
+    if (row.exch_seg !== "NSE") continue;
+    const sym = String(row.symbol || "").toUpperCase();
+    const name = String(row.name || "").toUpperCase();
+    if (sym.endsWith("-EQ")) {
+      nseEqBySymbol.set(sym, row);
+      if (name) nseEqBySymbol.set(`${name}-EQ`, row);
+    }
+  }
+
+  const starterSet = new Set(CONSTITUENT_STOCKS.map((c) => c.symbol.toUpperCase()));
+  const universeList = store.nifty500Members.length
+    ? store.nifty500Members
+    : CONSTITUENT_STOCKS.map((c) => ({ nse_symbol: c.symbol, instrument: c.instrument }));
+
+  for (const member of universeList) {
+    const cleanSym = member.nse_symbol.trim().toUpperCase();
+    const targetSym = `${cleanSym}-EQ`;
+    const match = nseEqBySymbol.get(targetSym);
+    if (!match) {
+      missingSymbols.push(cleanSym);
+      continue;
+    }
     const tok = String(match.token);
+    if ("exchange_token" in member) {
+      (member as { exchange_token: string | null }).exchange_token = tok;
+    }
     eqTokens.push(tok);
+    if (starterSet.has(cleanSym) || tier2Tokens.length < 30) {
+      tier2Tokens.push(tok);
+    } else {
+      tier3Tokens.push(tok);
+    }
     eqEntries[`NSE:${tok}`] = {
-      instrument: cfg.instrument,
+      instrument: `${cleanSym}-EQ`,
+      exchange: "NSE",
       asset_class: "EQUITY",
-      underlying: cfg.symbol,
+      underlying: cleanSym,
       tick_size: Number(match.tick_size) ? Number(match.tick_size) / 100 : 0.05,
       lot_size: 1,
     };
   }
-  return { eqTokens, eqEntries };
+  return { eqTokens, tier2Tokens, tier3Tokens, eqEntries, missingSymbols };
 }
 
 async function setupInstrumentsFromMaster(
@@ -775,17 +811,24 @@ async function setupInstrumentsFromMaster(
     new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date()) + "T00:00:00Z"
   );
 
-  // Use up to 7 strikes each side per index so both BANKNIFTY and NIFTY options stay crisp & fast
+  // Tier 1: BANKNIFTY & NIFTY Spot, Futures & ATM Options
   const sideCount = Math.min(8, Math.max(3, strikesEachSide));
   const bnf = await resolveUnderlyingSuite(master, "BANKNIFTY", atmInput, sideCount, nowIstDate);
   await new Promise((r) => setTimeout(r, 250));
   const nifty = await resolveUnderlyingSuite(master, "NIFTY", null, sideCount, nowIstDate);
-  const { eqTokens, eqEntries } = resolveEquityStocksFromMaster(master);
+  // Tier 2 & Tier 3: NIFTY 500 NSE Equities + MCX Commodities
+  const eqRes = resolveEquityStocksFromMaster(master);
+  const mcxRes = resolveMcxContractsFromMaster(master, store.mcxContracts);
+  if (mcxRes.contracts.length) {
+    store.mcxContracts = mcxRes.contracts;
+    db.saveMcxContracts(mcxRes.contracts);
+  }
 
   const imap: Record<string, InstrumentMeta> = {
     ...bnf.entries,
     ...nifty.entries,
-    ...eqEntries,
+    ...eqRes.eqEntries,
+    ...mcxRes.mcxEntries,
   };
   const nseTokens: string[] = [bnf.spotToken, nifty.spotToken];
   const vix = master.find(
@@ -798,20 +841,65 @@ async function setupInstrumentsFromMaster(
     nseTokens.push(String(vix.token));
     imap[`NSE:${vix.token}`] = {
       instrument: "INDIA-VIX",
+      exchange: "NSE",
       asset_class: "SPOT",
       underlying: "INDIAVIX",
     };
   }
 
   const nfoTokens = [...bnf.nfoTokens, ...nifty.nfoTokens];
+  // SmartAPI WebSocket single-session token quota guard (keep <= 950 total WS tokens cleanly)
+  const coreUsed = nseTokens.length + nfoTokens.length + mcxRes.mcxTokens.length;
+  const maxEqWsBudget = Math.max(0, 950 - coreUsed);
+  const subscribedEqTokens = eqRes.eqTokens.slice(0, maxEqWsBudget);
+  const queuedBackfillCount = Math.max(0, eqRes.eqTokens.length - subscribedEqTokens.length);
+
+  // Batch NIFTY 500 Quote Mode 2 subscriptions in chunks of 150 tokens cleanly
+  const eqBatches: TokenGroup[] = [];
+  for (let i = 0; i < subscribedEqTokens.length; i += 150) {
+    eqBatches.push({
+      exchangeType: 1,
+      tokens: subscribedEqTokens.slice(i, i + 150),
+      mode: 2,
+    });
+  }
+
   const tokens: TokenGroup[] = [
     { exchangeType: 1, tokens: nseTokens, mode: 1 },
-    ...(eqTokens.length ? [{ exchangeType: 1, tokens: eqTokens, mode: 2 }] : []),
     { exchangeType: 2, tokens: nfoTokens, mode: 3 },
+    ...(mcxRes.mcxTokens.length ? [{ exchangeType: 5, tokens: mcxRes.mcxTokens, mode: 3 }] : []),
+    ...eqBatches,
   ];
+
+  subscriptionModeByKey.clear();
+  for (const grp of tokens) {
+    const ex = EXCH_NAME[grp.exchangeType] || "";
+    const m = grp.mode || 3;
+    for (const tok of grp.tokens) {
+      subscriptionModeByKey.set(`${ex}:${tok}`, m);
+    }
+  }
 
   store.instrumentMap = imap;
   store.tokensList = tokens;
+  const totalSubscribed = nseTokens.length + nfoTokens.length + mcxRes.mcxTokens.length + subscribedEqTokens.length;
+  store.updateSubscriptionCoverage({
+    generated_at: new Date().toISOString(),
+    broker_session_active: Boolean(store.session?.jwt),
+    ws_connected: store.streamStatus.state === "CONNECTED",
+    tier1_core_subscribed: nseTokens.length + nfoTokens.length,
+    tier2_priority_subscribed: Math.min(subscribedEqTokens.length, eqRes.tier2Tokens.length) + mcxRes.mcxTokens.length,
+    tier3_universe_subscribed: Math.max(0, subscribedEqTokens.length - eqRes.tier2Tokens.length),
+    total_subscribed_tokens: totalSubscribed,
+    unresolved_tokens_count: eqRes.missingSymbols.length,
+    missing_symbols_sample: eqRes.missingSymbols.slice(0, 25),
+    backfill_queue_depth: queuedBackfillCount,
+    backfill_completed_count: store.subscriptionCoverage.backfill_completed_count,
+    backfill_failed_count: store.subscriptionCoverage.backfill_failed_count,
+    rate_limit_throttle_events: store.subscriptionCoverage.rate_limit_throttle_events,
+    depth_entitlement_claimed: false, // NSE Equity NIFTY 500 uses Quote Mode 2 (depth not claimed)
+    note: `Tiered subscriptions: Tier1=${nseTokens.length + nfoTokens.length}, MCX=${mcxRes.mcxTokens.length}, NIFTY500_WS=${subscribedEqTokens.length}/${eqRes.eqTokens.length} (missing tokens=${eqRes.missingSymbols.length}, backfill queued=${queuedBackfillCount})`,
+  });
   try {
     fs.mkdirSync(path.join(ROOT, "config"), { recursive: true });
     fs.writeFileSync(path.join(ROOT, "config/smartapi_tokens.json"), JSON.stringify(tokens, null, 2));
@@ -819,7 +907,7 @@ async function setupInstrumentsFromMaster(
   } catch {
     // ignore disk cache error
   }
-  return nseTokens.length + eqTokens.length + nfoTokens.length;
+  return totalSubscribed;
 }
 
 function decodePacket(buf: Buffer) {
@@ -864,7 +952,30 @@ function decodePacket(buf: Buffer) {
   return out;
 }
 
-function recordQuoteSample(
+export function validateExchangeTimestampIntegrity(
+  rawExMs: number,
+  nowEpochMs: number,
+  maxSkewMs: number
+): { valid: boolean; normalizedExMs: number | null; reason: string | null } {
+  if (!Number.isFinite(rawExMs) || rawExMs <= 0) {
+    return { valid: false, normalizedExMs: null, reason: "INVALID_OR_ZERO_EXCHANGE_TIMESTAMP" };
+  }
+  if (Math.abs(nowEpochMs - rawExMs) <= maxSkewMs) {
+    return { valid: true, normalizedExMs: rawExMs, reason: null };
+  }
+  // Adjust for IST offset when broker encodes exchange time as IST epoch without UTC shift
+  const istShifted = rawExMs - 19_800_000;
+  if (Math.abs(nowEpochMs - istShifted) <= maxSkewMs) {
+    return { valid: true, normalizedExMs: istShifted, reason: null };
+  }
+  return {
+    valid: false,
+    normalizedExMs: null,
+    reason: `EXCHANGE_TIMESTAMP_SKEW_EXCEEDED:${Math.round(Math.abs(nowEpochMs - rawExMs) / 1000)}s`,
+  };
+}
+
+export function recordQuoteSample(
   meta: InstrumentMeta,
   source: string,
   intervalLabel: string,
@@ -872,7 +983,82 @@ function recordQuoteSample(
   bids: DepthLevel[],
   asks: DepthLevel[],
   cumulativeDayVolume: number | null = null
-) {
+): { accepted: boolean; reason: string | null } {
+  const exMs = Date.parse(point.exchange_time || point.timestamp);
+  const rawSeq = point.exchange_sequence ?? point.sequence ?? null;
+  const parsedSeq = typeof rawSeq === "number" ? rawSeq : rawSeq != null && rawSeq !== "" ? Number(rawSeq) : null;
+  const seq: number | null = parsedSeq != null && Number.isFinite(parsedSeq) ? parsedSeq : null;
+  const prevQuote = store.lastAcceptedQuoteStateByInstrument.get(meta.instrument);
+
+  if (!Number.isFinite(exMs)) {
+    const nowRej = new Date().toISOString();
+    store.tickTelemetry.rejected_ticks += 1;
+    store.tickTelemetry.dropped_records += 1;
+    store.recordTickRejection({
+      rejection_id: `REJ_${meta.instrument}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: nowRej,
+      received_at: nowRej,
+      exchange: meta.exchange || "UNKNOWN",
+      symbol_token: String(point.raw_ref || "").split(":").pop() || "",
+      token: null,
+      instrument: meta.instrument,
+      reason: "UNPARSEABLE_TICK_TIMESTAMP",
+      classification: "INVALID",
+      exchange_timestamp_raw: null,
+      raw_price: point.close,
+      raw_exchange_ts: null,
+      quality_state: "INVALID",
+      local_sequence: Number(point.local_sequence ?? point.sequence ?? 0),
+    });
+    return { accepted: false, reason: "UNPARSEABLE_TICK_TIMESTAMP" };
+  }
+
+  if (prevQuote) {
+    if (exMs < prevQuote.epochMs) {
+      const nowRej = new Date().toISOString();
+      store.tickTelemetry.out_of_order_ticks += 1;
+      store.tickTelemetry.rejected_ticks += 1;
+      store.tickTelemetry.dropped_records += 1;
+      store.recordTickRejection({
+        rejection_id: `REJ_${meta.instrument}_${exMs}_${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: nowRej,
+        received_at: nowRej,
+        exchange: meta.exchange || "UNKNOWN",
+        symbol_token: String(point.raw_ref || "").split(":").pop() || "",
+        token: null,
+        instrument: meta.instrument,
+        reason: `OUT_OF_ORDER_PACKET_REGRESSION:${exMs}<${prevQuote.epochMs}`,
+        classification: "OUT_OF_ORDER",
+        exchange_timestamp_raw: exMs,
+        raw_price: point.close,
+        raw_exchange_ts: exMs,
+        quality_state: "OUT_OF_ORDER",
+        local_sequence: Number(point.local_sequence ?? point.sequence ?? 0),
+      });
+      return { accepted: false, reason: "OUT_OF_ORDER_PACKET_REGRESSION" };
+    }
+    if (
+      exMs === prevQuote.epochMs &&
+      seq != null &&
+      prevQuote.seq != null &&
+      seq <= prevQuote.seq &&
+      point.close === prevQuote.price
+    ) {
+      store.tickTelemetry.duplicate_ticks += 1;
+      store.tickTelemetry.dropped_records += 1;
+      return { accepted: false, reason: "DUPLICATE_TICK" };
+    }
+  }
+
+  store.lastAcceptedQuoteStateByInstrument.set(meta.instrument, {
+    epochMs: exMs,
+    seq,
+    price: point.close,
+  });
+  store.tickTelemetry.accepted_ticks += 1;
+  store.tickTelemetry.last_accepted_at = point.receive_time || new Date().toISOString();
+
+  const policy = store.getStoragePolicy();
   const sourceTag = source === "ANGEL_ONE_SMARTAPI_WEBSOCKET" ? "ws" : "rest";
   let series = store.liveSeries.find((s) => s.instrument === meta.instrument && s.source === source);
   if (!series) {
@@ -888,7 +1074,7 @@ function recordQuoteSample(
     store.liveSeries.push(series);
   }
   series.points.push(point);
-  const maxKeep = meta.asset_class === "OPTIONS" ? 240 : 1200;
+  const maxKeep = meta.asset_class === "OPTIONS" ? 240 : policy.live_series_max_points;
   if (series.points.length > maxKeep) {
     series.points.splice(0, series.points.length - maxKeep);
   }
@@ -896,10 +1082,12 @@ function recordQuoteSample(
   const existingIdx = store.liveLatest.findIndex((x) => x.instrument === meta.instrument);
   const latestEntry = {
     asset_class: meta.asset_class,
+    exchange: meta.exchange || (meta.asset_class === "COMMODITY" ? "MCX" : meta.asset_class === "EQUITY" || meta.asset_class === "SPOT" ? "NSE" : "NFO"),
     instrument: meta.instrument,
     source,
     interval: intervalLabel,
     timestamp: point.timestamp,
+    exchange_time: point.exchange_time || point.timestamp,
     receive_time: point.receive_time || point.timestamp,
     last_price: point.close,
     volume: cumulativeDayVolume ?? point.volume ?? null,
@@ -916,14 +1104,41 @@ function recordQuoteSample(
   }
 
   const nowMs = Date.now();
-  // Persist live ticks across Spot/Futures (every 1s) and Options/Equities (every 5s) into rawEvents + SQLite
-  const rawThrottleMs = meta.asset_class === "SPOT" || meta.asset_class === "FUTURES" ? 1000 : 5000;
+  const rawThrottleMs =
+    meta.asset_class === "SPOT" || meta.asset_class === "FUTURES"
+      ? policy.spot_fut_raw_tick_ms
+      : meta.asset_class === "COMMODITY"
+      ? policy.commodity_raw_tick_ms
+      : meta.asset_class === "OPTIONS"
+      ? policy.options_raw_tick_ms
+      : policy.equity_raw_tick_ms;
   const prevRawMs = lastTickRawSaveMs.get(meta.instrument) || 0;
   if (nowMs - prevRawMs >= rawThrottleMs) {
     lastTickRawSaveMs.set(meta.instrument, nowMs);
     store.rawEvents.push(point);
-    if (store.rawEvents.length > 15000) store.rawEvents.shift();
+    if (store.rawEvents.length > policy.raw_events_memory_cap) store.rawEvents.shift();
     db.insertRawEvents([point]);
+    store.tickTelemetry.sampled_records += 1;
+    store.tickTelemetry.persisted_raw_ticks += 1;
+    if (policy.persist_every_raw_tick_audit) {
+      db.recordRawTickAudit({
+        tick_id: point.event_id || `${meta.instrument}:${exMs}`,
+        exchange: meta.exchange || "UNKNOWN",
+        token: String(point.raw_ref || "").split(":").pop() || "",
+        instrument: meta.instrument,
+        method: point.method || source,
+        quality: String(point.quality || "HEALTHY"),
+        event_time: point.exchange_time || point.timestamp,
+        receive_time: point.receive_time || point.timestamp,
+        exchange_sequence: point.exchange_sequence ?? null,
+        local_sequence: Number(point.local_sequence ?? point.sequence ?? 0),
+        price: point.close,
+        volume: point.volume ?? null,
+        oi: point.oi ?? null,
+      });
+    }
+  } else {
+    store.tickTelemetry.dropped_records += 1;
   }
 
   if (meta.asset_class !== "SPOT" && bids.length && asks.length) {
@@ -943,15 +1158,15 @@ function recordQuoteSample(
     depthItem.snapshots.push(snap);
     if (depthItem.snapshots.length > 180) depthItem.snapshots.shift();
 
-    // Also record in store.depthEvents + SQLite for E05 Depth Engine (throttled per instrument)
     const prevDepthMs = lastDepthSaveMs.get(meta.instrument) || 0;
-    if (meta.asset_class === "FUTURES" || nowMs - prevDepthMs >= 5000) {
+    if (meta.asset_class === "FUTURES" || meta.asset_class === "COMMODITY" || nowMs - prevDepthMs >= policy.depth_save_ms) {
       lastDepthSaveMs.set(meta.instrument, nowMs);
       store.depthEvents.push(snap);
       if (store.depthEvents.length > 1000) store.depthEvents.shift();
       db.insertDepthEvents([snap]);
     }
   }
+  return { accepted: true, reason: null };
 }
 
 async function pollRestQuoteSnapshot(): Promise<number> {
@@ -1727,7 +1942,9 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
       byMode.get(m)!.push({ exchangeType: g.exchangeType, tokens: g.tokens });
     }
     let idx = 1;
+    const subscribedModes: number[] = [];
     for (const [m, grp] of byMode.entries()) {
+      subscribedModes.push(m);
       ws.send(
         JSON.stringify({
           correlationID: `BNFAGENT${String(idx++).padStart(2, "0")}`,
@@ -1740,7 +1957,8 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
     store.streamStatus = {
       state: "CONNECTED",
       updated_at: new Date().toISOString(),
-      mode: 3,
+      modes: subscribedModes.sort((a, b) => a - b),
+      mode: subscribedModes.length === 1 ? subscribedModes[0] : subscribedModes,
       token_groups: store.tokensList.length,
       received: count,
       last_tick: store.streamStatus.last_tick || null,
@@ -1769,95 +1987,169 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
 
   ws.on("message", (data, isBinary) => {
     if (!isBinary || !Buffer.isBuffer(data)) return;
+    const nowIso = new Date().toISOString();
+    store.tickTelemetry.received_packets += 1;
+    store.tickTelemetry.last_packet_at = nowIso;
     try {
       const tick = decodePacket(data);
-      const nowIso = new Date().toISOString();
+      store.tickTelemetry.decoded_packets += 1;
       const exch = EXCH_NAME[Number(tick.exchange_type)] || "";
       const key = `${exch}:${tick.symbol_token}`;
       const meta = store.instrumentMap[key];
+      const actualMode = Number(tick.subscription_mode || subscriptionModeByKey.get(key) || 3);
       count += 1;
       store.streamStatus = {
         state: "CONNECTED",
         updated_at: nowIso,
-        mode: 3,
+        mode: actualMode,
+        modes: Array.from(new Set(store.tokensList.map((g) => g.mode || 3))).sort((a, b) => a - b),
         token_groups: store.tokensList.length,
         received: count,
         last_tick: nowIso,
       };
-      if (meta && typeof tick.last_price === "number" && tick.last_price > 0) {
-        const isSpot = meta.asset_class === "SPOT";
-        const buys = Array.isArray(tick.best_five_buy)
-          ? (tick.best_five_buy as DepthLevel[]).filter((b) => b.price > 0)
-          : [];
-        const sells = Array.isArray(tick.best_five_sell)
-          ? (tick.best_five_sell as DepthLevel[]).filter((a) => a.price > 0)
-          : [];
-        const cumVol =
-          !isSpot && typeof tick.volume_trade_for_day === "number" && Number.isFinite(tick.volume_trade_for_day)
-            ? tick.volume_trade_for_day
-            : null;
-        let deltaVol: number | null = null;
-        if (cumVol !== null) {
-          const prev = prevCumVolByInstrument.get(meta.instrument);
-          deltaVol = prev !== undefined ? Math.max(0, cumVol - prev) : 0;
-          prevCumVolByInstrument.set(meta.instrument, cumVol);
-        }
-        const exMs = Number(tick.exchange_timestamp_ms);
-        const nowEpoch = Date.now();
-        const normalizedExMs =
-          Number.isFinite(exMs) && Math.abs(nowEpoch - exMs) < 120_000
-            ? exMs
-            : Number.isFinite(exMs) && Math.abs(nowEpoch - (exMs - 19_800_000)) < 120_000
-            ? exMs - 19_800_000
-            : nowEpoch;
-        const tickTimestamp = new Date(normalizedExMs).toISOString();
-        feedSequenceCounter += 1;
-        const seqNum =
-          typeof tick.sequence_number === "number" && Number.isFinite(tick.sequence_number)
-            ? tick.sequence_number
-            : feedSequenceCounter;
-        const point: RawRow = {
-          event_id: `ws:${exch}:${tick.symbol_token}:${normalizedExMs}:${seqNum}`,
-          timestamp: tickTimestamp,
-          receive_time: nowIso,
-          raw_ref: `smartapi:ws:${exch}:${tick.symbol_token}`,
-          sequence: seqNum,
-          timezone: "Asia/Kolkata",
-          method: "WS_MODE_3",
-          quality: "HEALTHY",
-          schema_version: "1.0.0",
-          instrument: meta.instrument,
-          asset_class: meta.asset_class,
-          underlying: meta.underlying,
-          expiry: meta.expiry ?? null,
-          strike: meta.strike ?? null,
-          option_type: meta.option_type ?? null,
-          open: tick.last_price,
-          high: tick.last_price,
-          low: tick.last_price,
-          close: tick.last_price,
-          volume: !isSpot ? deltaVol : null,
-          oi: !isSpot && typeof tick.open_interest === "number" && tick.open_interest > 0 ? tick.open_interest : null,
-          bid: !isSpot && buys[0] ? buys[0].price : null,
-          bid_size: !isSpot && buys[0] ? buys[0].quantity : null,
-          ask: !isSpot && sells[0] ? sells[0].price : null,
-          ask_size: !isSpot && sells[0] ? sells[0].quantity : null,
-          trade_price: !isSpot ? tick.last_price : null,
-          trade_size:
-            !isSpot && typeof tick.last_traded_quantity === "number" && tick.last_traded_quantity > 0
-              ? tick.last_traded_quantity
-              : null,
-        };
-        recordQuoteSample(
-          meta,
-          "ANGEL_ONE_SMARTAPI_WEBSOCKET",
-          "Tick-by-tick stream",
-          point,
-          isSpot ? [] : buys,
-          isSpot ? [] : sells,
-          !isSpot ? cumVol : null
-        );
+      if (!meta) {
+        store.tickTelemetry.rejected_ticks += 1;
+        store.tickTelemetry.dropped_records += 1;
+        store.recordTickRejection({
+          rejection_id: `REJ_UNREC_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          timestamp: nowIso,
+          received_at: nowIso,
+          exchange: exch || "UNKNOWN",
+          symbol_token: String(tick.symbol_token || ""),
+          token: String(tick.symbol_token || ""),
+          instrument: null,
+          reason: `UNRECOGNIZED_INSTRUMENT_KEY:${key}`,
+          classification: "UNRECOGNIZED",
+          exchange_timestamp_raw: Number(tick.exchange_timestamp_ms) || null,
+          raw_price: typeof tick.last_price === "number" ? tick.last_price : null,
+          raw_exchange_ts: Number(tick.exchange_timestamp_ms) || null,
+          quality_state: "UNKNOWN",
+          local_sequence: feedSequenceCounter,
+        });
+        return;
       }
+      store.tickTelemetry.recognized_instrument_packets += 1;
+      if (typeof tick.last_price !== "number" || !Number.isFinite(tick.last_price) || tick.last_price <= 0) {
+        store.tickTelemetry.rejected_ticks += 1;
+        store.tickTelemetry.dropped_records += 1;
+        store.recordTickRejection({
+          rejection_id: `REJ_PRICE_${meta.instrument}_${Date.now()}`,
+          timestamp: nowIso,
+          received_at: nowIso,
+          exchange: exch || "UNKNOWN",
+          symbol_token: String(tick.symbol_token || ""),
+          token: String(tick.symbol_token || ""),
+          instrument: meta.instrument,
+          reason: `INVALID_LAST_PRICE:${String(tick.last_price)}`,
+          classification: "INVALID",
+          exchange_timestamp_raw: Number(tick.exchange_timestamp_ms) || null,
+          raw_price: Number(tick.last_price) || null,
+          raw_exchange_ts: Number(tick.exchange_timestamp_ms) || null,
+          quality_state: "INVALID",
+          local_sequence: feedSequenceCounter,
+        });
+        return;
+      }
+      store.tickTelemetry.valid_price_ticks += 1;
+
+      const exMsRaw = Number(tick.exchange_timestamp_ms);
+      const nowEpoch = Date.now();
+      const maxSkewMs = Math.max(60_000, (loadConfig().max_timestamp_skew_seconds || 60) * 1000);
+      const tsCheck = validateExchangeTimestampIntegrity(exMsRaw, nowEpoch, maxSkewMs);
+      if (!tsCheck.valid || tsCheck.normalizedExMs == null) {
+        store.tickTelemetry.rejected_ticks += 1;
+        store.tickTelemetry.dropped_records += 1;
+        store.recordTickRejection({
+          rejection_id: `REJ_TS_${meta.instrument}_${Date.now()}`,
+          timestamp: nowIso,
+          received_at: nowIso,
+          exchange: exch || "UNKNOWN",
+          symbol_token: String(tick.symbol_token || ""),
+          token: String(tick.symbol_token || ""),
+          instrument: meta.instrument,
+          reason: tsCheck.reason || "INVALID_EXCHANGE_TIMESTAMP",
+          classification: "INVALID",
+          exchange_timestamp_raw: Number.isFinite(exMsRaw) ? exMsRaw : null,
+          raw_price: tick.last_price,
+          raw_exchange_ts: Number.isFinite(exMsRaw) ? exMsRaw : null,
+          quality_state: "INVALID",
+          local_sequence: feedSequenceCounter,
+        });
+        return;
+      }
+
+      const normalizedExMs = tsCheck.normalizedExMs;
+      const isSpot = meta.asset_class === "SPOT";
+      const buys = Array.isArray(tick.best_five_buy)
+        ? (tick.best_five_buy as DepthLevel[]).filter((b) => b.price > 0)
+        : [];
+      const sells = Array.isArray(tick.best_five_sell)
+        ? (tick.best_five_sell as DepthLevel[]).filter((a) => a.price > 0)
+        : [];
+      const cumVol =
+        !isSpot && typeof tick.volume_trade_for_day === "number" && Number.isFinite(tick.volume_trade_for_day)
+          ? tick.volume_trade_for_day
+          : null;
+      let deltaVol: number | null = null;
+      if (cumVol !== null) {
+        const prev = prevCumVolByInstrument.get(meta.instrument);
+        deltaVol = prev !== undefined ? Math.max(0, cumVol - prev) : 0;
+        prevCumVolByInstrument.set(meta.instrument, cumVol);
+      }
+      const tickTimestamp = new Date(normalizedExMs).toISOString();
+      feedSequenceCounter += 1;
+      const exSeq =
+        typeof tick.sequence_number === "number" && Number.isFinite(tick.sequence_number)
+          ? tick.sequence_number
+          : null;
+      const point: RawRow = {
+        event_id: `ws:${exch}:${tick.symbol_token}:${normalizedExMs}:${exSeq ?? feedSequenceCounter}`,
+        timestamp: tickTimestamp,
+        exchange_time: tickTimestamp,
+        receive_time: nowIso,
+        detection_time: nowIso,
+        recording_time: nowIso,
+        confirmation_time: nowIso,
+        raw_ref: `smartapi:ws:${exch}:${tick.symbol_token}`,
+        sequence: exSeq ?? feedSequenceCounter,
+        exchange_sequence: exSeq,
+        local_sequence: feedSequenceCounter,
+        timezone: "Asia/Kolkata",
+        method: `WS_MODE_${actualMode}`,
+        quality: "HEALTHY",
+        schema_version: "1.1.0",
+        exchange: exch || meta.exchange,
+        instrument: meta.instrument,
+        asset_class: meta.asset_class,
+        underlying: meta.underlying,
+        expiry: meta.expiry ?? null,
+        strike: meta.strike ?? null,
+        option_type: meta.option_type ?? null,
+        open: tick.last_price,
+        high: tick.last_price,
+        low: tick.last_price,
+        close: tick.last_price,
+        volume: !isSpot ? deltaVol : null,
+        oi: !isSpot && typeof tick.open_interest === "number" && tick.open_interest > 0 ? tick.open_interest : null,
+        bid: !isSpot && buys[0] ? buys[0].price : null,
+        bid_size: !isSpot && buys[0] ? buys[0].quantity : null,
+        ask: !isSpot && sells[0] ? sells[0].price : null,
+        ask_size: !isSpot && sells[0] ? sells[0].quantity : null,
+        trade_price: !isSpot ? tick.last_price : null,
+        trade_size:
+          !isSpot && typeof tick.last_traded_quantity === "number" && tick.last_traded_quantity > 0
+            ? tick.last_traded_quantity
+            : null,
+      };
+      recordQuoteSample(
+        meta,
+        "ANGEL_ONE_SMARTAPI_WEBSOCKET",
+        `WS Mode ${actualMode} stream`,
+        point,
+        isSpot ? [] : buys,
+        isSpot ? [] : sells,
+        !isSpot ? cumVol : null
+      );
       store.liveStatus = {
         state: "LIVE_ANALYSING",
         updated_at: nowIso,
@@ -1867,8 +2159,25 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
         trade_alert_status: store.liveStatus.trade_alert_status || "NO_VALID_SETUP",
         options_alert_status: store.liveStatus.options_alert_status || "MONITORING_CE_PE_GREEKS",
       };
-    } catch {
-      // skip malformed packet
+    } catch (err) {
+      store.tickTelemetry.rejected_ticks += 1;
+      store.tickTelemetry.dropped_records += 1;
+      store.recordTickRejection({
+        rejection_id: `REJ_DEC_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: nowIso,
+        received_at: nowIso,
+        exchange: "UNKNOWN",
+        symbol_token: "",
+        token: null,
+        instrument: null,
+        reason: `DECODE_ERROR:${safeError(err).slice(0, 120)}`,
+        classification: "INVALID",
+        exchange_timestamp_raw: null,
+        raw_price: null,
+        raw_exchange_ts: null,
+        quality_state: "INVALID",
+        local_sequence: feedSequenceCounter,
+      });
     }
   });
 
@@ -2794,7 +3103,110 @@ export function startConnectionWorker(
   return { state: "PREPARING", message: "Setup started; follow progress in the dashboard." };
 }
 
-export type HistorySyncScope = "ALL" | "SPOT" | "FUTURES" | "OPTIONS" | "STOCKS";
+async function syncMcxHistoryInternal(): Promise<number> {
+  const hasAnyMcx = Object.values(store.instrumentMap).some((m) => m.asset_class === "COMMODITY");
+  if (!hasAnyMcx) {
+    const master = await getInstrumentMaster();
+    const { mcxEntries, contracts } = resolveMcxContractsFromMaster(master, store.mcxContracts);
+    if (contracts.length) {
+      store.mcxContracts = contracts;
+      db.saveMcxContracts(contracts);
+    }
+    store.instrumentMap = { ...store.instrumentMap, ...mcxEntries };
+    try {
+      fs.mkdirSync(path.join(ROOT, "config"), { recursive: true });
+      fs.writeFileSync(path.join(ROOT, "config/smartapi_instruments.json"), JSON.stringify(store.instrumentMap, null, 2));
+    } catch {
+      // ignore disk cache error
+    }
+  }
+
+  const now = new Date();
+  const toDate = formatIstQueryDate(now);
+  const from5m = formatIstQueryDate(new Date(now.getTime() - 10 * 86400 * 1000));
+  const from1d = formatIstQueryDate(new Date(now.getTime() - 120 * 86400 * 1000));
+  let syncedContracts = 0;
+
+  const mcxEntries = Object.entries(store.instrumentMap).filter(([, m]) => m.asset_class === "COMMODITY");
+  for (const [key, meta] of mcxEntries) {
+    const [exchange, token] = key.split(":", 2);
+    if (!exchange || !token) continue;
+    store.historyStatus = {
+      state: "FETCHING",
+      message: `Syncing MCX commodity history (${meta.instrument}).`,
+      stage: "mcx_history",
+      instrument: meta.instrument,
+      interval: "FIVE_MINUTE",
+      updated_at: new Date().toISOString(),
+    };
+    try {
+      const f5 = await fetchHistoricalWithRetry(exchange, token, "FIVE_MINUTE", from5m, toDate);
+      if (f5.candles.length) {
+        const rows5: RawRow[] = f5.candles
+          .map((c, idx) => ({
+            ...c,
+            event_id: `hist:${exchange}:${token}:5m:${c.timestamp}`,
+            raw_ref: `smartapi:hist:${exchange}:${token}:FIVE_MINUTE`,
+            sequence: idx + 1,
+            timezone: "Asia/Kolkata",
+            method: "BROKER_HISTORICAL_CANDLE",
+            quality: "HEALTHY" as const,
+            schema_version: "1.0.0",
+            exchange: "MCX",
+            instrument: meta.instrument,
+            asset_class: "COMMODITY" as const,
+            underlying: meta.underlying,
+            expiry: meta.expiry ?? null,
+            source: "ANGEL_ONE_HISTORICAL_MCX",
+            evidence: "BROKER_HISTORICAL_CANDLE",
+          }))
+          .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+        db.saveHistoryCandles(meta.instrument, "FIVE_MINUTE", "ANGEL_ONE_HISTORICAL_MCX", f5.received_at, rows5);
+        store.setMtfHistory(meta.instrument, "5m", rows5);
+        store.setMtfHistory(meta.instrument, "15m", resampleBars(rows5, 15));
+        store.setMtfHistory(meta.instrument, "30m", resampleBars(rows5, 30));
+        store.setMtfHistory(meta.instrument, "1h", resampleBars(rows5, 60));
+        store.setMtfHistory(meta.instrument, "4h", resampleBars(rows5, 240));
+        syncedContracts++;
+      }
+    } catch (err) {
+      console.warn(`[smartapi] ${meta.instrument} 5m MCX history skipped:`, safeError(err));
+    }
+
+    try {
+      const f1d = await fetchHistoricalWithRetry(exchange, token, "ONE_DAY", from1d, toDate);
+      if (f1d.candles.length) {
+        const rows1d: RawRow[] = f1d.candles
+          .map((c, idx) => ({
+            ...c,
+            event_id: `hist:${exchange}:${token}:1d:${c.timestamp}`,
+            raw_ref: `smartapi:hist:${exchange}:${token}:ONE_DAY`,
+            sequence: idx + 1,
+            timezone: "Asia/Kolkata",
+            method: "BROKER_HISTORICAL_CANDLE",
+            quality: "HEALTHY" as const,
+            schema_version: "1.0.0",
+            exchange: "MCX",
+            instrument: meta.instrument,
+            asset_class: "COMMODITY" as const,
+            underlying: meta.underlying,
+            expiry: meta.expiry ?? null,
+            source: "ANGEL_ONE_HISTORICAL_MCX",
+            evidence: "BROKER_HISTORICAL_CANDLE",
+          }))
+          .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+        db.saveHistoryCandles(meta.instrument, "ONE_DAY", "ANGEL_ONE_HISTORICAL_MCX", f1d.received_at, rows1d);
+        store.setMtfHistory(meta.instrument, "1D", rows1d);
+        store.setMtfHistory(meta.instrument, "1W", resampleBars(rows1d, 7 * 24 * 60));
+      }
+    } catch (err) {
+      console.warn(`[smartapi] ${meta.instrument} 1D MCX history skipped:`, safeError(err));
+    }
+  }
+  return syncedContracts;
+}
+
+export type HistorySyncScope = "ALL" | "SPOT" | "FUTURES" | "OPTIONS" | "STOCKS" | "MCX";
 
 export function startHistorySyncWorker(scope: HistorySyncScope = "ALL") {
   if (store.historyWorkerInFlight) {
@@ -2826,13 +3238,14 @@ export function startHistorySyncWorker(scope: HistorySyncScope = "ALL") {
       const hasFnoMap = Object.values(store.instrumentMap).some(
         (m) => m.asset_class === "FUTURES" || m.asset_class === "OPTIONS"
       );
-      if (!hasFnoMap && scope !== "STOCKS") {
+      if (!hasFnoMap && scope !== "STOCKS" && scope !== "MCX") {
         stage = "instrument_setup";
         await setupInstrumentsFromMaster(null, 7);
       }
       stage = "historical_candles";
       let optsCount = 0;
       let stocksCount = 0;
+      let mcxCount = 0;
       if (scope === "ALL" || scope === "SPOT") {
         await syncSpotHistoryInternal();
       }
@@ -2845,6 +3258,9 @@ export function startHistorySyncWorker(scope: HistorySyncScope = "ALL") {
       if (scope === "ALL" || scope === "STOCKS") {
         stocksCount = await syncStocksHistoryInternal();
       }
+      if (scope === "ALL" || scope === "MCX") {
+        mcxCount = await syncMcxHistoryInternal();
+      }
       const prevCandles = store.historyPayload?.candles?.length || 0;
       const latest = store.historyPayload?.candles[prevCandles - 1]?.timestamp || new Date().toISOString();
       store.syncScenariosFromHistoryAndLive("BANKNIFTY", "5m", true);
@@ -2852,7 +3268,7 @@ export function startHistorySyncWorker(scope: HistorySyncScope = "ALL") {
       store.runComprehensiveScenarioSuite(true);
       store.historyStatus = {
         state: "READY",
-        message: `Synced historical scope ${scope}${optsCount ? ` · ${optsCount} options` : ""}${stocksCount ? ` · ${stocksCount} stocks` : ""}.`,
+        message: `Synced historical scope ${scope}${optsCount ? ` · ${optsCount} options` : ""}${stocksCount ? ` · ${stocksCount} stocks` : ""}${mcxCount ? ` · ${mcxCount} MCX` : ""}.`,
         stage: "complete",
         candle_count: prevCandles,
         latest_candle: latest,
@@ -2881,4 +3297,8 @@ export function startHistorySyncWorker(scope: HistorySyncScope = "ALL") {
 
 export function startStockSyncWorker() {
   return startHistorySyncWorker("STOCKS");
+}
+
+export function startMcxSyncWorker() {
+  return startHistorySyncWorker("MCX");
 }
