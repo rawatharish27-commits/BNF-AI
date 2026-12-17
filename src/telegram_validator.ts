@@ -148,8 +148,7 @@ export function validateTelegramAlertPayload(
   const isBullish = rawVerdict === "BUY" || dir === "BULLISH";
   if (isBearish) {
     if (
-      (/\bBULLISH[\s_]+CHOCH\b|\bBULLISH[\s_]+BOS\b|\bBULLISH[\s_]+DISPLACEMENT\b/i.test(text)) &&
-      !/(CONFLICT|OPPOSED BY|WARNING|BLOCKED)/i.test(text)
+      /\bBULLISH[\s_]+CHOCH\b|\bBULLISH[\s_]+BOS\b|\bBULLISH[\s_]+DISPLACEMENT\b/i.test(text)
     ) {
       blocked.push(
         "DIRECTIONAL_CONTRADICTION_BEARISH_VS_BULLISH_STRUCTURE: Bearish/SELL alert references BULLISH CHoCH/BOS in primary rationale"
@@ -158,8 +157,7 @@ export function validateTelegramAlertPayload(
   }
   if (isBullish) {
     if (
-      (/\bBEARISH[\s_]+CHOCH\b|\bBEARISH[\s_]+BOS\b|\bBEARISH[\s_]+5M[\s_]+EXPANSION\b|\bBEARISH[\s_]+EXPANSION\b|\bBEARISH[\s_]+EXPANSION[\s_]+5M\b/i.test(text)) &&
-      !/(CONFLICT|OPPOSED BY|WARNING|BLOCKED)/i.test(text)
+      /\bBEARISH[\s_]+CHOCH\b|\bBEARISH[\s_]+BOS\b|\bBEARISH[\s_]+5M[\s_]+EXPANSION\b|\bBEARISH[\s_]+EXPANSION\b|\bBEARISH[\s_]+EXPANSION[\s_]+5M\b/i.test(text)
     ) {
       blocked.push(
         "DIRECTIONAL_CONTRADICTION_BULLISH_VS_BEARISH_EVIDENCE: Bullish/BUY alert references Bearish expansion/CHoCH/BOS in primary rationale"

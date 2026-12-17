@@ -1,45 +1,57 @@
-# BNF-AI Acceptance Gates (G0–G12) & Phase 19 Delivery Coverage Report
+# BNF-AI Acceptance Gates (G0–G15) & Phase 18 Delivery Coverage Report
 
 Generated: 2026-12-17  
-Platform Version: `2.8.0` (Node.js v22+, TypeScript, Express 5, SQLite WAL)  
-Execution Posture: **Read-Only Market Research, Deterministic Replay & Paper Simulation Only (Zero Broker Order Execution)**
+Platform Version: `2.8.2` (Node.js v22+, TypeScript, Express 5, SQLite WAL + Cloud Firestore)  
+Execution Posture: **Read-Only Market Research, Deterministic Replay & Paper Simulation Only (`order_execution: false`)**
 
 ---
 
-## 1. Release Acceptance Gates (G0–G12)
+## 1. Release Acceptance Gates (G0–G15 — Spec Part 17 Aligned)
 
-| Gate | Requirement | Verification Evidence & Files | Status |
-|---|---|---|---|
-| **G0 Baseline** | Original files, config examples & SQLite backups recoverable | `data/backups/*.sqlite.manifest.json`, `docs/BASELINE_AUDIT.md`, additive migrations preserving existing records | **PASS** |
-| **G1 Data integrity** | Instrument/timestamp/freshness isolation validated | `src/reconciliation.ts`, `src/engines_core.ts`, `tests/master_spec_regression.test.ts`, `tests/phase1_reconciliation.test.ts` | **PASS** |
-| **G2 Price correctness** | Spot/Futures reconciliation separates prices & enforces skew/expiry `UNKNOWN` | `GET /reconciliation`, `reconcileUnderlyingPrices`, `buildDailyVsIntradayContext`, `tests/phase1_reconciliation.test.ts` | **PASS** |
-| **G3 Tick reliability** | Valid/accepted/persisted/rejected/OOO counters reconcile & storage policy configurable | `GET /ticks/telemetry`, `GET /ticks/rejections`, `POST /storage-policy`, `tests/phase2_tick_integrity.test.ts` | **PASS** |
-| **G4 NIFTY 500** | 500-member universe, breadth, sector weights & 950-token subscription coverage complete | `src/universe_master.ts`, `GET /universe/nifty500*`, `POST /universe/nifty500/import`, `tests/phase3_nifty500.test.ts` | **PASS** |
-| **G5 MCX** | Supported contract registry, IST session phases & isolated analytics complete | `src/mcx_commodities.ts`, `GET /commodities*`, `POST /commodities/sync`, `tests/phase4_mcx_commodities.test.ts` | **PASS** |
-| **G6 Engines** | All 37 engines (`E00–E26` + `E27–E36`) emit 9-field telemetry & execution/failure counts | `GET /engines`, `buildEngineReport()`, `multi_asset_coverage`, `tests/master_spec_regression.test.ts` | **PASS** |
-| **G7 Adaptive decision** | `S01–S15` independence, P1–P6 provenance, 3-of-5 policy, no global conflict lock | `src/decision_engine.ts`, `src/evidence_policy.ts`, `tests/adaptive_engine.test.ts`, `tests/decision_governance.test.ts` | **PASS** |
-| **G8 Telegram** | Pre-send validator blocks RELIANCE/INDUSINDBK contradictions, 0-lot, `SYSTEM_HEALTH` leakage & identity duplicates | `src/telegram_validator.ts`, `tests/phase7_8_telegram_paper.test.ts`, `tests/phase_f_alerts.test.ts` | **PASS** |
-| **G9 Paper** | Separates signal/reference/fill prices, exit taxonomy & INR/points P&L | `src/paper_sim.ts`, `tests/phase7_8_telegram_paper.test.ts`, `tests/phase_g_replay_sim.test.ts` | **PASS** |
-| **G10 Replay** | Deterministic SHA-256 causal replay, no-lookahead audit & cohort-isolated calibration | `src/replay_harness.ts`, `src/scenario_engine.ts`, `tests/phase_f_replay.test.ts`, `tests/phase_e_calibration.test.ts` | **PASS** |
-| **G11 Dashboard** | 18 sections + Chart Workbench aligned with API, `safeStatus()` prevents `undefined -> PASS`, zero execution buttons | `src/dashboard.html`, `tests/phase13_15_db_api_ops.test.ts`, `tests/blueprint.test.ts` | **PASS** |
-| **G12 Deployment** | Node >=22 check, lockfile, `.env` secret preservation, 5MB log rotation, SQLite backup/restore & 4 GB RAM target check | `scripts/bnf-ops.mjs`, `deployment/termux/*`, `deployment/windows/*`, `package-lock.json`, `tests/phase13_15_db_api_ops.test.ts` | **PASS** |
+| Gate | Requirement | Test Command | Test Input | Expected Result | Actual Result | Status | Failure Log | Corrected Files | Remaining Limitations |
+|---|---|---|---|---|---|---|---|---|---|
+| **G0** | Baseline & backup verified | `node scripts/bnf-ops.mjs verify-backup` / `npm test` | Existing repo, `data/backups/*.manifest.json`, `docs/IMPLEMENTATION_BASELINE.md` | Backup manifests intact; baseline inventory & matrix present | All manifests verified; baseline + matrix audited | **PASS** | None | `docs/IMPLEMENTATION_BASELINE.md`, `docs/FEATURE_IMPLEMENTATION_MATRIX.md` | None |
+| **G1** | Instrument & tick integrity | `npx tsx --test tests/phase2_tick_integrity.test.ts tests/master_spec_fixes.test.ts` | Cross-instrument ticks, bad exchange/token/price/ts, OOO & WS lifecycle transitions | Per-instrument freshness isolation; 13-state WS machine rejects invalid jumps & REST promotion | All subtests pass cleanly | **PASS** | None | `src/smartapi.ts`, `src/store.ts`, `src/data_contract.ts` | Live SmartAPI ticks require broker credentials (`NOT_CONFIGURED`) |
+| **G2** | Spot/Futures reconciliation | `npx tsx --test tests/phase1_reconciliation.test.ts tests/master_spec_fixes.test.ts` | Live fresh, stale, skewed, missing Spot/Futures, daily vs intraday conflict fixtures | Separates `LIVE_BASIS` / `HISTORICAL_BASIS` / `STALE_BASIS` / `INVALID_BASIS` / `UNKNOWN_BASIS` & Spot/Futures direction | All subtests pass cleanly | **PASS** | None | `src/reconciliation.ts`, `src/db.ts`, `src/store.ts` | None |
+| **G3** | 37-engine execution ledger | `npx tsx --test tests/blueprint.test.ts tests/master_spec_fixes.test.ts` | `E00–E36` registry & `engine_execution_ledger` SQLite write/reload | 37 engines registered; invocation provenance (`invocation_id`, `instrument_id`, `asset_class`, `timeframe`, `start_time`/`end_time`, versions) persisted | 37 engines & full provenance reloaded from SQLite | **PASS** | None | `src/engines_core.ts`, `src/db.ts`, `src/store.ts`, `src/types.ts` | `E05` retail L3 depth marked `NOT_IMPLEMENTED` |
+| **G4** | Adaptive 3-of-5 governance | `npx tsx --test tests/adaptive_engine.test.ts tests/decision_governance.test.ts tests/master_spec_fixes.test.ts` | `P1–P6` modules with `UNKNOWN` vs `NOT_SUPPORTED` groups & conflicting setups | `UNKNOWN` never lowers `effective_threshold=3`; only `NOT_SUPPORTED` excluded; conflicts preserved | All governance & policy subtests pass | **PASS** | None | `src/evidence_policy.ts`, `src/evidence_modules.ts`, `src/decision_governance.ts`, `src/decision_engine.ts` | None |
+| **G5** | NIFTY 500 complete universe | `npx tsx --test tests/phase3_nifty500.test.ts tests/master_spec_fixes.test.ts` | 500 constituents, official/proxy weights, queued batch evaluator (`POST /universe/nifty500/evaluate-batch`) | All 500 members persisted; queued batch sweeps >10 stocks; strategy suite runs multi-equity | Queued batch evaluates cursor batches up to 500; multi-equity verified | **PASS** | None | `src/universe_master.ts`, `src/store.ts`, `server.ts`, `src/db.ts` | Official NSE weights default to `PROXY` until operator imports official NSE JSON |
+| **G6** | MCX supported-contract integration | `npx tsx --test tests/phase4_mcx_commodities.test.ts` | 14+ MCX contracts, IST session phases, True Range ATR & session close checks | Contract multipliers, IST sessions & commodity research analytics isolated cleanly | All MCX contract & session subtests pass | **PASS** | None | `src/mcx_commodities.ts`, `src/db.ts`, `src/store.ts` | Live MCX feed requires SmartAPI credentials |
+| **G7** | Futures/Options/order-flow validation | `npx tsx --test tests/phase_c_options.test.ts tests/phase_c_regressions.test.ts` | Options chain, missing Greeks (`Rho`), OI/PCR & order-flow proxy tagging | Missing Greeks remain `UNKNOWN`; order-flow labeled `PROXY`/`DERIVED`; `causal_claim: false` | All options & flow subtests pass | **PASS** | None | `src/store.ts`, `src/smartapi.ts`, `src/engines_core.ts` | Exchange L3 orderbook unavailable (`NOT_IMPLEMENTED`) |
+| **G8** | Screenshot regressions | `npx tsx --test tests/master_spec_regression.test.ts tests/phase7_8_telegram_paper.test.ts` | 11 Dec, 3 Dec, 1 Dec, 26 Nov chronological structure & FVG/OB fixtures | Chronological HH/HL/LH/LL, BOS, CHoCH & sweep vs reversal transitions preserved | All 4 historical screenshot fixtures pass | **PASS** | None | `src/scenario_engine.ts`, `src/engines_core.ts` | Screenshot pixel-exact OHLC unavailable without archive candles |
+| **G9** | Telegram regressions | `npx tsx --test tests/phase7_8_telegram_paper.test.ts tests/phase_f_alerts.test.ts tests/master_spec_fixes.test.ts` | Contradictory directional alert with `WARNING`/`CONFLICT`, 0-qty options, `SYSTEM_HEALTH`, dedupe | Validator blocks contradictions even with warning text; persists `telegram_regression_ledger` | All validator & dedupe subtests pass | **PASS** | None | `src/telegram_validator.ts`, `src/smartapi.ts`, `src/db.ts` | Live Telegram dispatch inactive without bot token/chat ID |
+| **G10** | Paper simulation validation | `npx tsx --test tests/phase7_8_telegram_paper.test.ts tests/phase_g_replay_sim.test.ts` | Chronological bars, SL/Target collision, blocked decisions, signal vs fill price separation | `TARGET_HIT` / `INITIAL_SL_HIT` / `TRAILING_SL_HIT` / `GAP_EXIT` / `TIMEOUT`; SL-first collisions | All paper simulation subtests pass | **PASS** | None | `src/paper_sim.ts`, `src/threshold_profiles.ts` | `< min_sample` cohort stays `UNKNOWN` (not `CALIBRATED`) |
+| **G11** | Replay / no-lookahead validation | `npx tsx --test tests/phase_f_replay.test.ts tests/phase_e_calibration.test.ts tests/phase_g_replay_sim.test.ts` | Multi-timeframe bars, HTF as-of boundary, dual-pass determinism | Matching SHA-256 hashes; zero future candle leakage; synthetic benchmarks isolated from OOS calibration | All replay & OOS calibration subtests pass | **PASS** | None | `src/replay_harness.ts`, `src/scenario_engine.ts`, `src/store.ts` | None |
+| **G12** | Dashboard / API consistency | `npx tsx --test tests/phase13_15_db_api_ops.test.ts tests/master_spec_fixes.test.ts` + HTTP smoke | `GET /`, `/health`, `/stream`, `/db/ledgers`, `/universe/nifty500/batch-status` | All 18 tabs present; `ws_lifecycle_state`, `feed_entitlements`, 8 ledgers & batch button wired; `safeStatus()` guards `undefined` | HTML & live HTTP 200 smoke checks verified | **PASS** | None | `src/dashboard.html`, `server.ts` | None |
+| **G13** | Database persistence & restore | `npx tsx --test tests/phase13_15_db_api_ops.test.ts tests/master_spec_fixes.test.ts` | All 27+ SQLite tables including 8 ledger tables, `integrity_check`, backup/restore | Additive migrations apply; all 8 ledgers persist & hydrate on startup | All counts > 0 & roundtrips pass | **PASS** | None | `src/db.ts`, `src/store.ts` | None |
+| **G14** | Security validation | `npx eslint firestore.rules && npx tsx --test firestore.rules.test.ts` + `server.ts` bind check | `HOST=True`, `BNF_LOOPBACK_ONLY=1`, `BNF_HOST=127.0.0.1`, secret redaction & `0600` perms | Boolean `HOST=True` safely ignored (`0.0.0.0`); `BNF_LOOPBACK_ONLY=1` enforces `127.0.0.1`; Firestore rules linted | Server boots cleanly even with `HOST=True`; ESLint rules pass | **PASS** | Earlier container `HOST=True` caused `ENOTFOUND`; fixed via `resolveBindHost()` | `server.ts`, `src/logger.ts`, `.env.example`, `firestore.rules` | Cloud proxy containers must allow container bind unless loopback mode requested |
+| **G15** | Termux / Windows deployment | `npm run lint && npm run build && npm test` + `node scripts/bnf-ops.mjs verify` | `deployment/termux/*`, `deployment/windows/*`, `ONE-CLICK.sh`, `START-BNF-AI.bat`, `scripts/bnf-ops.mjs` | Zero TS errors; clean compilation; 109/109 tests pass; `.env` preserved; log rotation active | Build, lint & full test suite pass | **PASS** | None | `scripts/bnf-ops.mjs`, `deployment/termux/*`, `deployment/windows/*` | Hardware timing on external Android/Windows devices verified at script/Node-contract level |
 
 ---
 
-## 2. Phase 19 Required Delivery Package Map (Items 1–16)
-1. **Updated source code**: `server.ts`, `src/*.ts`, `src/dashboard.html`, `scripts/bnf-ops.mjs`.
-2. **Additive database migrations**: `src/db.ts` (`schema_migrations`: `2026-12-17-001-universe-mcx`, `2026-12-17-002-raw-timestamps`, plus 13 tables). Verify via `GET /db/migrations`.
-3. **Updated configuration examples**: `config/nifty500_universe.example.json`, `config/mcx_contracts.example.json`, `config/research.smartapi.example.json`, `.env.example`, `config/research.json`.
+## 2. Final Deliverables Map (Spec Part 18 — Items 1–24)
+
+1. **Corrected source code**: `server.ts`, `src/*.ts`, `src/dashboard.html`, `scripts/bnf-ops.mjs`.
+2. **Additive database migrations**: `src/db.ts` (`2026-12-17-001` through `2026-12-17-003`), `GET /db/migrations`.
+3. **Updated configuration**: `.env.example`, `config/research.json`, `config/nifty500_universe.example.json`, `config/mcx_contracts.example.json`, `config/research.smartapi.example.json`.
 4. **Updated data dictionary**: `docs/DATA_DICTIONARY.md`.
-5. **Engine dependency & readiness matrix**: `docs/ENGINE_MATRIX.md` & `GET /engines`.
-6. **NIFTY 500 universe & coverage report**: `GET /universe/nifty500`, `GET /universe/nifty500/breadth`, `GET /universe/nifty500/coverage`.
-7. **MCX instrument & coverage report**: `GET /commodities`, `GET /commodities/coverage`, `GET /commodities/:symbol/analytics`.
-8. **Tick-data integrity report**: `GET /ticks/telemetry`, `GET /ticks/rejections`, `GET /storage-policy`.
-9. **Spot/Futures reconciliation report**: `GET /reconciliation`.
-10. **Telegram regression report**: Covered by `tests/phase7_8_telegram_paper.test.ts` + `telegram_regression_ledger`.
-11. **Screenshot regression report**: Dec 11 / Dec 3 / Dec 1 / Nov 26 fixtures in `tests/phase7_8_telegram_paper.test.ts`.
-12. **Replay / no-lookahead report**: `node scripts/bnf-ops.mjs replay` and `GET /scenarios/replay`.
-13. **Build & test report**: `npm run lint && npm run build && npm test` (20 test files, 99/99 subtests passing).
-14. **Termux installation report**: Tested `bash -n deployment/termux/install.sh deployment/termux/run.sh`, Node `v22.24.0` check, `termux-setup-storage` non-blocking advisory, `termux-wake-lock` integration, Termux:Widget `~/.shortcuts/Start-BNF-AI.sh`.
-15. **Windows installation report**: Hardened `deployment/windows/install.ps1`, `deployment/windows/run.ps1`, `START-BNF-AI.bat` invoking Node >=22 guard, `.env` preservation, `rotate-logs`, and `scripts/bnf-ops.mjs start --open`.
-16. **Changelog & rollback instructions**: Recorded in `CHANGELOG.md` (`v2.8.0`).
+5. **Updated engine dependency map**: `docs/ENGINE_MATRIX.md`.
+6. **Actual 37-engine execution report**: `GET /engines`, `GET /db/ledgers` (`engine_execution_ledger` with full invocation metadata).
+7. **Spot/Futures reconciliation report**: `GET /reconciliation`, `GET /instrument-freshness`, `cross_asset_sync_audit`.
+8. **Tick-data integrity report**: `GET /stream`, `GET /connection`, `GET /ticks/telemetry`, `GET /ticks/rejections`, `GET /storage-policy`.
+9. **NIFTY 500 universe report**: `GET /universe/nifty500`, `nifty500_membership_history`, `sector_index_weights`.
+10. **NIFTY 500 coverage report**: `GET /universe/nifty500/coverage`, `GET /universe/nifty500/breadth`, `GET /universe/nifty500/batch-status`, `POST /universe/nifty500/evaluate-batch`.
+11. **MCX instrument & coverage report**: `GET /commodities`, `GET /commodities/coverage`, `commodity_session_metadata`.
+12. **Adaptive decision regression report**: `GET /decision`, `GET /decisions`, `GET /adaptive-decision`, `tests/adaptive_engine.test.ts`, `tests/decision_governance.test.ts`.
+13. **Screenshot regression report**: `11 Dec`, `3 Dec`, `1 Dec`, `26 Nov` fixtures in `tests/phase7_8_telegram_paper.test.ts` & `tests/master_spec_regression.test.ts`.
+14. **Telegram regression report**: `GET /alerts/ledger`, `telegram_regression_ledger` in `GET /db/ledgers`, `tests/phase_f_alerts.test.ts`.
+15. **Paper simulation report**: `GET /scenarios/paper-eval`, `GET /strategy/runs`, `tests/phase_g_replay_sim.test.ts`.
+16. **Replay / no-lookahead report**: `GET /scenarios/replay`, `node scripts/bnf-ops.mjs replay`, `tests/phase_f_replay.test.ts`.
+17. **Build and test report**: `npm run lint && npm run build && npm test` (109/109 tests passing).
+18. **Security report**: `server.ts` (`resolveBindHost`), `src/logger.ts`, `firestore.rules`, `npx eslint firestore.rules`.
+19. **Termux deployment report**: `deployment/termux/install.sh`, `deployment/termux/run.sh`, `docs/TERMUX_WIDGET_AND_SMARTAPI_SETUP.md`.
+20. **Windows deployment report**: `deployment/windows/install.ps1`, `deployment/windows/run.ps1`, `START-BNF-AI.bat`.
+21. **Database backup/restore report**: `data/backups/*.manifest.json`, `/db/backup`, `/db/restore`, `tests/phase13_15_db_api_ops.test.ts`.
+22. **Final implemented/not-implemented matrix**: `docs/FEATURE_IMPLEMENTATION_MATRIX.md` & `docs/IMPLEMENTATION_BASELINE.md`.
+23. **Change log**: `CHANGELOG.md`.
+24. **Rollback instructions**: Documented in `CHANGELOG.md` and `schema_migrations.rollback_sql`.

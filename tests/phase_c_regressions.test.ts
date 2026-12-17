@@ -59,6 +59,50 @@ test("Phase C Regression 1 & 2: Stale live feed yields DATA_WARNING (never CONFI
   const bearBars = makeBearTrendBars(48);
   const lastTs = bearBars[bearBars.length - 1].timestamp;
   const staleTime = new Date(Date.parse(lastTs) - 600_000).toISOString();
+  const bearHtfRows: MultiTimeframeRow[] = [
+    {
+      timeframe: "15m",
+      role: "CORE_SETUP",
+      trend: "BEARISH",
+      structure: "LH / LL · Bearish BOS",
+      last_break: "LH / LL · Bearish BOS",
+      last_close: bearBars[bearBars.length - 1].close,
+      change_pct: -1.2,
+      bars_count: 40,
+      last_bar_time: lastTs,
+      freshness: "HISTORICAL_RESEARCH",
+      support_zone: "58800",
+      resistance_zone: "60100",
+    },
+    {
+      timeframe: "1h",
+      role: "HTF_CONFIRMATION",
+      trend: "BEARISH",
+      structure: "LH / LL · Bearish BOS",
+      last_break: "LH / LL · Bearish BOS",
+      last_close: bearBars[bearBars.length - 1].close,
+      change_pct: -1.8,
+      bars_count: 40,
+      last_bar_time: lastTs,
+      freshness: "HISTORICAL_RESEARCH",
+      support_zone: "58800",
+      resistance_zone: "60400",
+    },
+    {
+      timeframe: "1D",
+      role: "HTF_CONFIRMATION",
+      trend: "BEARISH",
+      structure: "LH / LL · Bearish BOS",
+      last_break: "LH / LL · Bearish BOS",
+      last_close: bearBars[bearBars.length - 1].close,
+      change_pct: -2.1,
+      bars_count: 30,
+      last_bar_time: lastTs,
+      freshness: "HISTORICAL_RESEARCH",
+      support_zone: "58500",
+      resistance_zone: "60800",
+    },
+  ];
 
   // 1. LIVE mode with stale feed
   const liveStaleContract = assessScopedDataContract({
@@ -77,7 +121,7 @@ test("Phase C Regression 1 & 2: Stale live feed yields DATA_WARNING (never CONFI
     assetClass: "FUTURES",
     timeframe: "5m",
     bars: bearBars,
-    mtfRows: [],
+    mtfRows: bearHtfRows,
     dataContract: liveStaleContract,
     marketState: "OPEN",
     configVersion: "2.8.0-reg",
@@ -106,7 +150,7 @@ test("Phase C Regression 1 & 2: Stale live feed yields DATA_WARNING (never CONFI
     assetClass: "FUTURES",
     timeframe: "5m",
     bars: bearBars,
-    mtfRows: [],
+    mtfRows: bearHtfRows,
     dataContract: histContract,
     marketState: "CLOSED",
     configVersion: "2.8.0-reg",
@@ -120,6 +164,22 @@ test("Phase C Regression 1 & 2: Stale live feed yields DATA_WARNING (never CONFI
 test("Phase C Regression 3: Scenario-specific threshold profile routing applies per-scenario overrides without bleeding across scenarios", () => {
   const bearBars = makeBearTrendBars(48);
   const lastTs = bearBars[bearBars.length - 1].timestamp;
+  const bearHtfRows: MultiTimeframeRow[] = [
+    {
+      timeframe: "1h",
+      role: "HTF_CONFIRMATION",
+      trend: "BEARISH",
+      structure: "LH / LL · Bearish BOS",
+      last_break: "LH / LL · Bearish BOS",
+      last_close: bearBars[bearBars.length - 1].close,
+      change_pct: -1.8,
+      bars_count: 40,
+      last_bar_time: lastTs,
+      freshness: "HISTORICAL_RESEARCH",
+      support_zone: "58800",
+      resistance_zone: "60400",
+    },
+  ];
   const dc = assessScopedDataContract({
     instrument: "BANKNIFTY-FUT-I",
     assetClass: "FUTURES",
@@ -135,7 +195,7 @@ test("Phase C Regression 3: Scenario-specific threshold profile routing applies 
     assetClass: "FUTURES",
     timeframe: "5m",
     bars: bearBars,
-    mtfRows: [],
+    mtfRows: bearHtfRows,
     dataContract: dc,
     marketState: "OPEN",
     configVersion: "2.8.0-reg",

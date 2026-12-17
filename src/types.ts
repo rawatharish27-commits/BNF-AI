@@ -1801,6 +1801,7 @@ export interface UnderlyingPriceReconciliation {
   basis_pct: number | null;
   calendar_spread: number | null;
   basis_status: "VALID" | "UNKNOWN";
+  basis_classification?: "LIVE_BASIS" | "HISTORICAL_BASIS" | "STALE_BASIS" | "INVALID_BASIS" | "UNKNOWN_BASIS";
   reconciliation_status: "RECONCILED" | "SKEW_EXCEEDED" | "MISMATCH" | "STALE" | "UNKNOWN";
   reconciliation_reason: string;
   spot_freshness: PerInstrumentFreshnessState;
@@ -1808,6 +1809,18 @@ export interface UnderlyingPriceReconciliation {
   quote_freshness: PerInstrumentFreshnessState;
   source_quality: "HEALTHY" | "DEGRADED" | "INVALID" | "UNKNOWN";
   stale_or_mismatch_reasons: string[];
+}
+
+export interface InstrumentFreshnessReport {
+  instrument_id: string;
+  last_exchange_timestamp: string | null;
+  last_receive_timestamp: string | null;
+  last_valid_tick: string | null;
+  last_persisted_tick: string | null;
+  age_ms: number | null;
+  source_status: "LIVE_WS" | "LIVE_REST" | "HISTORICAL" | "UNAVAILABLE";
+  data_quality_status: "HEALTHY" | "DEGRADED" | "INVALID" | "UNKNOWN";
+  freshness: PerInstrumentFreshnessState;
 }
 
 export interface DailyVsIntradayContext {
@@ -2086,6 +2099,139 @@ export interface McxMarketReport {
 }
 
 export type CalibrationCohort = "INDEX" | "NIFTY_500_EQUITY" | "MCX_COMMODITY";
+
+// ===== Granular WebSocket Feed State Machine (Task 1.3) =====
+export type WsLifecycleState =
+  | "DISCONNECTED"
+  | "CONNECTING"
+  | "AUTHENTICATED"
+  | "SUBSCRIBING"
+  | "SUBSCRIBED"
+  | "FIRST_VALID_TICK"
+  | "LIVE_CONFIRMED"
+  | "AUTH_FAILED"
+  | "SUBSCRIPTION_FAILED"
+  | "STALE"
+  | "RECONNECTING"
+  | "DEGRADED"
+  | "UNKNOWN";
+
+export interface WsLifecycleTransition {
+  from: WsLifecycleState;
+  to: WsLifecycleState;
+  reason: string;
+  timestamp: string;
+}
+
+export interface WsLifecycleSnapshot {
+  state: WsLifecycleState;
+  authenticated: boolean;
+  subscribing: boolean;
+  subscribed: boolean;
+  first_valid_tick_at: string | null;
+  live_confirmed_at: string | null;
+  last_rest_snapshot_at: string | null;
+  reason: string;
+  updated_at: string;
+  transitions_count: number;
+  recent_transitions: WsLifecycleTransition[];
+}
+
+// ===== Phase 12 Ledger & Audit Persistence Types =====
+export interface Nifty500MembershipHistoryRecord {
+  event_id: string;
+  index_id: string;
+  nse_symbol: string;
+  action: "INITIAL" | "ADDED" | "REMOVED" | "UPDATED";
+  effective_date: string;
+  source: string;
+  recorded_at: string;
+}
+
+export interface SectorIndexWeightRecord {
+  sector: string;
+  index_id: string;
+  member_count: number;
+  total_weight: number | null;
+  weight_source: "OFFICIAL" | "PROXY" | "UNKNOWN";
+  updated_at: string;
+}
+
+export interface CommoditySessionMetadataRecord {
+  commodity: string;
+  trading_session: string;
+  morning_open: string;
+  evening_close: string;
+  timezone: string;
+  updated_at: string;
+}
+
+export interface CrossAssetSyncAuditRecord {
+  sync_id: string;
+  underlying: string;
+  evaluated_at: string;
+  spot_ltp: number | null;
+  futures_ltp: number | null;
+  skew_seconds: number | null;
+  basis: number | null;
+  basis_status: string;
+  source_quality: string;
+  payload: Record<string, unknown>;
+}
+
+export interface FeedEntitlementRecord {
+  feed_name: string;
+  status: "IMPLEMENTED" | "AVAILABLE" | "PARTIAL" | "NOT_CONFIGURED" | "NOT_IMPLEMENTED" | "UNKNOWN";
+  source: string;
+  entitlement_note: string;
+  updated_at: string;
+}
+
+export interface EngineExecutionLedgerRecord {
+  ledger_id: string;
+  recorded_at: string;
+  engine_id: string;
+  asset_universe: string;
+  execution_state: string;
+  execution_count: number;
+  failure_count: number;
+  error_or_blocker: string;
+  instrument_id?: string;
+  asset_class?: string;
+  timeframe?: string;
+  invocation_id?: string;
+  input_event_ids?: string[];
+  output_event_ids?: string[];
+  start_time?: string;
+  end_time?: string;
+  dependency_status?: string;
+  configuration_version?: string;
+  code_version?: string;
+}
+
+export interface TelegramRegressionRecord {
+  case_id: string;
+  recorded_at: string;
+  instrument: string;
+  expected_status: string;
+  actual_status: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface Nifty500BatchRunSummary {
+  run_at: string;
+  batch_size: number;
+  processed: number;
+  processed_symbols: string[];
+  start_cursor: number;
+  next_cursor: number;
+  total_universe: number;
+  evaluated_total: number;
+  coverage_pct: number;
+  actionable_signals: number;
+  scenarios_synced: number;
+}
 
 
 

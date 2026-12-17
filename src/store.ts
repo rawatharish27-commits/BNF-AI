@@ -77,19 +77,24 @@ import type {
   AdaptiveDecisionReport,
   BarRevisionEvent,
   CalibrationCohort,
+  CommoditySessionMetadataRecord,
   CompiledDecision,
   ConstituentBreadthSummary,
   ConstituentStockSnapshot,
   CredentialsMap,
+  CrossAssetSyncAuditRecord,
   DailyVsIntradayContext,
   DecisionPillar,
   DepthSnapshot,
   EngineAssetCoverageSummary,
   EngineCategory,
   EngineEntry,
+  EngineExecutionLedgerRecord,
   EngineExecutionState,
   EngineReport,
   EngineStatus,
+  FeedEntitlementRecord,
+  InstrumentFreshnessReport,
   InstrumentMeta,
   LifecycleTransitionRecord,
   MarketConditionSeed,
@@ -97,7 +102,9 @@ import type {
   McxContractMeta,
   McxMarketReport,
   MultiTimeframeRow,
+  Nifty500BatchRunSummary,
   Nifty500MemberRecord,
+  Nifty500MembershipHistoryRecord,
   Nifty500UniverseBreadthReport,
   OptionExpiryStatus,
   OptionLiquidityStatus,
@@ -116,6 +123,7 @@ import type {
   ResearchExecutionVariant,
   RiskSettings,
   SavedBacktestRun,
+  SectorIndexWeightRecord,
   SharedRiskSizingResult,
   SharedRiskSizingStatus,
   SignalAnalytics,
@@ -124,6 +132,7 @@ import type {
   SignalStopTransition,
   StoragePolicyConfig,
   SubscriptionCoverageSummary,
+  TelegramRegressionRecord,
   TickRejectionRecord,
   TickTelemetryCounters,
   TimeframeKey,
@@ -1409,6 +1418,7 @@ class MemoryStore {
 
   streamStatus: Record<string, unknown> = {
     state: "NOT_CONFIGURED",
+    ws_lifecycle_state: "DISCONNECTED",
   };
 
   liveStatus: Record<string, unknown> = {
@@ -1505,6 +1515,17 @@ class MemoryStore {
     note: "Awaiting SmartAPI token resolution and subscription activation.",
   };
   engineExecutionCounts: Record<string, { executions: number; failures: number; lastSuccess: string | null }> = {};
+  nifty500MembershipHistory: Nifty500MembershipHistoryRecord[] = [];
+  sectorIndexWeights: SectorIndexWeightRecord[] = [];
+  commoditySessionMetadata: CommoditySessionMetadataRecord[] = [];
+  crossAssetSyncAudits: CrossAssetSyncAuditRecord[] = [];
+  feedEntitlementStatuses: FeedEntitlementRecord[] = [];
+  engineExecutionLedger: EngineExecutionLedgerRecord[] = [];
+  telegramRegressionLedger: TelegramRegressionRecord[] = [];
+  nifty500BatchCursor = 0;
+  nifty500EvaluatedByInstrument = new Map<string, { evaluated_at: string; snapshot: ConstituentStockSnapshot }>();
+  nifty500LastBatchRun: Nifty500BatchRunSummary | null = null;
+  private lastCrossAssetAuditByUnderlying = new Map<string, { tsMs: number; key: string }>();
   lastAcceptedQuoteStateByInstrument = new Map<string, { epochMs: number; seq: number | null; price: number }>();
   greeksHistoryBySym: Record<
     string,
@@ -1720,8 +1741,31 @@ class MemoryStore {
     // Ensure 300+ multi-regime tested & confirmed scenario benchmarks exist in SQLite
     this.ensureMinimumScenarioSuite(320);
 
-    // Hydrate Phase 2 tick rejections, Phase 3 NIFTY 500 universe master, and Phase 4 MCX contracts
+    // Hydrate Phase 2 tick rejections, Phase 3 NIFTY 500 universe master, Phase 4 MCX contracts & all 8 ledger tables
     this.tickRejections = db.loadTickRejections(200);
+    this.nifty500MembershipHistory = db.loadNifty500MembershipHistory(600);
+    this.sectorIndexWeights = db.loadSectorIndexWeights();
+    this.commoditySessionMetadata = db.loadCommoditySessionMetadata();
+    const persistedSubCov = db.loadLatestSubscriptionCoverage();
+    if (persistedSubCov) {
+      this.subscriptionCoverage = persistedSubCov;
+    } else {
+      db.saveSubscriptionCoverage(this.subscriptionCoverage);
+    }
+    this.crossAssetSyncAudits = db.loadCrossAssetSyncAudits(100);
+    this.feedEntitlementStatuses = db.loadFeedEntitlementStatuses();
+    this.engineExecutionLedger = db.loadEngineExecutionLedger(200);
+    this.telegramRegressionLedger = db.loadTelegramRegressionLedger(100);
+    const savedBatchMeta = db.getKv<{ next_cursor?: number; last_batch_run?: Nifty500BatchRunSummary | null }>("nifty500_batch_status");
+    if (savedBatchMeta) {
+      if (typeof savedBatchMeta.next_cursor === "number" && Number.isFinite(savedBatchMeta.next_cursor)) {
+        this.nifty500BatchCursor = Math.max(0, savedBatchMeta.next_cursor);
+      }
+      if (savedBatchMeta.last_batch_run) {
+        this.nifty500LastBatchRun = savedBatchMeta.last_batch_run;
+      }
+    }
+
     const cfgForUniverse = loadConfig();
     const uLoad = loadConfiguredNifty500Universe(ROOT, cfgForUniverse.nifty500_universe_file);
     this.nifty500Members = uLoad.members;
@@ -1729,11 +1773,14 @@ class MemoryStore {
     this.nifty500UniverseSource = uLoad.source;
     this.nifty500WeightDisclosure = uLoad.weight_disclosure;
     db.saveUniverseMembers(this.nifty500Members, this.nifty500UniverseVersion);
+    this.persistNifty500MembershipAndSectorWeights("INITIAL");
 
     const mcxLoad = loadConfiguredMcxContracts(ROOT, cfgForUniverse.mcx_contracts_file);
     this.mcxContracts = mcxLoad.contracts;
     this.mcxContractsSource = mcxLoad.source;
     db.saveMcxContracts(this.mcxContracts);
+    this.persistCommoditySessionsMetadata();
+    this.refreshFeedEntitlements();
 
     // Populate initial E00-E36 engine matrix report when historical/research rows are hydrated
     this.refreshStartupEngineReport();
@@ -1799,6 +1846,84 @@ class MemoryStore {
 
   updateSubscriptionCoverage(summary: SubscriptionCoverageSummary): void {
     this.subscriptionCoverage = summary;
+    db.saveSubscriptionCoverage(summary);
+  }
+
+  private persistNifty500MembershipAndSectorWeights(defaultAction: "INITIAL" | "ADDED" | "UPDATED" = "INITIAL"): void {
+    const nowIso = new Date().toISOString();
+    const existingKeys = new Set(
+      this.nifty500MembershipHistory.map((h) => `${h.index_id}:${h.nse_symbol}:${h.effective_date}:${h.action}`)
+    );
+    const historyToAdd: Nifty500MembershipHistoryRecord[] = [];
+    for (const m of this.nifty500Members) {
+      const eff = m.membership_effective_date || nowIso.slice(0, 10);
+      const act = this.nifty500MembershipHistory.length === 0 ? defaultAction : "UPDATED";
+      const k = `${m.index_id}:${m.nse_symbol}:${eff}:${act}`;
+      if (!existingKeys.has(k) && (this.nifty500MembershipHistory.length === 0 || defaultAction !== "INITIAL")) {
+        historyToAdd.push({
+          event_id: `MEM_${m.index_id}_${m.nse_symbol}_${eff}_${act}`,
+          index_id: m.index_id,
+          nse_symbol: m.nse_symbol,
+          action: act,
+          effective_date: eff,
+          source: m.source || this.nifty500UniverseSource,
+          recorded_at: nowIso,
+        });
+      }
+    }
+    if (historyToAdd.length) {
+      db.saveNifty500MembershipHistory(historyToAdd);
+      this.nifty500MembershipHistory = db.loadNifty500MembershipHistory(600);
+    }
+
+    const bySector = new Map<string, { count: number; totalWeight: number; hasWeight: boolean; source: SectorIndexWeightRecord["weight_source"] }>();
+    for (const m of this.nifty500Members) {
+      const sec = m.sector || "UNCLASSIFIED";
+      const cur = bySector.get(sec) || { count: 0, totalWeight: 0, hasWeight: false, source: m.weight_source };
+      cur.count += 1;
+      if (typeof m.index_weight === "number" && Number.isFinite(m.index_weight)) {
+        cur.totalWeight += m.index_weight;
+        cur.hasWeight = true;
+      }
+      if (m.weight_source === "OFFICIAL") cur.source = "OFFICIAL";
+      bySector.set(sec, cur);
+    }
+    const sectorWeights: SectorIndexWeightRecord[] = Array.from(bySector.entries()).map(([sector, info]) => ({
+      sector,
+      index_id: "NIFTY_500",
+      member_count: info.count,
+      total_weight: info.hasWeight ? round2(info.totalWeight) : null,
+      weight_source: info.source,
+      updated_at: nowIso,
+    }));
+    if (sectorWeights.length) {
+      db.saveSectorIndexWeights(sectorWeights);
+      this.sectorIndexWeights = db.loadSectorIndexWeights();
+    }
+  }
+
+  private persistCommoditySessionsMetadata(): void {
+    if (!this.mcxContracts.length) return;
+    const nowIso = new Date().toISOString();
+    const seen = new Set<string>();
+    const sessions: CommoditySessionMetadataRecord[] = [];
+    for (const c of this.mcxContracts) {
+      const key = c.base_commodity || c.symbol;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const sess = c.trading_session || "09:00-23:30 IST";
+      const m = sess.match(/(\d{2}:\d{2})\s*[-–]\s*(\d{2}:\d{2})/);
+      sessions.push({
+        commodity: key,
+        trading_session: sess,
+        morning_open: m?.[1] || "09:00",
+        evening_close: m?.[2] || "23:30",
+        timezone: "Asia/Kolkata",
+        updated_at: nowIso,
+      });
+    }
+    db.saveCommoditySessionMetadata(sessions);
+    this.commoditySessionMetadata = db.loadCommoditySessionMetadata();
   }
 
   getSubscriptionCoverageReport(): SubscriptionCoverageSummary {
@@ -1845,6 +1970,9 @@ class MemoryStore {
         ? "Contains PROXY weights; supply official NSE NIFTY 500 weights for exact index contribution."
         : "Official NIFTY 500 constituent weights active.");
     db.saveUniverseMembers(this.nifty500Members, this.nifty500UniverseVersion);
+    this.persistNifty500MembershipAndSectorWeights("UPDATED");
+    this.nifty500BatchCursor = 0;
+    this.nifty500EvaluatedByInstrument.clear();
     this.invalidateEngineCaches(false);
     return {
       count: this.nifty500Members.length,
@@ -1936,6 +2064,14 @@ class MemoryStore {
       intradayBars: futBars.length >= 6 ? futBars : spotBars,
       intradayTimeframe: tf,
     });
+    const nowMs = Date.now();
+    const auditKey = `${reconciliation.basis_classification}|${reconciliation.basis_status}|${reconciliation.spot_ltp ?? "null"}|${reconciliation.futures_ltp ?? "null"}`;
+    const prevAudit = this.lastCrossAssetAuditByUnderlying.get(`${underlying}:${tf}`);
+    if (!prevAudit || prevAudit.key !== auditKey || nowMs - prevAudit.tsMs >= 5000) {
+      this.lastCrossAssetAuditByUnderlying.set(`${underlying}:${tf}`, { tsMs: nowMs, key: auditKey });
+      db.saveCrossAssetSyncAudit(reconciliation);
+      this.crossAssetSyncAudits = db.loadCrossAssetSyncAudits(100);
+    }
     return { reconciliation, daily_vs_intraday };
   }
 
@@ -2364,6 +2500,83 @@ class MemoryStore {
         greeks: "Greeks are available only after an explicit Angel One option-Greeks refresh.",
       },
       warnings: [] as string[],
+    };
+  }
+
+  getInstrumentFreshness(instrumentId: string, nowMs = Date.now()): InstrumentFreshnessReport {
+    const targetId = String(instrumentId || "").trim();
+    const liveMatches = this.liveLatest.filter((q) => String(q.instrument || "") === targetId);
+    const wsSeries = this.liveSeries
+      .filter((s) => s.instrument === targetId && s.points.length > 0)
+      .sort(
+        (a, b) =>
+          (a.source === "ANGEL_ONE_SMARTAPI_WEBSOCKET" ? 0 : a.source === "ANGEL_ONE_SMARTAPI_FULL" ? 1 : 2) -
+          (b.source === "ANGEL_ONE_SMARTAPI_WEBSOCKET" ? 0 : b.source === "ANGEL_ONE_SMARTAPI_FULL" ? 1 : 2)
+      );
+    const primarySeries = wsSeries[0] ?? null;
+    const latestLiveQuote = liveMatches[0] ?? null;
+    const lastSeriesPt = primarySeries ? primarySeries.points[primarySeries.points.length - 1] : null;
+    const rawPersisted = this.rawEvents.filter((r) => r.instrument === targetId);
+    const lastPersisted = rawPersisted.length ? rawPersisted[rawPersisted.length - 1] : null;
+    const histBars =
+      this.historyPayload && this.historyPayload.instrument === targetId
+        ? this.historyPayload.candles
+        : [];
+    const lastHistPt = histBars.length ? histBars[histBars.length - 1] : null;
+
+    const exTs =
+      (typeof latestLiveQuote?.timestamp === "string" && latestLiveQuote.timestamp) ||
+      lastSeriesPt?.timestamp ||
+      lastPersisted?.timestamp ||
+      lastHistPt?.timestamp ||
+      null;
+    const recTs =
+      (typeof latestLiveQuote?.receive_time === "string" && latestLiveQuote.receive_time) ||
+      lastSeriesPt?.receive_time ||
+      lastPersisted?.receive_time ||
+      null;
+    const lastValidTick = recTs || exTs;
+    const lastPersistedTick = lastPersisted?.receive_time || lastPersisted?.timestamp || null;
+
+    const sourceRaw = String(latestLiveQuote?.source || primarySeries?.source || lastPersisted?.source || "");
+    const sourceStatus: InstrumentFreshnessReport["source_status"] =
+      sourceRaw === "ANGEL_ONE_SMARTAPI_WEBSOCKET"
+        ? "LIVE_WS"
+        : sourceRaw === "ANGEL_ONE_SMARTAPI_FULL"
+        ? "LIVE_REST"
+        : exTs
+        ? "HISTORICAL"
+        : "UNAVAILABLE";
+
+    const refIso = recTs || (sourceStatus === "LIVE_WS" || sourceStatus === "LIVE_REST" ? exTs : null);
+    const refMs = refIso ? Date.parse(refIso) : NaN;
+    const ageMs = Number.isFinite(refMs) ? Math.max(0, nowMs - refMs) : null;
+    const staleThresholdMs = STALE_AFTER_SECONDS * 1000;
+
+    let freshness: PerInstrumentFreshnessState = "UNAVAILABLE";
+    if (sourceStatus === "LIVE_WS" || sourceStatus === "LIVE_REST") {
+      freshness = ageMs !== null && ageMs <= staleThresholdMs ? "LIVE_FRESH" : "LIVE_STALE";
+    } else if (exTs) {
+      freshness = "HISTORICAL_RESEARCH";
+    }
+
+    const dataQualityStatus: InstrumentFreshnessReport["data_quality_status"] =
+      freshness === "LIVE_FRESH" || freshness === "HISTORICAL_RESEARCH"
+        ? "HEALTHY"
+        : freshness === "LIVE_STALE"
+        ? "DEGRADED"
+        : "UNKNOWN";
+
+    return {
+      instrument_id: targetId,
+      last_exchange_timestamp: exTs,
+      last_receive_timestamp: recTs,
+      last_valid_tick: lastValidTick,
+      last_persisted_tick: lastPersistedTick,
+      age_ms: ageMs,
+      source_status: sourceStatus,
+      data_quality_status: dataQualityStatus,
+      freshness,
     };
   }
 
@@ -5773,43 +5986,64 @@ class MemoryStore {
           config_version: cfg.version,
         };
       })(),
-      data_contract: assessScopedDataContract({
-        instrument: bars[0]?.instrument || (primaryAsset === "FUTURES" ? nearFutMeta?.instrument || `${underlying}-FUT` : `${underlying}-SPOT`),
-        assetClass: primaryAsset,
-        timeframe: tf,
-        bars,
-        liveQuote: primaryAsset === "FUTURES" ? futQuote : spotQuote,
-        hasDepth: Boolean(latestDepth),
-        depthTimestamp: latestDepth?.receive_time || latestDepth?.timestamp || null,
-        hasGreeks: greekContracts.length > 0,
-        greeksTimestamp: typeof this.greeksSnapshot?.updated_at === "string" ? this.greeksSnapshot.updated_at : null,
-        staleAfterSeconds: STALE_AFTER_SECONDS,
-        maxClockSkewSeconds: cfg.max_timestamp_skew_seconds,
-        instrumentMeta: primaryAsset === "FUTURES" ? nearFutMeta : undefined,
-      }),
-      scoped_contracts: {
-        spot: assessScopedDataContract({
-          instrument: `${underlying}-SPOT`,
-          assetClass: "SPOT",
+      data_contract: (() => {
+        const isOfflineRehydratedOnly = this.streamStatus.state !== "CONNECTED" && this.liveSeries.length === 0;
+        const isRehy = (q: Record<string, unknown> | undefined) => Boolean(q && String(q.interval || "").includes("rehydrated"));
+        const activeQuote =
+          primaryAsset === "FUTURES"
+            ? isOfflineRehydratedOnly && isRehy(futQuote)
+              ? undefined
+              : futQuote
+            : isOfflineRehydratedOnly && isRehy(spotQuote)
+            ? undefined
+            : spotQuote;
+        return assessScopedDataContract({
+          instrument: bars[0]?.instrument || (primaryAsset === "FUTURES" ? nearFutMeta?.instrument || `${underlying}-FUT` : `${underlying}-SPOT`),
+          assetClass: primaryAsset,
           timeframe: tf,
-          bars: spotBars.slice(-220),
-          liveQuote: spotQuote,
-          staleAfterSeconds: STALE_AFTER_SECONDS,
-          maxClockSkewSeconds: cfg.max_timestamp_skew_seconds,
-        }),
-        futures: assessScopedDataContract({
-          instrument: nearFutMeta?.instrument || `${underlying}-FUT`,
-          assetClass: "FUTURES",
-          timeframe: tf,
-          bars: futBars.slice(-220),
-          liveQuote: futQuote,
+          bars,
+          liveQuote: activeQuote,
+          mode: activeQuote ? "LIVE" : bars.length > 0 ? "HISTORICAL" : "UNKNOWN",
           hasDepth: Boolean(latestDepth),
           depthTimestamp: latestDepth?.receive_time || latestDepth?.timestamp || null,
+          hasGreeks: greekContracts.length > 0,
+          greeksTimestamp: typeof this.greeksSnapshot?.updated_at === "string" ? this.greeksSnapshot.updated_at : null,
           staleAfterSeconds: STALE_AFTER_SECONDS,
           maxClockSkewSeconds: cfg.max_timestamp_skew_seconds,
-          instrumentMeta: nearFutMeta,
-        }),
-      },
+          instrumentMeta: primaryAsset === "FUTURES" ? nearFutMeta : undefined,
+        });
+      })(),
+      scoped_contracts: (() => {
+        const isOfflineRehydratedOnly = this.streamStatus.state !== "CONNECTED" && this.liveSeries.length === 0;
+        const isRehy = (q: Record<string, unknown> | undefined) => Boolean(q && String(q.interval || "").includes("rehydrated"));
+        const activeSpotQuote = isOfflineRehydratedOnly && isRehy(spotQuote) ? undefined : spotQuote;
+        const activeFutQuote = isOfflineRehydratedOnly && isRehy(futQuote) ? undefined : futQuote;
+        return {
+          spot: assessScopedDataContract({
+            instrument: `${underlying}-SPOT`,
+            assetClass: "SPOT",
+            timeframe: tf,
+            bars: spotBars.slice(-220),
+            liveQuote: activeSpotQuote,
+            mode: activeSpotQuote ? "LIVE" : spotBars.length > 0 ? "HISTORICAL" : "UNKNOWN",
+            staleAfterSeconds: STALE_AFTER_SECONDS,
+            maxClockSkewSeconds: cfg.max_timestamp_skew_seconds,
+          }),
+          futures: assessScopedDataContract({
+            instrument: nearFutMeta?.instrument || `${underlying}-FUT`,
+            assetClass: "FUTURES",
+            timeframe: tf,
+            bars: futBars.slice(-220),
+            liveQuote: activeFutQuote,
+            mode: activeFutQuote ? "LIVE" : futBars.length > 0 ? "HISTORICAL" : "UNKNOWN",
+            hasDepth: Boolean(latestDepth),
+            depthTimestamp: latestDepth?.receive_time || latestDepth?.timestamp || null,
+            staleAfterSeconds: STALE_AFTER_SECONDS,
+            maxClockSkewSeconds: cfg.max_timestamp_skew_seconds,
+            instrumentMeta: nearFutMeta,
+          }),
+        };
+      })(),
       market_regime: detectAdaptiveMarketRegime({
         instrument: bars[0]?.instrument || (primaryAsset === "FUTURES" ? nearFutMeta?.instrument || `${underlying}-FUT` : `${underlying}-SPOT`),
         timeframe: tf,
@@ -6390,7 +6624,6 @@ class MemoryStore {
     const now = new Date();
     const mState = marketState(now, holidays);
     const liveData = this.getLiveMarketData();
-    const hasFreshLive = this.streamStatus.state === "CONNECTED" && !liveData.is_stale;
     const fut5mEarly = this.getBarsForTimeframe(underlying, "FUTURES", "5m");
     const spot5mEarly = this.getBarsForTimeframe(underlying, "SPOT", "5m");
     const futLastTs = fut5mEarly.length ? fut5mEarly[fut5mEarly.length - 1].timestamp : "";
@@ -6436,6 +6669,8 @@ class MemoryStore {
       )[0];
 
     const hasLiveFutures = Boolean(futLiveSeries && futLiveSeries.points.length >= 1);
+    const scopedFutFreshness = futLiveSeries ? this.getInstrumentFreshness(futLiveSeries.instrument, now.getTime()) : null;
+    const hasFreshLive = this.streamStatus.state === "CONNECTED" && scopedFutFreshness?.freshness === "LIVE_FRESH";
     const fut5m = this.getBarsForTimeframe(underlying, "FUTURES", "5m");
     const spot5m = this.getBarsForTimeframe(underlying, "SPOT", "5m");
     const hasHistory = fut5m.length >= 6 || spot5m.length >= 6;
@@ -8763,13 +8998,17 @@ class MemoryStore {
     if (primaryBars.length >= 38) {
       this.runScenarioScanOnBars(primaryBars[0]?.instrument || `${underlying}-SPOT`, underlying, tf, primaryBars, force);
     }
-    // Also detect and persist scenarios for loaded Cash Equity stocks (EQUITY only)
+    // Also detect and persist scenarios for loaded Cash Equity stocks (starter + queued NIFTY 500 batch)
     for (const s of STARTER_CONSTITUENT_STOCKS) {
       const eqSym: UnderlyingSymbol = s.bnfWeight > 0 ? "BANKNIFTY" : "NIFTY";
       const eqBars = this.getBarsForTimeframe(eqSym, "EQUITY", "5m", s.instrument);
       if (eqBars.length >= 38) {
         this.runScenarioScanOnBars(s.instrument, eqSym, "5m", eqBars, force);
       }
+    }
+    const extraEqCount = Object.keys(this.mtfHistory).filter((k) => k.endsWith("-EQ")).length;
+    if (force || extraEqCount > STARTER_CONSTITUENT_STOCKS.length) {
+      this.runNifty500QueuedBatch({ batchSize: 25, syncScenarios: true });
     }
   }
 
@@ -9277,16 +9516,175 @@ class MemoryStore {
     };
   }
 
-  compileEquityDecisions() {
-    return STARTER_CONSTITUENT_STOCKS.map((cfg) => this.analyzeSingleEquityStock(cfg).snapshot)
-      .filter((s) => (s.signal_verdict === "BUY" || s.signal_verdict === "SELL") && s.signal_plan != null);
+  private getEquityEvalConfigForMember(member: Nifty500MemberRecord): typeof STARTER_CONSTITUENT_STOCKS[number] {
+    const starter = STARTER_CONSTITUENT_STOCKS.find((s) => s.symbol === member.nse_symbol || s.instrument === member.instrument);
+    if (starter) return starter;
+    return {
+      symbol: member.nse_symbol,
+      instrument: member.instrument || `${member.nse_symbol}-EQ`,
+      bnfWeight: 0,
+      niftyWeight: member.index_weight ?? 0,
+    };
   }
 
-  getConstituentStocksReport(): ConstituentBreadthSummary {
-    const stocks: ConstituentStockSnapshot[] = STARTER_CONSTITUENT_STOCKS.map(
-      (cfg) => this.analyzeSingleEquityStock(cfg).snapshot
+  runNifty500QueuedBatch(opts?: {
+    batchSize?: number;
+    cursor?: number;
+    syncScenarios?: boolean;
+    reset?: boolean;
+  }): Nifty500BatchRunSummary {
+    const total = this.nifty500Members.length;
+    const nowIso = new Date().toISOString();
+    if (!total) {
+      const empty: Nifty500BatchRunSummary = {
+        run_at: nowIso,
+        batch_size: 0,
+        processed: 0,
+        processed_symbols: [],
+        start_cursor: 0,
+        next_cursor: 0,
+        total_universe: 0,
+        evaluated_total: 0,
+        coverage_pct: 0,
+        actionable_signals: 0,
+        scenarios_synced: 0,
+      };
+      this.nifty500LastBatchRun = empty;
+      return empty;
+    }
+
+    const batchSize = Math.max(1, Math.min(500, Math.trunc(Number(opts?.batchSize ?? 25))));
+    const startCursor = opts?.reset
+      ? 0
+      : typeof opts?.cursor === "number" && Number.isFinite(opts.cursor)
+      ? Math.max(0, Math.trunc(opts.cursor) % total)
+      : this.nifty500BatchCursor % total;
+
+    const processedSymbols: string[] = [];
+    let scenariosSynced = 0;
+    const countToProcess = Math.min(batchSize, total);
+
+    for (let offset = 0; offset < countToProcess; offset++) {
+      const idx = (startCursor + offset) % total;
+      const member = this.nifty500Members[idx];
+      const cfg = this.getEquityEvalConfigForMember(member);
+      const res = this.analyzeSingleEquityStock(cfg);
+      this.nifty500EvaluatedByInstrument.set(cfg.instrument, {
+        evaluated_at: nowIso,
+        snapshot: res.snapshot,
+      });
+      processedSymbols.push(cfg.symbol);
+
+      if (opts?.syncScenarios !== false) {
+        const eqSym: UnderlyingSymbol = cfg.bnfWeight > 0 ? "BANKNIFTY" : "NIFTY";
+        const eqBars = this.getBarsForTimeframe(eqSym, "EQUITY", "5m", cfg.instrument);
+        if (eqBars.length >= 38) {
+          this.runScenarioScanOnBars(cfg.instrument, eqSym, "5m", eqBars, false);
+          scenariosSynced++;
+        }
+      }
+    }
+
+    const nextCursor = (startCursor + countToProcess) % total;
+    this.nifty500BatchCursor = nextCursor;
+    const actionableSignals = Array.from(this.nifty500EvaluatedByInstrument.values()).filter(
+      (v) => (v.snapshot.signal_verdict === "BUY" || v.snapshot.signal_verdict === "SELL") && v.snapshot.signal_plan != null
+    ).length;
+
+    const summary: Nifty500BatchRunSummary = {
+      run_at: nowIso,
+      batch_size: countToProcess,
+      processed: processedSymbols.length,
+      processed_symbols: processedSymbols,
+      start_cursor: startCursor,
+      next_cursor: nextCursor,
+      total_universe: total,
+      evaluated_total: this.nifty500EvaluatedByInstrument.size,
+      coverage_pct: round2((this.nifty500EvaluatedByInstrument.size / total) * 100),
+      actionable_signals: actionableSignals,
+      scenarios_synced: scenariosSynced,
+    };
+    this.nifty500LastBatchRun = summary;
+    db.setKv("nifty500_batch_status", {
+      next_cursor: nextCursor,
+      last_batch_run: summary,
+    });
+    return summary;
+  }
+
+  getNifty500BatchStatus(): {
+    total_universe: number;
+    evaluated_count: number;
+    coverage_pct: number;
+    next_cursor: number;
+    actionable_count: number;
+    last_batch_run: Nifty500BatchRunSummary | null;
+  } {
+    const total = this.nifty500Members.length;
+    const evaluatedCount = this.nifty500EvaluatedByInstrument.size;
+    const actionableCount = Array.from(this.nifty500EvaluatedByInstrument.values()).filter(
+      (v) => (v.snapshot.signal_verdict === "BUY" || v.snapshot.signal_verdict === "SELL") && v.snapshot.signal_plan != null
+    ).length;
+    return {
+      total_universe: total,
+      evaluated_count: evaluatedCount,
+      coverage_pct: total > 0 ? round2((evaluatedCount / total) * 100) : 0,
+      next_cursor: this.nifty500BatchCursor,
+      actionable_count: actionableCount,
+      last_batch_run: this.nifty500LastBatchRun,
+    };
+  }
+
+  compileEquityDecisions(opts?: { scope?: "starter" | "evaluated" | "all" }): ConstituentStockSnapshot[] {
+    const scope = opts?.scope || "evaluated";
+    const byInst = new Map<string, ConstituentStockSnapshot>();
+    for (const cfg of STARTER_CONSTITUENT_STOCKS) {
+      const snap = this.analyzeSingleEquityStock(cfg).snapshot;
+      byInst.set(snap.instrument, snap);
+    }
+    if (scope === "evaluated") {
+      for (const [inst, entry] of this.nifty500EvaluatedByInstrument.entries()) {
+        if (!byInst.has(inst)) {
+          byInst.set(inst, entry.snapshot);
+        }
+      }
+    } else if (scope === "all") {
+      for (const member of this.nifty500Members) {
+        const cfg = this.getEquityEvalConfigForMember(member);
+        if (!byInst.has(cfg.instrument)) {
+          byInst.set(cfg.instrument, this.analyzeSingleEquityStock(cfg).snapshot);
+        }
+      }
+    }
+    return Array.from(byInst.values()).filter(
+      (s) => (s.signal_verdict === "BUY" || s.signal_verdict === "SELL") && s.signal_plan != null
     );
-    return computeConstituentBreadth(stocks);
+  }
+
+  getConstituentStocksReport(opts?: { scope?: "starter" | "evaluated" | "all" }): ConstituentBreadthSummary & {
+    nifty500_batch_status?: ReturnType<MemoryStore["getNifty500BatchStatus"]>;
+  } {
+    const scope = opts?.scope || "starter";
+    let stocks: ConstituentStockSnapshot[];
+    if (scope === "all") {
+      stocks = this.nifty500Members.map((m) => this.analyzeSingleEquityStock(this.getEquityEvalConfigForMember(m)).snapshot);
+    } else if (scope === "evaluated") {
+      const byInst = new Map<string, ConstituentStockSnapshot>();
+      for (const cfg of STARTER_CONSTITUENT_STOCKS) {
+        const s = this.analyzeSingleEquityStock(cfg).snapshot;
+        byInst.set(s.instrument, s);
+      }
+      for (const [inst, entry] of this.nifty500EvaluatedByInstrument.entries()) {
+        if (!byInst.has(inst)) byInst.set(inst, entry.snapshot);
+      }
+      stocks = Array.from(byInst.values());
+    } else {
+      stocks = STARTER_CONSTITUENT_STOCKS.map((cfg) => this.analyzeSingleEquityStock(cfg).snapshot);
+    }
+    return {
+      ...computeConstituentBreadth(stocks),
+      nifty500_batch_status: this.getNifty500BatchStatus(),
+    };
   }
 
   runStrategyAndSave(params: {
@@ -9381,7 +9779,7 @@ class MemoryStore {
     return run;
   }
 
-  runFullStrategySuiteAndSave(): {
+  runFullStrategySuiteAndSave(opts?: { maxEquities?: number; maxCommodities?: number }): {
     runs: SavedBacktestRun[];
     summary: { total_runs: number; avg_expectancy_pts: number; total_trades: number };
   } {
@@ -9413,9 +9811,11 @@ class MemoryStore {
       }
     }
 
-    // Also evaluate top available Option contract and top Constituent Equity if historical bars exist
-    const optInst = Object.keys(this.mtfHistory).find((k) => k.includes("-CE-") || k.includes("-PE-"));
-    if (optInst && (this.mtfHistory[optInst]?.["5m"]?.length || 0) >= 30) {
+    // Evaluate all available Option contracts with >= 30 bars
+    const optInsts = Object.keys(this.mtfHistory).filter(
+      (k) => (k.includes("-CE-") || k.includes("-PE-")) && (this.mtfHistory[k]?.["5m"]?.length || 0) >= 30
+    );
+    for (const optInst of optInsts.slice(0, 6)) {
       const u: UnderlyingSymbol = optInst.startsWith("NIFTY") ? "NIFTY" : "BANKNIFTY";
       runs.push(
         this.runStrategyAndSave({
@@ -9428,13 +9828,36 @@ class MemoryStore {
         })
       );
     }
-    const eqInst = Object.keys(this.mtfHistory).find((k) => k.endsWith("-EQ"));
-    if (eqInst && (this.mtfHistory[eqInst]?.["5m"]?.length || 0) >= 30) {
+
+    // Task 5.4: Remove single-stock / 10-stock starter bottleneck — iterate all loaded/evaluated NIFTY 500 equities
+    const maxEq = opts?.maxEquities ?? Number.POSITIVE_INFINITY;
+    const eqInsts = Object.keys(this.mtfHistory).filter(
+      (k) => k.endsWith("-EQ") && (this.mtfHistory[k]?.["5m"]?.length || 0) >= 30
+    );
+    for (const eqInst of eqInsts.slice(0, maxEq)) {
       runs.push(
         this.runStrategyAndSave({
           underlying: "BANKNIFTY",
           asset_class: "EQUITY",
           instrument: eqInst,
+          timeframe: "5m",
+          variant: "CLOSE_CONFIRMATION",
+          save: true,
+        })
+      );
+    }
+
+    // Also include MCX commodities that have >= 30 historical bars on 5m
+    const maxMcx = opts?.maxCommodities ?? Number.POSITIVE_INFINITY;
+    const mcxInsts = Object.keys(this.mtfHistory).filter(
+      (k) => (k.startsWith("MCX:") || k.endsWith("-MCX")) && (this.mtfHistory[k]?.["5m"]?.length || 0) >= 30
+    );
+    for (const mcxInst of mcxInsts.slice(0, maxMcx)) {
+      runs.push(
+        this.runStrategyAndSave({
+          underlying: "BANKNIFTY",
+          asset_class: "EQUITY",
+          instrument: mcxInst,
           timeframe: "5m",
           variant: "CLOSE_CONFIRMATION",
           save: true,
@@ -9562,12 +9985,29 @@ class MemoryStore {
       }
     }
 
+    const seenEq = new Set<string>();
     for (const st of STARTER_CONSTITUENT_STOCKS) {
+      seenEq.add(st.instrument);
       const eqBars = this.getBarsForTimeframe("BANKNIFTY", "EQUITY", "5m", st.instrument);
       if (eqBars.length >= 38) {
         realSeriesList.push({
           label: st.instrument,
           underlying: st.bnfWeight > 0 ? "BANKNIFTY" : "NIFTY",
+          timeframe: "5m",
+          bars: eqBars,
+          sourceType: "HISTORICAL_OBSERVED",
+        });
+      }
+    }
+    const extraEqSeries = Object.keys(this.mtfHistory)
+      .filter((k) => k.endsWith("-EQ") && !seenEq.has(k))
+      .slice(0, 40);
+    for (const eqInst of extraEqSeries) {
+      const eqBars = this.getBarsForTimeframe("NIFTY", "EQUITY", "5m", eqInst);
+      if (eqBars.length >= 38) {
+        realSeriesList.push({
+          label: eqInst,
+          underlying: "NIFTY",
           timeframe: "5m",
           bars: eqBars,
           sourceType: "HISTORICAL_OBSERVED",
@@ -9628,17 +10068,117 @@ class MemoryStore {
     }
   }
 
+  refreshFeedEntitlements(): FeedEntitlementRecord[] {
+    const nowIso = new Date().toISOString();
+    const credsReady = this.credentialsConfigured();
+    const ext = buildExternalFeedsSnapshot({
+      rootDir: ROOT,
+      config: loadConfig(),
+      inMemoryPayload: this.externalFeedPayload,
+    });
+    const items: FeedEntitlementRecord[] = [
+      {
+        feed_name: "SMARTAPI_NSE_SPOT_WS",
+        status: credsReady ? "IMPLEMENTED" : "NOT_CONFIGURED",
+        source: "ANGEL_ONE_SMARTAPI",
+        entitlement_note: credsReady ? "NSE Spot Mode 1 LTP stream configured" : "Awaiting Angel One API credentials",
+        updated_at: nowIso,
+      },
+      {
+        feed_name: "SMARTAPI_NFO_FUTURES_OPTIONS_WS",
+        status: credsReady ? "IMPLEMENTED" : "NOT_CONFIGURED",
+        source: "ANGEL_ONE_SMARTAPI",
+        entitlement_note: credsReady ? "NFO Futures & ATM Options Mode 3 Snap Quote configured" : "Awaiting Angel One API credentials",
+        updated_at: nowIso,
+      },
+      {
+        feed_name: "SMARTAPI_NSE_EQUITY_QUOTE_MODE2",
+        status: credsReady ? "PARTIAL" : "NOT_CONFIGURED",
+        source: "ANGEL_ONE_SMARTAPI",
+        entitlement_note: "Quote Mode 2 only; equity L2 depth entitlement NOT claimed",
+        updated_at: nowIso,
+      },
+      {
+        feed_name: "SMARTAPI_MCX_COMMODITY_WS",
+        status: credsReady ? "IMPLEMENTED" : "NOT_CONFIGURED",
+        source: "ANGEL_ONE_SMARTAPI",
+        entitlement_note: "MCX Mode 3 commodity futures stream when SmartAPI session active",
+        updated_at: nowIso,
+      },
+      {
+        feed_name: "SMARTAPI_OPTION_GREEKS_REST",
+        status: Array.isArray(this.greeksSnapshot?.contracts) && this.greeksSnapshot.contracts.length > 0 ? "AVAILABLE" : credsReady ? "PARTIAL" : "NOT_CONFIGURED",
+        source: "ANGEL_ONE_OPTION_GREEKS_API",
+        entitlement_note: "Delta/Gamma/Theta/Vega/IV from broker REST API; Rho remains UNKNOWN unless supplied",
+        updated_at: nowIso,
+      },
+      {
+        feed_name: "EXTERNAL_GIFT_NIFTY_FEED",
+        status: ext.gift_nifty.status === "OBSERVED" ? "AVAILABLE" : ext.gift_nifty.status === "STALE" ? "PARTIAL" : "NOT_CONFIGURED",
+        source: ext.gift_nifty.source || "BNF_GIFT_NIFTY_FILE",
+        entitlement_note: ext.gift_nifty.note || "No fabricated GIFT NIFTY values",
+        updated_at: nowIso,
+      },
+      {
+        feed_name: "EXTERNAL_MACRO_EVENT_CALENDAR",
+        status:
+          Object.values(ext.macro).some((m) => m.status === "OBSERVED") || ext.event_calendar.status === "OBSERVED"
+            ? "AVAILABLE"
+            : "NOT_CONFIGURED",
+        source: "BNF_MACRO_FEED_FILE",
+        entitlement_note: "External macro & event calendar ingest; UNKNOWN when unconfigured",
+        updated_at: nowIso,
+      },
+      {
+        feed_name: "SEBI_EXCHANGE_L3_ORDERBOOK",
+        status: "NOT_IMPLEMENTED",
+        source: "EXCHANGE_L3_FEED",
+        entitlement_note: "Retail Angel One SmartAPI exposes up to top-5 depth only; L3 exchange orderbook not available",
+        updated_at: nowIso,
+      },
+    ];
+    db.saveFeedEntitlementStatuses(items);
+    this.feedEntitlementStatuses = db.loadFeedEntitlementStatuses();
+    return this.feedEntitlementStatuses;
+  }
+
+  recordTelegramRegressionCase(entry: Omit<TelegramRegressionRecord, "recorded_at">): TelegramRegressionRecord {
+    const rec: TelegramRegressionRecord = {
+      ...entry,
+      recorded_at: new Date().toISOString(),
+    };
+    db.recordTelegramRegression(rec);
+    this.telegramRegressionLedger = db.loadTelegramRegressionLedger(100);
+    return rec;
+  }
+
+  getAllPersistedLedgers() {
+    return {
+      generated_at: new Date().toISOString(),
+      nifty500_membership_history: this.nifty500MembershipHistory,
+      sector_index_weights: this.sectorIndexWeights,
+      commodity_session_metadata: this.commoditySessionMetadata,
+      subscription_coverage: this.getSubscriptionCoverageReport(),
+      cross_asset_sync_audits: this.crossAssetSyncAudits,
+      feed_entitlement_statuses: this.feedEntitlementStatuses,
+      engine_execution_ledger: this.engineExecutionLedger,
+      telegram_regression_ledger: this.telegramRegressionLedger,
+    };
+  }
+
   refreshStartupEngineReport(): EngineReport {
+    const startIso = new Date().toISOString();
     const bars5m = this.getBarsForTimeframe("BANKNIFTY", "FUTURES", "5m").length >= 10
       ? this.getBarsForTimeframe("BANKNIFTY", "FUTURES", "5m")
       : this.getBarsForTimeframe("BANKNIFTY", "SPOT", "5m");
     if (!this.engineReport && bars5m.length >= 10) {
       this.ingestCandlesToPipeline(bars5m, false);
     }
+    const cfg = loadConfig();
     const summary = db.getScenarioSummary();
     const assetCoverage = this.getMultiAssetEngineCoverage();
     this.engineReport = buildEngineReport({
-      config: loadConfig(),
+      config: cfg,
       bars: bars5m,
       events: this.researchEvents,
       scenario_registry: { status: "OK", count: SCENARIO_CATALOGUE.length },
@@ -9646,6 +10186,40 @@ class MemoryStore {
       engine_telemetry: this.engineExecutionCounts,
       asset_coverage: assetCoverage,
     });
+    const endIso = this.engineReport.generated_at || new Date().toISOString();
+    const inputEventIds = this.rawEvents
+      .slice(-5)
+      .map((r) => r.event_id)
+      .filter((id): id is string => typeof id === "string" && id.length > 0);
+    const outputEventIds = this.researchEvents
+      .slice(-5)
+      .map((e) => e.event_id)
+      .filter((id): id is string => typeof id === "string" && id.length > 0);
+    const primaryInst = bars5m[0]?.instrument || "BANKNIFTY-FUT";
+    const primaryAsset = bars5m[0]?.asset_class || "FUTURES";
+    const ledgerEntries: EngineExecutionLedgerRecord[] = this.engineReport.engines.map((eng) => ({
+      ledger_id: `${eng.id}@${endIso}`,
+      recorded_at: endIso,
+      engine_id: eng.id,
+      asset_universe: eng.id === "E06" ? "INDEX+NIFTY_500+MCX" : "INDEX+MULTI_ASSET",
+      execution_state: eng.execution_state,
+      execution_count: eng.execution_count ?? 0,
+      failure_count: eng.failure_count ?? 0,
+      error_or_blocker: eng.error_or_blocker || "",
+      instrument_id: primaryInst,
+      asset_class: primaryAsset,
+      timeframe: "5m",
+      invocation_id: `${eng.id}@${endIso}`,
+      input_event_ids: inputEventIds,
+      output_event_ids: outputEventIds,
+      start_time: startIso,
+      end_time: endIso,
+      dependency_status: eng.input_freshness || eng.execution_state,
+      configuration_version: cfg.version,
+      code_version: CODE_VERSION,
+    }));
+    db.saveEngineExecutionLedger(ledgerEntries);
+    this.engineExecutionLedger = db.loadEngineExecutionLedger(200);
     return this.engineReport;
   }
 
@@ -9669,6 +10243,7 @@ class MemoryStore {
       event_calendar: sanitized.event_calendar ?? this.externalFeedPayload.event_calendar ?? null,
     };
     db.setKv("external_feeds_payload", this.externalFeedPayload);
+    this.refreshFeedEntitlements();
     this.invalidateEngineCaches(false);
     return this.getExternalFeedsStatus();
   }
@@ -9676,6 +10251,7 @@ class MemoryStore {
   clearExternalFeeds(): ExternalFeedsSnapshot {
     this.externalFeedPayload = createEmptyExternalPayload();
     db.setKv("external_feeds_payload", this.externalFeedPayload);
+    this.refreshFeedEntitlements();
     this.invalidateEngineCaches(false);
     return this.getExternalFeedsStatus();
   }

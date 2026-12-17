@@ -1,0 +1,192 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Public-safe user profile without PII fields.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Authentication user UID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display name shown in the terminal UI."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "Profile avatar URL."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["researcher", "admin"],
+          "description": "Application access role."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["uid", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "User Private Info",
+      "description": "Isolated PII document restricted strictly to owner and admin.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "ResearchWorkspace": {
+      "title": "Research Workspace",
+      "description": "User-scoped BNF-AI terminal preferences, watchlist, and risk simulation settings.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "underlying": {
+          "type": "string",
+          "enum": ["BANKNIFTY", "NIFTY"]
+        },
+        "timeframe": {
+          "type": "string",
+          "enum": ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1D", "1W"]
+        },
+        "assetClass": {
+          "type": "string",
+          "enum": ["SPOT", "FUTURES", "OPTIONS", "EQUITY", "COMMODITY"]
+        },
+        "watchlist": {
+          "type": "array",
+          "description": "Bounded list of up to 20 watched instruments."
+        },
+        "riskCapital": {
+          "type": "number"
+        },
+        "riskPct": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "underlying", "timeframe", "assetClass", "watchlist", "riskCapital", "riskPct", "createdAt", "updatedAt"]
+    },
+    "ResearchSnapshot": {
+      "title": "Research Snapshot",
+      "description": "Read-only research observation snapshot saved by the user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "instrument": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "assetClass": {
+          "type": "string",
+          "enum": ["SPOT", "FUTURES", "OPTIONS", "EQUITY", "COMMODITY"]
+        },
+        "timeframe": {
+          "type": "string",
+          "enum": ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1D", "1W"]
+        },
+        "verdict": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "scenarioId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "regime": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "instrument", "assetClass", "timeframe", "verdict", "scenarioId", "regime", "summary", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile document keyed by Firebase Auth UID (no PII)."
+    },
+    "/users/{userId}/private/info": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Private PII document (email) accessible only to the owner or admin."
+    },
+    "/users/{userId}/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/ResearchWorkspace" },
+      "description": "User-scoped BNF-AI terminal workspace preferences and watchlist."
+    },
+    "/users/{userId}/snapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/ResearchSnapshot" },
+      "description": "User-scoped saved read-only market research snapshots."
+    }
+  }
+}

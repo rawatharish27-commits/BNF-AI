@@ -1,0 +1,214 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'rawatharish01081989@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'role', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.uid == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512)) &&
+        data.role is string && data.role.size() >= 1 && data.role.size() <= 20 &&
+        data.role in ['researcher', 'admin'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.uid == userId &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspace(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'underlying', 'timeframe', 'assetClass',
+          'watchlist', 'riskCapital', 'riskPct', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'underlying', 'timeframe', 'assetClass',
+          'watchlist', 'riskCapital', 'riskPct', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.ownerId == userId &&
+        data.underlying is string && data.underlying.size() >= 1 && data.underlying.size() <= 24 &&
+        data.underlying in ['BANKNIFTY', 'NIFTY'] &&
+        data.timeframe is string && data.timeframe.size() >= 2 && data.timeframe.size() <= 8 &&
+        data.timeframe in ['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1D', '1W'] &&
+        data.assetClass is string && data.assetClass.size() >= 1 && data.assetClass.size() <= 24 &&
+        data.assetClass in ['SPOT', 'FUTURES', 'OPTIONS', 'EQUITY', 'COMMODITY'] &&
+        data.watchlist is list && data.watchlist.size() <= 20 &&
+        (data.watchlist.size() == 0 || (data.watchlist[0] is string && data.watchlist[0].size() >= 1 && data.watchlist[0].size() <= 32)) &&
+        data.riskCapital is number && data.riskCapital >= 0 && data.riskCapital <= 1000000000 &&
+        data.riskPct is number && data.riskPct > 0 && data.riskPct <= 100 &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 2000)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSnapshot(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'instrument', 'assetClass', 'timeframe',
+          'verdict', 'scenarioId', 'regime', 'summary', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'instrument', 'assetClass', 'timeframe',
+          'verdict', 'scenarioId', 'regime', 'summary', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.ownerId == userId &&
+        data.instrument is string && data.instrument.size() >= 1 && data.instrument.size() <= 64 &&
+        data.assetClass is string && data.assetClass.size() >= 1 && data.assetClass.size() <= 24 &&
+        data.assetClass in ['SPOT', 'FUTURES', 'OPTIONS', 'EQUITY', 'COMMODITY'] &&
+        data.timeframe is string && data.timeframe.size() >= 2 && data.timeframe.size() <= 8 &&
+        data.timeframe in ['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1D', '1W'] &&
+        data.verdict is string && data.verdict.size() >= 1 && data.verdict.size() <= 40 &&
+        data.scenarioId is string && data.scenarioId.size() >= 1 && data.scenarioId.size() <= 32 &&
+        data.regime is string && data.regime.size() >= 1 && data.regime.size() <= 64 &&
+        data.summary is string && data.summary.size() <= 1000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isAdmin();
+      allow list, create, update, delete: if false;
+    }
+
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow list, create, update, delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() && existing().uid is string;
+      allow create: if isValidId(userId) &&
+        isVerified() &&
+        (isOwner(userId) || isAdmin()) &&
+        isValidUserProfile(incoming(), userId) &&
+        (incoming().role == 'researcher' || isAdmin()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) &&
+        isVerified() &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isOwner(userId) && incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'role', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+
+      match /private/info {
+        allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow list: if false;
+        allow create: if isValidId(userId) &&
+          isVerified() &&
+          (isOwner(userId) || isAdmin()) &&
+          parentUserExists(userId) &&
+          isValidUserPrivateInfo(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) &&
+          isVerified() &&
+          (isOwner(userId) || isAdmin()) &&
+          isValidUserPrivateInfo(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+        allow delete: if isValidId(userId) && isAdmin();
+      }
+
+      match /workspaces/{workspaceId} {
+        allow get: if isValidId(userId) && isValidId(workspaceId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(workspaceId) &&
+          isVerified() &&
+          isOwner(userId) &&
+          parentUserExists(userId) &&
+          isValidWorkspace(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(workspaceId) &&
+          isVerified() &&
+          isValidWorkspace(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['underlying', 'timeframe', 'assetClass', 'watchlist', 'riskCapital', 'riskPct', 'notes', 'updatedAt'])) ||
+            (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['underlying', 'timeframe', 'assetClass', 'watchlist', 'riskCapital', 'riskPct', 'notes', 'updatedAt']))
+          );
+        allow delete: if isValidId(userId) && isValidId(workspaceId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /snapshots/{snapshotId} {
+        allow get: if isValidId(userId) && isValidId(snapshotId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(snapshotId) &&
+          isVerified() &&
+          isOwner(userId) &&
+          parentUserExists(userId) &&
+          isValidSnapshot(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(snapshotId) &&
+          isVerified() &&
+          isValidSnapshot(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['summary', 'updatedAt'])) ||
+            (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['verdict', 'regime', 'summary', 'updatedAt']))
+          );
+        allow delete: if isValidId(userId) && isValidId(snapshotId) && (isOwner(userId) || isAdmin());
+      }
+    }
+  }
+}

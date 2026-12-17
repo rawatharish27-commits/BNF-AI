@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import express, { type Request, type Response } from "express";
 import { db } from "./src/db.js";
@@ -29,6 +30,7 @@ import {
   startMcxSyncWorker,
   startStockSyncWorker,
   stopLiveCollector,
+  wsLifecycleMachine,
   type HistorySyncScope,
 } from "./src/smartapi.js";
 import { normalizeNifty500Member } from "./src/universe_master.js";
@@ -75,6 +77,14 @@ app.get(["/", "/index.html"], (_req, res) => {
   res.type("html").send(getDashboardHtml());
 });
 
+app.get("/firebase-applet-config.json", (_req, res) => {
+  const cfgPath = path.join(ROOT, "firebase-applet-config.json");
+  if (!fs.existsSync(cfgPath)) {
+    return res.status(404).json({ detail: "Firebase configuration not provisioned." });
+  }
+  return res.type("application/json").send(fs.readFileSync(cfgPath, "utf-8"));
+});
+
 function parseUnderlying(value: unknown): UnderlyingSymbol {
   return String(value || "").toUpperCase() === "NIFTY" ? "NIFTY" : "BANKNIFTY";
 }
@@ -117,10 +127,13 @@ app.get("/health", (_req, res) => {
     timeframes: ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1D", "1W"],
     signal_analytics: store.getSignalAnalytics().analytics,
     market_stream: store.streamStatus.state === "NOT_CONFIGURED" ? null : store.streamStatus,
+    ws_lifecycle_state: wsLifecycleMachine.getState(),
     tick_telemetry: store.tickTelemetry,
     subscription_coverage: store.getSubscriptionCoverageReport(),
     storage_policy: store.getStoragePolicy(),
     multi_asset_coverage: store.getMultiAssetEngineCoverage(),
+    nifty500_batch_status: store.getNifty500BatchStatus(),
+    feed_entitlements: store.feedEntitlementStatuses,
     order_execution: false,
   });
 });
@@ -128,6 +141,11 @@ app.get("/health", (_req, res) => {
 app.get("/decision", (req, res) => {
   const sym = parseUnderlying(req.query.underlying);
   res.json(store.compileTradeDecision(sym));
+});
+
+app.get("/instrument-freshness", (req, res) => {
+  const instrument = String(req.query.instrument || "BANKNIFTY-SPOT").trim();
+  res.json(store.getInstrumentFreshness(instrument));
 });
 
 app.get("/decisions", (_req, res) => {
@@ -266,8 +284,10 @@ app.post("/config", (req, res) => {
   }
 });
 
-app.get("/stocks", (_req, res) => {
-  res.json(store.getConstituentStocksReport());
+app.get("/stocks", (req, res) => {
+  const rawScope = String(req.query.scope || "starter").toLowerCase();
+  const scope = rawScope === "all" || rawScope === "evaluated" ? rawScope : "starter";
+  res.json(store.getConstituentStocksReport({ scope }));
 });
 
 app.post("/stocks/sync", (req, res) => {
@@ -419,6 +439,35 @@ app.post("/universe/nifty500/import", (req, res) => {
   return res.json({ ok: true, ...result });
 });
 
+app.get("/universe/nifty500/batch-status", (_req, res) => {
+  res.json(store.getNifty500BatchStatus());
+});
+
+app.post("/universe/nifty500/evaluate-batch", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  try {
+    const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+    const batchSize =
+      body.batch_size != null
+        ? Number(body.batch_size)
+        : req.query.batch_size != null
+        ? Number(req.query.batch_size)
+        : 25;
+    const cursor = body.cursor != null ? Number(body.cursor) : undefined;
+    const syncScenarios = body.sync_scenarios !== false;
+    const reset = Boolean(body.reset);
+    const result = store.runNifty500QueuedBatch({
+      batchSize: Number.isFinite(batchSize) ? batchSize : 25,
+      cursor: typeof cursor === "number" && Number.isFinite(cursor) ? cursor : undefined,
+      syncScenarios,
+      reset,
+    });
+    return res.json(result);
+  } catch (err) {
+    return res.status(500).json({ detail: err instanceof Error ? err.message : "NIFTY 500 batch evaluation failed." });
+  }
+});
+
 app.get("/commodities", (_req, res) => {
   res.json(store.getMcxMarketReport());
 });
@@ -479,6 +528,10 @@ app.get("/db/migrations", (_req, res) => {
     integrity: db.integrityCheck(),
     counts: db.ping().counts || null,
   });
+});
+
+app.get("/db/ledgers", (_req, res) => {
+  res.json(store.getAllPersistedLedgers());
 });
 
 app.get("/summary", (_req, res) => {
@@ -946,7 +999,11 @@ app.get("/verify", (_req, res) => {
 });
 
 app.get("/stream", (_req, res) => {
-  res.json(store.streamStatus);
+  res.json({
+    ...store.streamStatus,
+    ws_lifecycle_state: wsLifecycleMachine.getState(),
+    ws_lifecycle_detail: wsLifecycleMachine.getSnapshot(),
+  });
 });
 
 app.get("/live", (_req, res) => {
@@ -985,6 +1042,8 @@ app.get("/connection", (_req, res) => {
     credentials_configured: store.credentialsConfigured(),
     telegram_configured: store.telegramConfigured(),
     worker_running: store.streamRunning,
+    ws_lifecycle_state: wsLifecycleMachine.getState(),
+    ws_lifecycle_detail: wsLifecycleMachine.getSnapshot(),
     client_code_hint: clientCode ? `${clientCode.slice(0, 2)}***${clientCode.slice(-2)}` : null,
   });
 });
@@ -1243,8 +1302,24 @@ app.post("/services/stop", (req, res) => {
   res.json({ state: "STOPPED", message: "Live services stopped." });
 });
 
+function resolveBindHost(): string {
+  const bnfHost = String(process.env.BNF_HOST || "").trim();
+  if (bnfHost && (net.isIP(bnfHost) !== 0 || bnfHost.toLowerCase() === "localhost")) {
+    return bnfHost;
+  }
+  if (process.env.BNF_LOOPBACK_ONLY === "1") {
+    return "127.0.0.1";
+  }
+  const envHost = String(process.env.HOST || "").trim();
+  if (envHost && (net.isIP(envHost) !== 0 || envHost.toLowerCase() === "localhost")) {
+    return envHost;
+  }
+  return "0.0.0.0";
+}
+
 const PORT = Number(process.env.PORT || 3000);
-const server = app.listen(PORT, "0.0.0.0", () => {
+const HOST = resolveBindHost();
+const server = app.listen(PORT, HOST, () => {
   const nowIso = new Date().toISOString();
   store.recordLifecycleTransition(
     "FEED",
@@ -1254,11 +1329,13 @@ const server = app.listen(PORT, "0.0.0.0", () => {
     "BNF Market Terminal HTTP server listening (read-only)",
     nowIso
   );
-  logEvent("INFO", "SERVER", `BNF Market Terminal listening on http://0.0.0.0:${PORT}`, {
+  logEvent("INFO", "SERVER", `BNF Market Terminal listening on http://${HOST}:${PORT}`, {
     blueprint_engines: "E00-E36",
+    host: HOST,
+    loopback_only: HOST === "127.0.0.1",
     order_execution: false,
   });
-  console.log(`BNF Market Terminal listening on http://0.0.0.0:${PORT}`);
+  console.log(`BNF Market Terminal listening on http://${HOST}:${PORT}`);
   if (
     store.credentialsConfigured() &&
     !store.userStopped &&
@@ -1274,6 +1351,11 @@ const server = app.listen(PORT, "0.0.0.0", () => {
       }
     }, 400);
   }
+});
+
+server.on("error", (err) => {
+  logEvent("ERROR", "SERVER", `HTTP server error on ${HOST}:${PORT}: ${err instanceof Error ? err.message : String(err)}`);
+  console.error(`HTTP server error on ${HOST}:${PORT}:`, err);
 });
 
 let shuttingDown = false;

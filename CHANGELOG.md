@@ -111,3 +111,13 @@
 3. **Code rollback**:
    - Check out the prior baseline commit/branch in Git and run `npm ci && npm run build`.
 
+## v2.8.1 — Master Execution Spec Completion & Full Persistence Pass
+- **Granular WebSocket Lifecycle State Machine (`WsLifecycleMachine`)**: Enforces all 13 lifecycle states (`DISCONNECTED → CONNECTING → AUTHENTICATED → SUBSCRIBING → SUBSCRIBED → FIRST_VALID_TICK → LIVE_CONFIRMED`, plus `AUTH_FAILED`, `SUBSCRIPTION_FAILED`, `STALE`, `RECONNECTING`, `DEGRADED`, `UNKNOWN`). Blocks premature promotion before auth + subscription + first valid mapped WS tick with valid exchange timestamp, and guarantees REST snapshots can never promote state to `LIVE_CONFIRMED`.
+- **Full Persistence & Startup Reload for All 8 Ledger Tables**: Added complete CRUD + startup hydration in `src/db.ts` and `src/store.ts` for `nifty500_membership_history`, `sector_index_weights`, `commodity_session_metadata`, `subscription_coverage`, `cross_asset_sync_audit`, `feed_entitlement_status`, `engine_execution_ledger`, and `telegram_regression_ledger` (exposed via `GET /db/ledgers` and included in `db.ping().counts`).
+- **Scalable Queued NIFTY 500 Evaluator**: Removed the 10-stock bottleneck with cursor-based bounded batch evaluation (`runNifty500QueuedBatch`) across all 500 members, `GET /universe/nifty500/batch-status`, `POST /universe/nifty500/evaluate-batch`, `GET /stocks?scope=all|evaluated|starter`, and automatic background queue progression.
+- **Security Host Binding & Gates G0–G15 Documentation**: Added `BNF_HOST` / `HOST` / `BNF_LOOPBACK_ONLY=1` configurability in `server.ts` & `.env.example`, updated `docs/ACCEPTANCE_AND_COVERAGE_REPORT.md` to cover all Gates G0–G15 and 24 deliverables, and added automated verification tests.
+
+### Rollback Instructions (v2.8.1)
+1. **Restore SQLite snapshot**: Run `node scripts/bnf-ops.mjs stop && node scripts/bnf-ops.mjs restore data/backups/<snapshot>.sqlite`.
+2. **Revert code cleanly**: `git checkout v2.8.0 && npm ci && npm run build` (additive ledger rows in SQLite remain backward-compatible with v2.8.0).
+

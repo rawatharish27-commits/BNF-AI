@@ -143,6 +143,21 @@ export function evaluateP1StructureLiquidity(ctx: EvidenceEvaluationContext): Ev
     rawScore += 18;
     reasons.push(`External swing bias: ${structRes.structure_bias} (HH/HL=${hhCount}, LH/LL=${lhllCount})`);
   }
+  if (direction === "NEUTRAL" && !latestBreak && sweepDir === null) {
+    const core15m = ctx.mtfRows.find(
+      (r) =>
+        r.timeframe === "15m" &&
+        r.role === "CORE_SETUP" &&
+        r.freshness !== "UNAVAILABLE" &&
+        (r.trend === "BULLISH" || r.trend === "BEARISH") &&
+        /BOS|CHoCH|HH\s*\/\s*HL|LH\s*\/\s*LL/i.test(`${r.structure} ${r.last_break}`)
+    );
+    if (core15m) {
+      direction = core15m.trend as "BULLISH" | "BEARISH";
+      rawScore += 22;
+      reasons.push(`15m CORE_SETUP structure: ${core15m.structure} (${core15m.trend})`);
+    }
+  }
   if (latestSweep) {
     rawScore += latestSweep.lifecycle_state === "RESOLVED" || latestSweep.lifecycle_state === "RECLAIM_OR_REJECTION" ? 22 : 8;
     reasons.push(`Latest ${latestSweep.direction} sweep state: ${latestSweep.lifecycle_state} @ ${latestSweep.reference_level}`);

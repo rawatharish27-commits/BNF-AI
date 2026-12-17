@@ -1,0 +1,1475 @@
+# BNF-AI — MASTER AI DEVELOPER EXECUTION SPECIFICATION
+
+**Project:** BNF-AI  
+**Repository:** `BNF-AI-main`  
+**Baseline:** User-provided latest repository ZIP  
+**Architecture:** Existing Node.js + TypeScript + Express + SQLite project  
+**Engine scope:** E00–E36 (37 engines)  
+**Scenario scope:** S01–S15 and existing approved scenario definitions  
+**Market scope:** NIFTY, BANKNIFTY, NIFTY 500 equities, supported MCX commodities, Futures and Options  
+**Operating mode:** Read-only market research, historical replay and paper simulation  
+**Broker order execution:** Strictly prohibited
+
+---
+
+# PART 1 — YOUR ROLE AND NON-NEGOTIABLE RULES
+
+You are the implementation engineer responsible for correcting and completing the existing BNF-AI repository.
+
+You must implement the system according to this specification and the actual source code.
+
+You are NOT authorized to redesign the system according to your own preferences.
+
+## Rule 1: Repository-first development
+
+Before changing any file:
+
+1. Read the complete repository file inventory.
+2. Read `README.md`.
+3. Read `CHANGELOG.md`.
+4. Read all architecture and implementation PDFs.
+5. Read all requirements and traceability documents.
+6. Read `package.json` and lockfile.
+7. Read all TypeScript source files.
+8. Read all database schemas and migration files.
+9. Read all test files.
+10. Read all configuration files.
+11. Read all deployment scripts.
+12. Inspect available SQLite databases and backups.
+13. Trace API routes to their implementation.
+14. Trace dashboard components to their API data.
+15. Trace Telegram alerts to the decision engine.
+16. Trace paper simulation and replay to their actual data sources.
+
+Do not infer implementation status from filenames, comments, README checkboxes or dashboard labels.
+
+## Rule 2: Preserve existing functionality
+
+Do not:
+
+- Delete existing working engines.
+- Replace `compileTradeDecision()` without a proven migration plan.
+- Remove existing scenario evaluators.
+- Replace the SQLite database.
+- Delete historical data.
+- Change public API contracts without compatibility handling.
+- Replace existing deployment scripts unnecessarily.
+- Rewrite the project architecture.
+- Introduce unnecessary dependencies.
+- Create duplicate engines for functionality that already exists.
+
+All database changes must be additive migrations unless a documented, tested migration requires otherwise.
+
+Before modifying a file, identify its callers, dependencies, tests and API consumers.
+
+## Rule 3: Evidence-based implementation
+
+Every task must have:
+
+- Existing code location.
+- Identified defect.
+- Required correction.
+- Expected behaviour.
+- Automated test.
+- Actual test result.
+- Changed file list.
+
+Never report PASS without executing the corresponding test.
+
+Never report LIVE without verified live connection and valid data.
+
+Never report CALIBRATED without an independent calibration procedure.
+
+Never report an engine as executed merely because it is registered.
+
+## Rule 4: Keep market execution disabled
+
+The system must remain a research-only platform.
+
+Allowed:
+
+- Read-only market data.
+- Historical market data.
+- Research observations.
+- Scenario evaluation.
+- Replay.
+- Paper simulation.
+- Telegram research notifications.
+- Data-quality and system-health notifications.
+
+Not allowed:
+
+- Broker order placement.
+- Automated live execution.
+- Automatic position management.
+- Live trading instructions or actionable real-money trading recommendations.
+
+---
+
+# PART 2 — PHASE 0: BASELINE AND REPOSITORY AUDIT
+
+Do not start implementation until this phase is complete.
+
+## Task 0.1 — Build a complete repository inventory
+
+Produce:
+
+`docs/IMPLEMENTATION_BASELINE.md`
+
+Include:
+
+- Complete source file list.
+- API routes.
+- Database tables.
+- Database migrations.
+- Engines and dependencies.
+- Scenario evaluators.
+- Dashboard panels.
+- Data providers.
+- External feeds.
+- Telegram workflows.
+- Replay and paper workflows.
+- Deployment entry points.
+- Existing test coverage.
+
+## Task 0.2 — Produce an implementation matrix
+
+Produce:
+
+`docs/FEATURE_IMPLEMENTATION_MATRIX.md`
+
+Use only these statuses:
+
+- IMPLEMENTED_AND_TESTED
+- IMPLEMENTED_NOT_TESTED
+- PARTIAL
+- BLOCKED
+- NOT_IMPLEMENTED
+- NOT_CONFIGURED
+- UNKNOWN
+
+Every status must cite a source file and test evidence where available.
+
+## Task 0.3 — Establish recoverable baseline
+
+Before code changes:
+
+1. Preserve the original repository.
+2. Preserve all existing database files.
+3. Create a verified database backup.
+4. Record current configuration versions.
+5. Record existing API response contracts.
+6. Record existing test results.
+7. Record the Git commit or baseline hash.
+
+Do not modify the original source copy.
+
+**Phase 0 exit condition:** A recoverable baseline and complete implementation matrix exist.
+
+---
+
+# PART 3 — PHASE 1: CORRECT MARKET DATA AND INSTRUMENT IDENTITY
+
+This is the first implementation priority.
+
+Files to inspect and modify as necessary:
+
+- `src/types.ts`
+- `src/data_contract.ts`
+- `src/smartapi.ts`
+- `src/store.ts`
+- `src/reconciliation.ts`
+- `src/db.ts`
+- `server.ts`
+
+## Task 1.1 — Establish canonical instrument identity
+
+Create or correct a canonical instrument identity model.
+
+Every instrument must have:
+
+- Exchange
+- Trading symbol
+- Instrument token
+- Instrument type
+- Asset class
+- Underlying
+- Contract expiry, where applicable
+- Strike, where applicable
+- Option type, where applicable
+- Lot size
+- Tick size
+- Price unit
+- Source
+- Effective date
+- Instrument status
+
+Never identify an instrument using only its underlying name.
+
+Different Futures expiries must be separate instruments.
+
+Different Options strikes and expiries must be separate instruments.
+
+Spot and Futures must never share the same market-series identity.
+
+## Task 1.2 — Correct selected-instrument freshness
+
+Inspect:
+
+- `getLiveMarketData()`
+- `compileTradeDecision()`
+- `getAdaptiveDecision()`
+- `runLiveAnalysisCycle()`
+- `getIndexAnalytics()`
+
+Remove global freshness as a condition for instrument-specific research eligibility.
+
+Implement:
+
+`getInstrumentFreshness(instrumentId)`
+
+It must return:
+
+- Last exchange timestamp
+- Last receive timestamp
+- Last valid tick
+- Last persisted tick
+- Age in milliseconds
+- Source status
+- Data-quality status
+- Freshness classification
+
+The result must be scoped to the exact instrument and active contract.
+
+A fresh NIFTY tick must never make BANKNIFTY Futures appear fresh.
+
+A fresh BANKNIFTY Futures tick must never make BANKNIFTY Spot appear fresh.
+
+## Task 1.3 — Implement correct WebSocket connection states
+
+Implement the following state machine:
+
+`DISCONNECTED → CONNECTING → AUTHENTICATED → SUBSCRIBING → SUBSCRIBED → FIRST_VALID_TICK → LIVE_CONFIRMED`
+
+Additional states:
+
+- AUTH_FAILED
+- SUBSCRIPTION_FAILED
+- STALE
+- RECONNECTING
+- DEGRADED
+- UNKNOWN
+
+Do not set LIVE_CONFIRMED before:
+
+1. Successful authentication.
+2. Subscription acknowledgement.
+3. At least one valid mapped tick.
+4. Valid exchange timestamp.
+5. Instrument identity validation.
+
+REST snapshots must not be treated as WebSocket confirmation.
+
+## Task 1.4 — Correct raw tick processing
+
+Implement this exact processing pipeline:
+
+`RECEIVE → DECODE → MAP_INSTRUMENT → VALIDATE → VALIDATE_TIME → VALIDATE_SEQUENCE → ACCEPT → PERSIST → UPDATE_LATEST_QUOTE → PUBLISH`
+
+Each rejected packet must have a rejection reason.
+
+Maintain independent counters:
+
+- Packets received
+- Packets decoded
+- Recognized instruments
+- Valid packets
+- Accepted ticks
+- Rejected ticks
+- Duplicate ticks
+- Out-of-order ticks
+- Persisted raw ticks
+- Sampled records
+- Dropped records
+
+Never use the received packet count as the accepted tick count.
+
+## Task 1.5 — Timestamp correctness
+
+Maintain:
+
+- event_time
+- receive_time
+- detection_time
+- recording_time
+- confirmation_time
+
+Rules:
+
+- Do not replace invalid exchange time with local time.
+- Do not silently convert an invalid exchange timestamp into OBSERVED.
+- Do not let an older event overwrite a newer quote.
+- Preserve sequence and chronology.
+- Store timezone explicitly.
+- Detect out-of-order events.
+- Preserve original timestamps during replay.
+
+## Task 1.6 — Raw tick persistence
+
+Separate:
+
+- Raw tick persistence
+- Sampled quote persistence
+- OHLC persistence
+- Depth snapshots
+- Historical backfill
+
+The configured raw persistence policy must match actual behaviour.
+
+If sampling is enabled, record:
+
+- Sampling interval
+- Number of accepted ticks
+- Number of persisted records
+- Number of sampled-out records
+- Number of failed writes
+- Retention period
+
+Never claim complete tick-by-tick persistence if records are sampled.
+
+### Phase 1 tests
+
+Create automated tests for:
+
+- Wrong instrument token
+- Wrong exchange
+- Invalid price
+- Invalid timestamp
+- Duplicate tick
+- Lower sequence number
+- Out-of-order packet
+- Stale quote
+- Reconnect
+- Missing subscription acknowledgement
+- REST snapshot without WebSocket tick
+- One instrument fresh while another is stale
+- Persistence failure
+- Database restart
+
+**Exit condition:** No instrument can borrow another instrument's freshness, price or connection status.
+
+---
+
+# PART 4 — PHASE 2: CORRECT SPOT/FUTURES PRICE AND DIRECTION LOGIC
+
+Files:
+
+- `src/store.ts`
+- `src/reconciliation.ts`
+- `src/types.ts`
+- `src/data_contract.ts`
+- `server.ts`
+- `src/dashboard.html`
+
+## Task 2.1 — Fix `getIndexAnalytics()`
+
+The selected chart asset must determine the analytics source.
+
+Implement strict selection:
+
+- SPOT → Spot bars only.
+- FUTURES → selected Futures contract only.
+- OPTIONS → selected option contract only.
+- EQUITY → selected Equity instrument only.
+- MCX → selected commodity contract only.
+
+Do not silently substitute Futures for Spot because Futures bars are available.
+
+Do not use Futures structure on a Spot chart.
+
+Do not use Spot structure on a Futures chart.
+
+## Task 2.2 — Correct daily return calculation
+
+Use:
+
+`Current session Spot LTP`
+
+compared with:
+
+`Previous completed official Spot session close`
+
+Calculate:
+
+`Daily Change = Current Spot LTP - Previous Completed Close`
+
+`Daily Return % = Daily Change / Previous Completed Close × 100`
+
+Validate:
+
+- Correct exchange session.
+- Previous session date.
+- Current session date.
+- Market open/closed status.
+- Current LTP freshness.
+- Previous completed candle.
+- Data source and timezone.
+
+A forming daily candle must never be mistaken for a completed daily close.
+
+## Task 2.3 — Separate daily and intraday structure
+
+Create independent outputs:
+
+- DAILY_SPOT_DIRECTION
+- INTRADAY_SPOT_STRUCTURE
+- INTRADAY_FUTURES_STRUCTURE
+- HIGHER_TIMEFRAME_CONTEXT
+- CROSS_TIMEFRAME_CONFLICT
+
+Do not collapse these into one direction.
+
+A positive daily close and bearish 5-minute structure may coexist.
+
+The dashboard must show the distinction explicitly.
+
+## Task 2.4 — Correct protected market structure
+
+Use confirmed swing points and actual chronological structure events.
+
+Implement and test:
+
+- HH
+- HL
+- LH
+- LL
+- BOS Up
+- BOS Down
+- CHoCH Up
+- CHoCH Down
+- Protected swing high
+- Protected swing low
+- Swing confirmation delay
+
+Do not use a simple slope or first-half/second-half comparison as a substitute for BOS/CHoCH.
+
+A swing cannot be used before its confirmation.
+
+## Task 2.5 — Correct Spot/Futures reconciliation
+
+Basis is valid only when:
+
+- Both quotes exist.
+- Both are fresh.
+- Contract is valid.
+- Contract is not expired.
+- Timestamp skew is within configured tolerance.
+- Both quotes have acceptable source quality.
+
+Separate:
+
+- LIVE_BASIS
+- HISTORICAL_BASIS
+- STALE_BASIS
+- INVALID_BASIS
+- UNKNOWN_BASIS
+
+Never show historical or stale basis as LIVE.
+
+### Phase 2 tests
+
+Create exact regression tests for:
+
+- BANKNIFTY positive daily close and bearish intraday structure.
+- BANKNIFTY negative daily close and bullish intraday recovery.
+- NIFTY positive daily close and bearish Futures structure.
+- Spot/Futures timestamp mismatch.
+- Expired Futures contract.
+- Missing Spot.
+- Missing Futures.
+- Stale Spot and fresh Futures.
+- Fresh Spot and stale Futures.
+- Historical data mixed with live data.
+
+**Exit condition:** API, dashboard, decision engine and Telegram all use the same canonical price and direction context.
+
+---
+
+# PART 5 — PHASE 3: 37-ENGINE EXECUTION AND TELEMETRY
+
+Files:
+
+- `src/engines_core.ts`
+- `src/store.ts`
+- `src/types.ts`
+- `src/db.ts`
+- `server.ts`
+- `src/dashboard.html`
+
+Preserve all 37 engine identifiers.
+
+## Task 3.1 — Register and map engines
+
+Create one authoritative engine registry.
+
+For each engine define:
+
+- Engine ID
+- Name
+- Purpose
+- Input schema
+- Output schema
+- Dependencies
+- Supported asset classes
+- Supported timeframes
+- Required data
+- Optional data
+- Execution function
+- Error handling
+- Tests
+
+## Task 3.2 — Correct actual execution ledger
+
+Every engine invocation must write an execution record.
+
+Record:
+
+- Engine ID
+- Instrument ID
+- Asset class
+- Timeframe
+- Invocation ID
+- Input event IDs
+- Output event IDs
+- Start time
+- End time
+- Execution status
+- Failure reason
+- Dependency status
+- Configuration version
+- Code version
+
+Do not fabricate execution count or last-success timestamp from PASS status.
+
+A registered engine is not an executed engine.
+
+An executed engine is not necessarily a successful engine.
+
+A successful execution is not necessarily a validated output.
+
+These states must remain separate.
+
+## Task 3.3 — Correct E27–E36
+
+Implement and verify the actual functions for:
+
+- E27 Scenario Registry
+- E28 Event Relationship Engine
+- E29 Scenario Matcher
+- E30 Scenario Discovery
+- E31 Scenario Competition
+- E32 Regime Transition
+- E33 Outcome Attribution
+- E34 Probability Calibration
+- E35 No-Lookahead Auditor
+- E36 Scenario Dashboard and Evaluation
+
+Do not assign PASS merely because bars or events exist.
+
+Each engine must have real execution evidence and a test.
+
+## Task 3.4 — Multi-asset execution coverage
+
+Report engine coverage independently for:
+
+- NIFTY Spot
+- BANKNIFTY Spot
+- NIFTY Futures
+- BANKNIFTY Futures
+- NIFTY 500 Equities
+- MCX Commodities
+- Options
+
+A globally healthy engine registry must not imply that every engine has valid inputs for every asset.
+
+### Phase 3 tests
+
+- All 37 engines registered.
+- All 37 invocation paths tested.
+- Missing dependency.
+- Stale input.
+- Invalid input.
+- Engine exception.
+- Engine timeout.
+- Database write failure.
+- Restart and ledger recovery.
+- Asset-specific execution coverage.
+
+**Exit condition:** Dashboard engine status must come from actual execution records.
+
+---
+
+# PART 6 — PHASE 4: ADAPTIVE DECISION ENGINE
+
+Files:
+
+- `src/decision_engine.ts`
+- `src/decision_governance.ts`
+- `src/evidence_modules.ts`
+- `src/evidence_policy.ts`
+- `src/scenario_engine.ts`
+- `src/scenario_evaluators.ts`
+- `src/store.ts`
+
+## Task 4.1 — Preserve existing legacy decision flow
+
+Do not delete `compileTradeDecision()`.
+
+Before changing it:
+
+1. Map every input.
+2. Map every output.
+3. Identify all callers.
+4. Identify every database dependency.
+5. Identify every dashboard consumer.
+6. Identify every Telegram consumer.
+7. Create regression fixtures.
+
+Keep legacy and Adaptive decisions separately observable until parity and correctness tests pass.
+
+## Task 4.2 — Preserve S01–S15
+
+All existing scenario definitions must remain available.
+
+Each scenario must independently evaluate:
+
+- Required evidence
+- Optional evidence
+- Contradictory evidence
+- Missing evidence
+- Data quality
+- Applicable timeframe
+- Instrument type
+- Invalidation
+- Timeout
+- Lifecycle
+
+## Task 4.3 — Correct 3-of-5 policy
+
+Implement a fixed, documented evidence policy.
+
+Missing data must never reduce the threshold.
+
+Only an explicitly documented NOT_APPLICABLE group may be excluded.
+
+For each decision output:
+
+- Required groups
+- Applicable groups
+- Passed groups
+- Failed groups
+- Contradicted groups
+- Missing groups
+- Effective threshold
+- Policy version
+
+If insufficient evidence exists, return WATCH, UNKNOWN, CONFLICTED or BLOCKED as appropriate.
+
+Do not force a directional result.
+
+## Task 4.4 — Correct P1–P6
+
+P1 Structure and Liquidity  
+P2 Displacement and Momentum  
+P3 Zones and Price Reaction  
+P4 Higher-Timeframe Context  
+P5 Derivatives and Microstructure  
+P6 Data Integrity and Session Context
+
+Each module must be instrument-scoped and timeframe-scoped.
+
+Each output must identify its source evidence.
+
+P1–P6 must not be treated as a universal sequential gate.
+
+## Task 4.5 — Correct competing scenarios
+
+All eligible scenarios must be evaluated independently.
+
+Preserve:
+
+- Bullish Reversal
+- Bearish Reversal
+- Bullish Continuation
+- Bearish Continuation
+- Range Rotation
+- Range Breakout
+- Range Breakdown
+- Failed Breakout
+- Failed Breakdown
+- Volatility Expansion
+- Volatility Compression
+- Gap Continuation
+- Gap Reversal
+- Auction Failure
+- No Clear Scenario
+
+If credible scenarios conflict, preserve both.
+
+Do not silently delete the losing hypothesis.
+
+## Task 4.6 — Correct calibration
+
+Use:
+
+- Chronological training split
+- Validation split
+- Untouched test split
+- Purge/embargo where needed
+- Instrument-specific cohorts
+- Asset-specific cohorts
+- Timeframe-specific cohorts
+- Scenario-specific outcomes
+
+Synthetic benchmark data must not enter real-market calibration.
+
+Minimum sample count alone does not prove calibration.
+
+Use proper calibration metrics and report sample counts and confidence intervals.
+
+**Exit condition:** Decision results are deterministic, evidence-linked, conflict-aware and do not claim unsupported probabilities.
+
+---
+
+# PART 7 — PHASE 5: FULL NIFTY 500 IMPLEMENTATION
+
+Files:
+
+- `src/universe_master.ts`
+- `src/smartapi.ts`
+- `src/store.ts`
+- `src/db.ts`
+- `src/types.ts`
+- `server.ts`
+- `src/dashboard.html`
+
+## Task 5.1 — Official constituent master
+
+Do not use a manually curated 500-symbol array as the authoritative universe.
+
+Use an official constituent source or a verified licensed source.
+
+Store:
+
+- Symbol
+- Token
+- Company name
+- ISIN
+- Sector
+- Industry
+- Official index weight
+- Effective date
+- Membership status
+- Source
+- Source timestamp
+
+Preserve historical constituent membership.
+
+Do not silently classify unknown or unverified symbols as official active constituents.
+
+## Task 5.2 — Fix import and persistence
+
+Correct `nse_symbol` versus `symbol` mapping.
+
+Support documented input schemas.
+
+Validate all 500 records.
+
+Reject duplicates and invalid records with reasons.
+
+Persist the official universe.
+
+Load persisted records on application startup.
+
+Database must be the authoritative runtime store, with source files used for initial seed or controlled import.
+
+## Task 5.3 — Implement full-universe data coverage
+
+For each stock:
+
+- Live quote availability
+- Quote freshness
+- Historical coverage
+- Supported tick mode
+- Subscription status
+- Missing fields
+- Data-quality status
+
+Never silently omit a stock.
+
+## Task 5.4 — Implement all-stock research
+
+Remove hardcoded 10-stock limitations from:
+
+- `syncScenariosFromHistoryAndLive()`
+- `compileEquityDecisions()`
+- `runFullStrategySuiteAndSave()`
+
+Implement a scalable scheduled evaluator for all eligible NIFTY 500 constituents.
+
+Do not attempt to run all heavy computations synchronously in one HTTP request.
+
+Use bounded queues and resource-aware scheduling.
+
+## Task 5.5 — Breadth and sector analytics
+
+Implement:
+
+- Advance/decline
+- Unchanged
+- Missing/unavailable
+- Weighted breadth
+- Unweighted breadth
+- Sector breadth
+- Relative strength
+- Index contribution
+- Volume participation
+- New highs/lows
+- Stock-level events
+
+Official weights and proxy weights must remain separate.
+
+**Exit condition:** All active constituents appear in the universe and each has an explicit data and analysis coverage status.
+
+---
+
+# PART 8 — PHASE 6: MCX COMMODITY INTEGRATION
+
+Files:
+
+- `src/mcx_commodities.ts`
+- `src/types.ts`
+- `src/smartapi.ts`
+- `src/db.ts`
+- `src/store.ts`
+- `server.ts`
+- `src/dashboard.html`
+
+## Task 6.1 — Official instrument master
+
+Use verified exchange/broker contract master.
+
+Do not rely exclusively on 14 hardcoded commodity specifications.
+
+Resolve all supported contracts and their metadata.
+
+## Task 6.2 — Contract-specific data
+
+Store:
+
+- Contract identity
+- Expiry
+- Lot size
+- Tick size
+- Price unit
+- Multiplier
+- Session
+- Exchange
+- Token
+- Data source
+- Freshness
+
+## Task 6.3 — Correct session and history
+
+Replace fixed session assumptions with verified contract/session calendar.
+
+Add holiday handling.
+
+Distinguish:
+
+- Previous bar close
+- Previous completed session close
+- Current session LTP
+
+Do not calculate daily change using previous 5m bar.
+
+Correct ATR using standard True Range methodology.
+
+Use timeframe-appropriate realized volatility annualization.
+
+## Task 6.4 — Integrate MCX into research engine
+
+MCX must use the common engine framework with commodity-specific policies.
+
+Integrate:
+
+- Structure
+- Liquidity
+- FVG/OB
+- Displacement
+- Auction
+- Futures OI
+- Volatility
+- Cross-market context
+- Scenario evaluation
+- Evidence governance
+- Replay
+- Paper evaluation
+
+Do not use NIFTY/BANKNIFTY thresholds without commodity-specific validation.
+
+**Exit condition:** Every supported commodity contract has explicit live/history status and engine coverage.
+
+---
+
+# PART 9 — PHASE 7: FUTURES, OPTIONS, GREEKS AND ORDER FLOW
+
+Files:
+
+- `src/smartapi.ts`
+- `src/store.ts`
+- `src/types.ts`
+- `src/evidence_modules.ts`
+- `src/db.ts`
+
+Implement and validate:
+
+## Futures
+
+- LTP
+- OHLC
+- Volume
+- OI
+- Change in OI
+- Basis
+- Near/next expiry
+- Rollover
+- Bid/ask
+- Available depth
+- Volume profile
+- VWAP
+
+## Options
+
+- CE/PE
+- Strike
+- Expiry
+- OI
+- Change in OI
+- Volume
+- PCR
+- IV
+- Delta
+- Gamma
+- Theta
+- Vega
+- Rho where available
+- ATM/ITM/OTM
+- Strike concentration
+- Greeks freshness
+- Underlying synchronization
+
+Missing data must remain UNKNOWN.
+
+## Order flow
+
+Implement only source-supported information:
+
+- Trade-side classification
+- CVD
+- Bid/ask
+- Depth imbalance
+- Spread
+- Volume delta
+- Available footprint information
+
+Actual exchange aggressor data and proxy inference must be separately labelled.
+
+Do not claim to identify hidden institutional orders or deliberate stop hunting from chart patterns.
+
+---
+
+# PART 10 — PHASE 8: MARKET STRUCTURE AND SCREENSHOT REGRESSION
+
+Use the actual screenshots supplied by the user.
+
+Create permanent fixtures for:
+
+- 11 December
+- 3 December
+- 1 December
+- 26 November
+
+Validate:
+
+- HH/HL/LH/LL
+- BOS
+- CHoCH
+- Liquidity
+- Sweep
+- Reclaim
+- Rejection
+- Failed sweep
+- FVG
+- OB
+- Zone lifecycle
+- Regime transitions
+
+Preserve chronological events.
+
+A later event must not rewrite earlier history.
+
+A sweep must not automatically become a reversal.
+
+Do not invent exact candle values or timestamps from screenshots.
+
+If exact market data is unavailable, test the observable structural sequence and mark numerical comparison unavailable.
+
+---
+
+# PART 11 — PHASE 9: TELEGRAM CORRECTIONS
+
+Files:
+
+- `src/telegram_validator.ts`
+- `src/smartapi.ts`
+- `src/store.ts`
+- `src/db.ts`
+- `src/paper_sim.ts`
+
+## Task 9.1 — Validate directional messages
+
+Block or downgrade a directional message when:
+
+- Direction contradicts required structure.
+- Required evidence is missing.
+- Scenario family is inconsistent.
+- Instrument identity is wrong.
+- Quote is stale.
+- Data contract fails.
+- Evidence conflict is unresolved.
+
+Do not allow generic text such as WARNING or CONFLICT to bypass validation.
+
+## Task 9.2 — Stable alert identity
+
+Use:
+
+- Instrument
+- Scenario
+- Timeframe
+- Event ID
+- Lifecycle transition
+- Configuration version
+
+Prevent duplicate alerts.
+
+Allow legitimate new lifecycle events.
+
+## Task 9.3 — Options message validation
+
+Validate token, expiry, strike, CE/PE, bid/ask, spread, OI, volume, Greeks and freshness.
+
+Zero quantity must be rejected.
+
+Missing required fields must not be silently accepted.
+
+## Task 9.4 — System-health messages
+
+SYSTEM_HEALTH messages must never be treated as directional research messages.
+
+Prevent target, entry and stop-related content from appearing in system-health alerts.
+
+## Task 9.5 — Historical Telegram regression
+
+Reproduce the user's historical Telegram examples as exact regression fixtures.
+
+Compare expected and actual:
+
+- Direction
+- Instrument
+- Timeframe
+- Scenario
+- Evidence
+- Contradictions
+- Alert status
+- Deduplication
+- Message category
+
+---
+
+# PART 12 — PHASE 10: PAPER SIMULATION AND REPLAY
+
+Files:
+
+- `src/paper_sim.ts`
+- `src/replay_harness.ts`
+- `src/scenario_engine.ts`
+- `src/threshold_profiles.ts`
+
+## Paper simulation
+
+Block:
+
+- BLOCKED decisions
+- Unresolved directional conflicts
+- Invalid instrument identity
+- Stale required data
+- Zero quantity
+- Invalid contract
+- Missing required simulation inputs
+
+Correct outcomes:
+
+- TARGET_HIT
+- INITIAL_SL_HIT
+- TRAILING_SL_HIT
+- GAP_EXIT
+- TIMEOUT
+- INVALIDATED
+- UNRESOLVED
+
+Separate:
+
+- Signal price
+- Reference entry price
+- Simulated fill price
+- Exit price
+- Gross result
+- Estimated costs
+- Net result
+
+Do not label 10 completed simulations as CALIBRATED.
+
+## Replay
+
+Implement:
+
+- Chronological event replay
+- Completed-bar-only processing
+- HTF as-of filtering
+- No future candle access
+- No outcome leakage
+- Deterministic execution
+- Prefix-invariance
+- Configuration version comparison
+- Historical screenshot regression
+- Independent train/validation/test evaluation
+
+Replay must use the same decision code as live research, with controlled data-source adapters.
+
+**Exit condition:** Replay and paper results are reproducible and have no future-information leakage.
+
+---
+
+# PART 13 — PHASE 11: EXTERNAL FEEDS
+
+Files:
+
+- `src/external_feeds.ts`
+- `src/store.ts`
+- `src/db.ts`
+- `server.ts`
+
+Support:
+
+- GIFT NIFTY
+- USD/INR
+- DXY
+- US 10Y
+- Crude Oil
+- FII/DII
+- Event calendar
+- India VIX
+- Other approved sources
+
+Every feed must have:
+
+- Source
+- Timestamp
+- Timezone
+- Freshness
+- Delay
+- Data quality
+- Licence/entitlement status
+
+If a feed is unavailable, return UNKNOWN.
+
+Do not replace missing values with estimates and label them OBSERVED.
+
+MCX Crude Oil Futures and external macro Crude Oil feeds must be separate instruments.
+
+---
+
+# PART 14 — PHASE 12: DATABASE AND API CONSISTENCY
+
+Files:
+
+- `src/db.ts`
+- `src/store.ts`
+- `src/data_contract.ts`
+- `server.ts`
+
+Inspect every new database table.
+
+A schema-only table is not a completed feature.
+
+For every table verify:
+
+- Create
+- Insert
+- Update
+- Read
+- Startup reload
+- Migration
+- Backup
+- Restore
+- Integrity
+- Indexes
+- Retention
+
+Implement the missing persistence and reload paths for:
+
+- NIFTY 500 membership
+- Sector/index weights
+- MCX contract/session metadata
+- Subscription coverage
+- Cross-asset synchronization
+- Feed entitlement
+- Engine execution ledger
+- Telegram regression ledger
+
+All API outputs must use canonical typed response contracts.
+
+Dashboard and Telegram must not calculate their own competing versions of core market direction.
+
+---
+
+# PART 15 — PHASE 13: DASHBOARD
+
+File:
+
+`src/dashboard.html`
+
+Preserve the existing design unless a specific defect requires modification.
+
+Required sections:
+
+1. System Overview
+2. Index Monitor
+3. Market Structure
+4. Liquidity Map
+5. Futures and OI
+6. Options Chain
+7. Greeks and IV
+8. Order Flow
+9. Auction Profile
+10. Scenario Intelligence
+11. Evidence Ledger
+12. Replay and Backtest
+13. Paper Simulation
+14. System Health
+15. Settings
+16. NIFTY 500 Universe
+17. Sector and Breadth
+18. Commodity Market
+
+Display separately:
+
+- Spot LTP
+- Futures LTP
+- Basis
+- Daily direction
+- Intraday Spot structure
+- Intraday Futures structure
+- HTF context
+- Timestamp skew
+- Quote freshness
+- Tick counters
+- Feed quality
+- Scenario conflicts
+- Engine invocation status
+- Missing data
+- Historical versus live source
+
+Do not show PASS if no real execution exists.
+
+Do not show LIVE if the feed is only a REST snapshot.
+
+Do not show CALIBRATED based only on a minimum sample count.
+
+Do not show zero for UNKNOWN data.
+
+---
+
+# PART 16 — PHASE 14: SECURITY AND DEPLOYMENT
+
+Files:
+
+- `server.ts`
+- `package.json`
+- `package-lock.json`
+- `deployment/termux/`
+- `deployment/windows/`
+- `scripts/`
+
+## Security
+
+Default server binding must be loopback.
+
+LAN exposure must require explicit configuration.
+
+Never log:
+
+- API keys
+- TOTP secrets
+- JWT secrets
+- Telegram bot tokens
+- Broker credentials
+
+Never overwrite an existing `.env` file.
+
+## Deployment
+
+Preserve existing one-click launchers.
+
+Support:
+
+- Termux Android
+- Windows
+- Clean installation
+- Existing database migration
+- Graceful shutdown
+- Restart
+- Reconnect
+- Health check
+- Log rotation
+- Storage monitoring
+- Backup and restore
+
+The system must be measured against:
+
+- 4 GB RAM target
+- 2.3 GHz processor target
+- 20 GB storage target
+
+Do not claim compatibility without running the tests on the target environment.
+
+---
+
+# PART 17 — PHASE 15: BUILD, TEST AND RELEASE GATES
+
+The project must not be declared complete until all applicable gates pass.
+
+| Gate | Required result |
+|---|---|
+| G0 | Baseline and backup verified |
+| G1 | Instrument and tick integrity |
+| G2 | Spot/Futures reconciliation |
+| G3 | 37-engine execution ledger |
+| G4 | Adaptive 3-of-5 governance |
+| G5 | NIFTY 500 complete universe |
+| G6 | MCX supported-contract integration |
+| G7 | Futures/Options/order-flow validation |
+| G8 | Screenshot regressions |
+| G9 | Telegram regressions |
+| G10 | Paper simulation validation |
+| G11 | Replay/no-lookahead validation |
+| G12 | Dashboard/API consistency |
+| G13 | Database persistence and restore |
+| G14 | Security validation |
+| G15 | Termux/Windows deployment |
+
+For every gate, provide:
+
+- Test command
+- Test input
+- Expected result
+- Actual result
+- PASS/FAIL
+- Failure log
+- Corrected files
+- Remaining limitations
+
+Do not mark a gate PASS because another gate passed.
+
+---
+
+# PART 18 — REQUIRED FINAL DELIVERABLES
+
+The completed implementation must include:
+
+1. Corrected source code.
+2. Additive database migrations.
+3. Updated configuration.
+4. Updated data dictionary.
+5. Updated engine dependency map.
+6. Actual 37-engine execution report.
+7. Spot/Futures reconciliation report.
+8. Tick-data integrity report.
+9. NIFTY 500 universe report.
+10. NIFTY 500 coverage report.
+11. MCX instrument and coverage report.
+12. Adaptive decision regression report.
+13. Screenshot regression report.
+14. Telegram regression report.
+15. Paper simulation report.
+16. Replay/no-lookahead report.
+17. Build and test report.
+18. Security report.
+19. Termux deployment report.
+20. Windows deployment report.
+21. Database backup/restore report.
+22. Final implemented/not-implemented matrix.
+23. Change log.
+24. Rollback instructions.
+
+---
+
+# PART 19 — REQUIRED DEVELOPMENT WORKFLOW
+
+Execute one phase at a time.
+
+For every phase:
+
+1. Read the relevant source files completely.
+2. Trace all callers and dependencies.
+3. Write the implementation changes.
+4. Add automated tests.
+5. Run the targeted tests.
+6. Fix all regressions.
+7. Run the full relevant test suite.
+8. Inspect the actual diff.
+9. Update documentation.
+10. Record evidence and remaining limitations.
+11. Only then start the next phase.
+
+Do not make large unrelated changes in one commit.
+
+Do not skip a failing test and continue as if the phase passed.
+
+Do not invent missing credentials, source data, instrument metadata or external-feed values.
+
+Do not replace a missing external source with synthetic data and label it real.
+
+Do not silently alter the user's requirements.
+
+If an essential external dependency is unavailable, implement its adapter and validation contract, leave runtime state UNKNOWN, document the blocker and continue with independent work.
+
+# FINAL INSTRUCTION
+
+Your objective is to make the EXISTING BNF-AI repository work correctly, not to create a new project that merely resembles it.
+
+Preserve its existing architecture, existing decision flow, 37-engine scope, scenario logic, user requirements, historical evidence and deployment constraints.
+
+The most important priority is:
+
+**Correct data → Correct instrument identity → Correct analytics → Correct evidence → Correct decisions → Correct alerts → Correct paper evaluation → Verified deployment.**
+
+Do not reverse this order.
+
+Do not claim completion without execution evidence.
+
+The final system must be transparent when data is missing, stale, conflicting, unavailable or unverified.
+
+A correct UNKNOWN result is better than a fabricated LIVE, PASS, BULLISH, BEARISH or CALIBRATED result.

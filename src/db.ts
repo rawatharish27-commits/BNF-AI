@@ -6,9 +6,14 @@ import type {
   AlertDeliveryRecord,
   AuditLogRecord,
   BarRevisionEvent,
+  CommoditySessionMetadataRecord,
+  CrossAssetSyncAuditRecord,
   DepthSnapshot,
+  EngineExecutionLedgerRecord,
+  FeedEntitlementRecord,
   LifecycleTransitionRecord,
   MarketConditionSeed,
+  Nifty500MembershipHistoryRecord,
   OutcomeAttributionRecord,
   ProvisionalDiscoveryCandidate,
   ProvisionalReviewStatus,
@@ -18,6 +23,10 @@ import type {
   ResearchEvent,
   SavedBacktestRun,
   ScenarioMatchCandidate,
+  SectorIndexWeightRecord,
+  SubscriptionCoverageSummary,
+  TelegramRegressionRecord,
+  UnderlyingPriceReconciliation,
 } from "./types.js";
 
 const ROOT = process.cwd();
@@ -529,11 +538,13 @@ class ResearchDatabase {
     safeAlter("ALTER TABLE raw_events ADD COLUMN recording_time TEXT");
     safeAlter("ALTER TABLE raw_events ADD COLUMN confirmation_time TEXT");
     safeAlter("ALTER TABLE raw_events ADD COLUMN local_sequence INTEGER");
+    safeAlter("ALTER TABLE engine_execution_ledger ADD COLUMN payload_json TEXT");
 
     try {
       const migrations: Array<[string, string, string]> = [
         ["2026-12-17-001-universe-mcx", "Add NIFTY 500 universe, MCX contract master, and tick audit tables", "DROP TABLE IF EXISTS telegram_regression_ledger;"],
         ["2026-12-17-002-raw-timestamps", "Add 5-timestamp Blueprint provenance columns on raw_events", ""],
+        ["2026-12-17-003-engine-ledger-provenance", "Add payload_json invocation provenance column to engine_execution_ledger", ""],
       ];
       const stmt = db.prepare(
         `INSERT OR IGNORE INTO schema_migrations (migration_id, description, applied_at, status, rollback_sql)
@@ -594,9 +605,17 @@ class ResearchDatabase {
           backtest_runs: countOf("backtest_runs"),
           market_condition_library: countOf("market_condition_library"),
           instrument_universe_master: countOf("instrument_universe_master"),
+          nifty500_membership_history: countOf("nifty500_membership_history"),
+          sector_index_weights: countOf("sector_index_weights"),
           mcx_contract_master: countOf("mcx_contract_master"),
+          commodity_session_metadata: countOf("commodity_session_metadata"),
           raw_tick_audit: countOf("raw_tick_audit"),
           tick_quality_ledger: countOf("tick_quality_ledger"),
+          subscription_coverage: countOf("subscription_coverage"),
+          cross_asset_sync_audit: countOf("cross_asset_sync_audit"),
+          feed_entitlement_status: countOf("feed_entitlement_status"),
+          engine_execution_ledger: countOf("engine_execution_ledger"),
+          telegram_regression_ledger: countOf("telegram_regression_ledger"),
           schema_migrations: countOf("schema_migrations"),
         },
       };
@@ -2534,6 +2553,444 @@ class ResearchDatabase {
       );
     } catch {
       // non-fatal
+    }
+  }
+
+  saveNifty500MembershipHistory(events: Nifty500MembershipHistoryRecord[]): number {
+    if (!this.db || !events.length) return 0;
+    try {
+      const stmt = this.db.prepare(`
+        INSERT OR IGNORE INTO nifty500_membership_history (
+          event_id, index_id, nse_symbol, action, effective_date, source, recorded_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `);
+      this.db.exec("BEGIN");
+      let count = 0;
+      try {
+        for (const ev of events) {
+          stmt.run(
+            ev.event_id,
+            ev.index_id,
+            ev.nse_symbol,
+            ev.action,
+            ev.effective_date,
+            ev.source,
+            ev.recorded_at
+          );
+          count++;
+        }
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
+      return count;
+    } catch {
+      return 0;
+    }
+  }
+
+  loadNifty500MembershipHistory(limit = 600): Nifty500MembershipHistoryRecord[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM nifty500_membership_history ORDER BY rowid DESC LIMIT ?")
+        .all(limit) as Array<Record<string, unknown>>;
+      return rows.map((r) => ({
+        event_id: String(r.event_id || ""),
+        index_id: String(r.index_id || "NIFTY_500"),
+        nse_symbol: String(r.nse_symbol || ""),
+        action: (String(r.action || "INITIAL").toUpperCase() as Nifty500MembershipHistoryRecord["action"]),
+        effective_date: String(r.effective_date || ""),
+        source: String(r.source || ""),
+        recorded_at: String(r.recorded_at || ""),
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  saveSectorIndexWeights(weights: SectorIndexWeightRecord[]): number {
+    if (!this.db || !weights.length) return 0;
+    try {
+      const stmt = this.db.prepare(`
+        INSERT OR REPLACE INTO sector_index_weights (
+          sector, index_id, member_count, total_weight, weight_source, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?)
+      `);
+      this.db.exec("BEGIN");
+      let count = 0;
+      try {
+        for (const w of weights) {
+          stmt.run(
+            w.sector,
+            w.index_id,
+            w.member_count,
+            w.total_weight,
+            w.weight_source,
+            w.updated_at
+          );
+          count++;
+        }
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
+      return count;
+    } catch {
+      return 0;
+    }
+  }
+
+  loadSectorIndexWeights(): SectorIndexWeightRecord[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM sector_index_weights ORDER BY member_count DESC, sector ASC")
+        .all() as Array<Record<string, unknown>>;
+      return rows.map((r) => ({
+        sector: String(r.sector || ""),
+        index_id: String(r.index_id || "NIFTY_500"),
+        member_count: Number(r.member_count || 0),
+        total_weight: r.total_weight != null ? Number(r.total_weight) : null,
+        weight_source: (String(r.weight_source || "UNKNOWN").toUpperCase() as SectorIndexWeightRecord["weight_source"]),
+        updated_at: String(r.updated_at || ""),
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  saveCommoditySessionMetadata(sessions: CommoditySessionMetadataRecord[]): number {
+    if (!this.db || !sessions.length) return 0;
+    try {
+      const stmt = this.db.prepare(`
+        INSERT OR REPLACE INTO commodity_session_metadata (
+          commodity, trading_session, morning_open, evening_close, timezone, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?)
+      `);
+      this.db.exec("BEGIN");
+      let count = 0;
+      try {
+        for (const s of sessions) {
+          stmt.run(
+            s.commodity,
+            s.trading_session,
+            s.morning_open,
+            s.evening_close,
+            s.timezone || "Asia/Kolkata",
+            s.updated_at
+          );
+          count++;
+        }
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
+      return count;
+    } catch {
+      return 0;
+    }
+  }
+
+  loadCommoditySessionMetadata(): CommoditySessionMetadataRecord[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM commodity_session_metadata ORDER BY commodity ASC")
+        .all() as Array<Record<string, unknown>>;
+      return rows.map((r) => ({
+        commodity: String(r.commodity || ""),
+        trading_session: String(r.trading_session || ""),
+        morning_open: String(r.morning_open || "09:00"),
+        evening_close: String(r.evening_close || "23:30"),
+        timezone: String(r.timezone || "Asia/Kolkata"),
+        updated_at: String(r.updated_at || ""),
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  saveSubscriptionCoverage(summary: SubscriptionCoverageSummary): void {
+    if (!this.db) return;
+    try {
+      const recordedAt = summary.generated_at || new Date().toISOString();
+      const snapshotId = `SUB_${recordedAt}_${summary.total_subscribed_tokens}_${summary.unresolved_tokens_count}`;
+      const totalRequested = summary.total_subscribed_tokens + summary.unresolved_tokens_count + summary.backfill_queue_depth;
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO subscription_coverage (
+            snapshot_id, recorded_at, total_requested, subscribed_count, queued_count, missing_count, payload_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          snapshotId,
+          recordedAt,
+          totalRequested,
+          summary.total_subscribed_tokens,
+          summary.backfill_queue_depth,
+          summary.unresolved_tokens_count,
+          JSON.stringify(summary)
+        );
+      this.db.exec(
+        "DELETE FROM subscription_coverage WHERE rowid NOT IN (SELECT rowid FROM subscription_coverage ORDER BY rowid DESC LIMIT 200)"
+      );
+    } catch {
+      // non-fatal
+    }
+  }
+
+  loadLatestSubscriptionCoverage(): SubscriptionCoverageSummary | null {
+    if (!this.db) return null;
+    try {
+      const row = this.db
+        .prepare("SELECT payload_json FROM subscription_coverage ORDER BY rowid DESC LIMIT 1")
+        .get() as { payload_json?: string } | undefined;
+      if (!row?.payload_json) return null;
+      return JSON.parse(row.payload_json) as SubscriptionCoverageSummary;
+    } catch {
+      return null;
+    }
+  }
+
+  saveCrossAssetSyncAudit(rec: UnderlyingPriceReconciliation): void {
+    if (!this.db) return;
+    try {
+      const evaluatedAt = rec.evaluated_at || new Date().toISOString();
+      const syncId = `SYNC_${rec.underlying}_${evaluatedAt}_${rec.basis_classification}`;
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO cross_asset_sync_audit (
+            sync_id, underlying, evaluated_at, spot_ltp, futures_ltp, skew_seconds, basis, basis_status, source_quality, payload_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          syncId,
+          rec.underlying,
+          evaluatedAt,
+          rec.spot_ltp,
+          rec.futures_ltp,
+          rec.timestamp_skew_seconds,
+          rec.basis,
+          `${rec.basis_status}:${rec.basis_classification || rec.reconciliation_status}`,
+          `${rec.spot_freshness}/${rec.futures_freshness}`,
+          JSON.stringify(rec)
+        );
+      this.db.exec(
+        "DELETE FROM cross_asset_sync_audit WHERE rowid NOT IN (SELECT rowid FROM cross_asset_sync_audit ORDER BY rowid DESC LIMIT 500)"
+      );
+    } catch {
+      // non-fatal
+    }
+  }
+
+  loadCrossAssetSyncAudits(limit = 100): CrossAssetSyncAuditRecord[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM cross_asset_sync_audit ORDER BY rowid DESC LIMIT ?")
+        .all(limit) as Array<Record<string, unknown>>;
+      return rows.map((r) => ({
+        sync_id: String(r.sync_id || ""),
+        underlying: String(r.underlying || ""),
+        evaluated_at: String(r.evaluated_at || ""),
+        spot_ltp: r.spot_ltp != null ? Number(r.spot_ltp) : null,
+        futures_ltp: r.futures_ltp != null ? Number(r.futures_ltp) : null,
+        skew_seconds: r.skew_seconds != null ? Number(r.skew_seconds) : null,
+        basis: r.basis != null ? Number(r.basis) : null,
+        basis_status: String(r.basis_status || ""),
+        source_quality: String(r.source_quality || ""),
+        payload: r.payload_json ? (JSON.parse(String(r.payload_json)) as Record<string, unknown>) : {},
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  saveFeedEntitlementStatuses(items: FeedEntitlementRecord[]): number {
+    if (!this.db || !items.length) return 0;
+    try {
+      const stmt = this.db.prepare(`
+        INSERT OR REPLACE INTO feed_entitlement_status (
+          feed_name, status, source, entitlement_note, updated_at
+        ) VALUES (?, ?, ?, ?, ?)
+      `);
+      this.db.exec("BEGIN");
+      let count = 0;
+      try {
+        for (const item of items) {
+          stmt.run(item.feed_name, item.status, item.source, item.entitlement_note, item.updated_at);
+          count++;
+        }
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
+      return count;
+    } catch {
+      return 0;
+    }
+  }
+
+  loadFeedEntitlementStatuses(): FeedEntitlementRecord[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM feed_entitlement_status ORDER BY feed_name ASC")
+        .all() as Array<Record<string, unknown>>;
+      return rows.map((r) => ({
+        feed_name: String(r.feed_name || ""),
+        status: (String(r.status || "UNKNOWN").toUpperCase() as FeedEntitlementRecord["status"]),
+        source: String(r.source || ""),
+        entitlement_note: String(r.entitlement_note || ""),
+        updated_at: String(r.updated_at || ""),
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  saveEngineExecutionLedger(entries: EngineExecutionLedgerRecord[]): number {
+    if (!this.db || !entries.length) return 0;
+    try {
+      const stmt = this.db.prepare(`
+        INSERT OR REPLACE INTO engine_execution_ledger (
+          ledger_id, recorded_at, engine_id, asset_universe, execution_state, execution_count, failure_count, error_or_blocker, payload_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      this.db.exec("BEGIN");
+      let count = 0;
+      try {
+        for (const e of entries) {
+          const payload = {
+            instrument_id: e.instrument_id ?? null,
+            asset_class: e.asset_class ?? null,
+            timeframe: e.timeframe ?? null,
+            invocation_id: e.invocation_id ?? e.ledger_id,
+            input_event_ids: e.input_event_ids ?? [],
+            output_event_ids: e.output_event_ids ?? [],
+            start_time: e.start_time ?? e.recorded_at,
+            end_time: e.end_time ?? e.recorded_at,
+            dependency_status: e.dependency_status ?? e.execution_state,
+            configuration_version: e.configuration_version ?? null,
+            code_version: e.code_version ?? null,
+          };
+          stmt.run(
+            e.ledger_id,
+            e.recorded_at,
+            e.engine_id,
+            e.asset_universe,
+            e.execution_state,
+            e.execution_count,
+            e.failure_count,
+            e.error_or_blocker || "",
+            JSON.stringify(payload)
+          );
+          count++;
+        }
+        this.db.exec(
+          "DELETE FROM engine_execution_ledger WHERE rowid NOT IN (SELECT rowid FROM engine_execution_ledger ORDER BY rowid DESC LIMIT 1500)"
+        );
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
+      return count;
+    } catch {
+      return 0;
+    }
+  }
+
+  loadEngineExecutionLedger(limit = 200): EngineExecutionLedgerRecord[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM engine_execution_ledger ORDER BY rowid DESC LIMIT ?")
+        .all(limit) as Array<Record<string, unknown>>;
+      return rows.map((r) => {
+        let extra: Record<string, unknown> = {};
+        if (typeof r.payload_json === "string" && r.payload_json.trim()) {
+          try {
+            extra = JSON.parse(r.payload_json) as Record<string, unknown>;
+          } catch {
+            extra = {};
+          }
+        }
+        return {
+          ledger_id: String(r.ledger_id || ""),
+          recorded_at: String(r.recorded_at || ""),
+          engine_id: String(r.engine_id || ""),
+          asset_universe: String(r.asset_universe || "INDEX"),
+          execution_state: String(r.execution_state || "UNKNOWN"),
+          execution_count: Number(r.execution_count || 0),
+          failure_count: Number(r.failure_count || 0),
+          error_or_blocker: String(r.error_or_blocker || ""),
+          instrument_id: extra.instrument_id ? String(extra.instrument_id) : undefined,
+          asset_class: extra.asset_class ? String(extra.asset_class) : undefined,
+          timeframe: extra.timeframe ? String(extra.timeframe) : undefined,
+          invocation_id: extra.invocation_id ? String(extra.invocation_id) : undefined,
+          input_event_ids: Array.isArray(extra.input_event_ids) ? extra.input_event_ids.map(String) : undefined,
+          output_event_ids: Array.isArray(extra.output_event_ids) ? extra.output_event_ids.map(String) : undefined,
+          start_time: extra.start_time ? String(extra.start_time) : undefined,
+          end_time: extra.end_time ? String(extra.end_time) : undefined,
+          dependency_status: extra.dependency_status ? String(extra.dependency_status) : undefined,
+          configuration_version: extra.configuration_version ? String(extra.configuration_version) : undefined,
+          code_version: extra.code_version ? String(extra.code_version) : undefined,
+        };
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  recordTelegramRegression(entry: TelegramRegressionRecord): void {
+    if (!this.db) return;
+    try {
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO telegram_regression_ledger (
+            case_id, recorded_at, instrument, expected_status, actual_status, passed, detail
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          entry.case_id,
+          entry.recorded_at,
+          entry.instrument,
+          entry.expected_status,
+          entry.actual_status,
+          entry.passed ? 1 : 0,
+          entry.detail
+        );
+      this.db.exec(
+        "DELETE FROM telegram_regression_ledger WHERE rowid NOT IN (SELECT rowid FROM telegram_regression_ledger ORDER BY rowid DESC LIMIT 500)"
+      );
+    } catch {
+      // non-fatal
+    }
+  }
+
+  loadTelegramRegressionLedger(limit = 100): TelegramRegressionRecord[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM telegram_regression_ledger ORDER BY rowid DESC LIMIT ?")
+        .all(limit) as Array<Record<string, unknown>>;
+      return rows.map((r) => ({
+        case_id: String(r.case_id || ""),
+        recorded_at: String(r.recorded_at || ""),
+        instrument: String(r.instrument || ""),
+        expected_status: String(r.expected_status || ""),
+        actual_status: String(r.actual_status || ""),
+        passed: Number(r.passed || 0) === 1,
+        detail: String(r.detail || ""),
+      }));
+    } catch {
+      return [];
     }
   }
 

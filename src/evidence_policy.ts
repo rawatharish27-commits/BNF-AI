@@ -32,6 +32,12 @@ export interface ScenarioPolicyEvaluation {
   policy_version: string;
   threshold_required: number;
   effective_threshold: number;
+  required_groups: EvidenceGroupId[];
+  applicable_groups: EvidenceGroupId[];
+  passed_groups: EvidenceGroupId[];
+  failed_groups: EvidenceGroupId[];
+  contradicted_groups: EvidenceGroupId[];
+  missing_groups: EvidenceGroupId[];
   groups_applicable: number;
   groups_passed: number;
   groups_contradicted: number;
@@ -209,6 +215,9 @@ export function evaluateScenarioEvidencePolicy(params: {
       continue;
     }
 
+    // Missing (UNKNOWN) groups stay applicable so missing data never lowers effective_threshold
+    groupsApplicable++;
+
     if (mod.status === "UNKNOWN") {
       groupResults.push({
         group_id: gId,
@@ -221,7 +230,6 @@ export function evaluateScenarioEvidencePolicy(params: {
       continue;
     }
 
-    groupsApplicable++;
     let state: EvidenceGroupEvaluation["state"] = "NEUTRAL";
     const alignedMinScore = modId === "P5" ? 35 : 45;
     if (policy.neutral_regime_only || params.targetDirection === "NEUTRAL") {
@@ -276,6 +284,12 @@ export function evaluateScenarioEvidencePolicy(params: {
     policy_version: "1.0.0",
     threshold_required: targetReq,
     effective_threshold: effectiveThreshold,
+    required_groups: [...policy.mandatory_groups],
+    applicable_groups: groupResults.filter((g) => g.state !== "NOT_APPLICABLE").map((g) => g.group_id),
+    passed_groups: groupResults.filter((g) => g.state === "PASS").map((g) => g.group_id),
+    failed_groups: groupResults.filter((g) => g.state === "NEUTRAL").map((g) => g.group_id),
+    contradicted_groups: groupResults.filter((g) => g.state === "FAIL_CONTRADICTION").map((g) => g.group_id),
+    missing_groups: groupResults.filter((g) => g.state === "MISSING").map((g) => g.group_id),
     groups_applicable: groupsApplicable,
     groups_passed: groupsPassed,
     groups_contradicted: groupsContradicted,

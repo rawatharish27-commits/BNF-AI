@@ -1,3 +1,4 @@
+import { evaluateStructureWithProtectedSwings } from "./engines_core.js";
 import type {
   DailyVsIntradayContext,
   InstrumentMeta,
@@ -227,6 +228,16 @@ export function reconcileUnderlyingPrices(params: {
     basis_pct: basisPct,
     calendar_spread: calendarSpread,
     basis_status: canComputeBasis ? "VALID" : "UNKNOWN",
+    basis_classification:
+      isExpiredContract || mixedLiveStale || skewExceeded
+        ? "INVALID_BASIS"
+        : bothLiveStale || spotFresh.freshness === "LIVE_STALE" || futFresh.freshness === "LIVE_STALE"
+        ? "STALE_BASIS"
+        : !canComputeBasis
+        ? "UNKNOWN_BASIS"
+        : spotFresh.freshness === "LIVE_FRESH" && futFresh.freshness === "LIVE_FRESH"
+        ? "LIVE_BASIS"
+        : "HISTORICAL_BASIS",
     reconciliation_status: reconciliationStatus,
     reconciliation_reason: reconciliationReason,
     spot_freshness: spotFresh.freshness,
@@ -239,26 +250,32 @@ export function reconcileUnderlyingPrices(params: {
 
 export function deriveBarStructureDirection(bars: RawRow[]): "BULLISH" | "BEARISH" | "NEUTRAL" | "UNAVAILABLE" {
   if (bars.length < 6) return "UNAVAILABLE";
-  const recent = bars.slice(-24);
-  const first = recent[0];
-  const last = recent[recent.length - 1];
-  const mid = recent[Math.floor(recent.length / 2)];
-  const highs = recent.map((b) => b.high ?? b.close);
-  const lows = recent.map((b) => b.low ?? b.close);
-  const firstHalfHigh = Math.max(...highs.slice(0, Math.floor(recent.length / 2)));
-  const secondHalfHigh = Math.max(...highs.slice(Math.floor(recent.length / 2)));
-  const firstHalfLow = Math.min(...lows.slice(0, Math.floor(recent.length / 2)));
-  const secondHalfLow = Math.min(...lows.slice(Math.floor(recent.length / 2)));
-  const hh = secondHalfHigh > firstHalfHigh;
-  const hl = secondHalfLow > firstHalfLow;
-  const lh = secondHalfHigh < firstHalfHigh;
-  const ll = secondHalfLow < firstHalfLow;
-  const slopeUp = last.close > first.close && last.close >= mid.close;
-  const slopeDown = last.close < first.close && last.close <= mid.close;
-  if ((hh && hl) || (hl && slopeUp)) return "BULLISH";
-  if ((lh && ll) || (lh && slopeDown)) return "BEARISH";
-  if (slopeUp) return "BULLISH";
-  if (slopeDown) return "BEARISH";
+  const recent = bars.slice(-60);
+  const lookback = recent.length >= 16 ? 3 : 2;
+  const structRes = evaluateStructureWithProtectedSwings(recent, lookback);
+
+  if (structRes.breaks.length > 0) {
+    const latestBreak = structRes.breaks[structRes.breaks.length - 1];
+    if (latestBreak.direction === "BULLISH") return "BULLISH";
+    if (latestBreak.direction === "BEARISH") return "BEARISH";
+  }
+
+  const confirmedSwings = (structRes.external_swings.length >= 2
+    ? structRes.external_swings
+    : structRes.internal_swings
+  ).slice(-4);
+  if (confirmedSwings.length >= 2) {
+    const bullCount = confirmedSwings.filter((s) => s.type === "HH" || s.type === "HL").length;
+    const bearCount = confirmedSwings.filter((s) => s.type === "LH" || s.type === "LL").length;
+    if (bullCount > bearCount) return "BULLISH";
+    if (bearCount > bullCount) return "BEARISH";
+    return "NEUTRAL";
+  }
+
+  const monotonicUp = recent.every((b, i) => i === 0 || b.close >= recent[i - 1].close);
+  const monotonicDown = recent.every((b, i) => i === 0 || b.close <= recent[i - 1].close);
+  if (monotonicUp && recent[recent.length - 1].close > recent[0].close) return "BULLISH";
+  if (monotonicDown && recent[recent.length - 1].close < recent[0].close) return "BEARISH";
   return "NEUTRAL";
 }
 

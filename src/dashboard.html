@@ -777,6 +777,7 @@
           </select>
           <button id="btn-open-taxonomy" class="btn btn-sm" type="button" title="View Evidence Taxonomy Definitions">? Taxonomy</button>
           <button id="btn-toggle-customizer" class="btn btn-sm" type="button">Panels</button>
+          <button id="btn-cloud-auth" class="btn btn-sm" type="button">Sign in</button>
           <button id="btn-global-refresh" class="btn btn-primary btn-sm" type="button">Refresh</button>
         </div>
       </header>
@@ -1989,6 +1990,23 @@
           <div class="grid-2 section-gap">
             <div class="panel">
               <div class="panel-head">
+                <h2 class="panel-title">Feed Entitlements &amp; Broker Data Boundaries</h2>
+                <span class="panel-meta mono">Read-only · L3 NOT_IMPLEMENTED</span>
+              </div>
+              <div id="health-entitlements-list" class="divider-list"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title">Persisted SQLite Audit Ledgers (8 Tables)</h2>
+                <span class="panel-meta mono" id="health-ledgers-meta">Hydrated at startup</span>
+              </div>
+              <div id="health-ledgers-list" class="divider-list"></div>
+            </div>
+          </div>
+
+          <div class="grid-2 section-gap">
+            <div class="panel">
+              <div class="panel-head">
                 <h2 class="panel-title">Engine Catalogue Matrix (27 Core E00–E26 + 10 Implemented Extensions E27–E36)</h2>
                 <span class="panel-meta" id="ops-quality-state">Quality Gate: --</span>
               </div>
@@ -2034,6 +2052,25 @@
               <span class="tag-muted" style="font-size: 11px;">Persisted to SQLite + config/research.json · Read-only telemetry research configuration</span>
               <button id="btn-save-config" class="btn btn-primary btn-sm" type="button">Save &amp; Version Config</button>
             </div>
+          </div>
+
+          <div class="panel section-gap" id="cloud-sync-panel">
+            <div class="panel-head">
+              <h2 class="panel-title">Cloud Workspace &amp; Research Snapshot Sync</h2>
+              <span class="panel-meta mono" id="cloud-auth-status">Signed out</span>
+            </div>
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+              <span class="tag-muted" style="font-size:11.5px;" id="cloud-auth-detail">Sign in with Google to save and restore your terminal workspace preferences and research snapshots across sessions.</span>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button id="btn-cloud-signin" class="btn btn-primary btn-sm" type="button">Sign in with Google</button>
+                <button id="btn-cloud-signout" class="btn btn-sm" type="button" style="display:none;">Sign out</button>
+                <button id="btn-cloud-save-ws" class="btn btn-sm" type="button" disabled>Save Workspace</button>
+                <button id="btn-cloud-load-ws" class="btn btn-sm" type="button" disabled>Load Workspace</button>
+                <button id="btn-cloud-save-snap" class="btn btn-sm" type="button" disabled>Save Snapshot</button>
+              </div>
+            </div>
+            <div id="cloud-sync-error" class="mono" style="display:none; color:var(--bear); font-size:11.5px; margin-bottom:8px;"></div>
+            <div id="cloud-snapshots-list" class="mono" style="font-size:11.5px; color:var(--text-secondary);">Sign in to view saved research snapshots.</div>
           </div>
 
           <div class="grid-2 section-gap">
@@ -2087,6 +2124,7 @@
               <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
                 <span id="n500-version-badge" class="panel-meta mono">--</span>
                 <button id="btn-n500-refresh" class="btn btn-sm" type="button">Refresh Universe</button>
+                <button id="btn-n500-eval-batch" class="btn btn-sm" type="button">Evaluate Next Batch (25)</button>
                 <button id="btn-n500-import-open" class="btn btn-primary btn-sm" type="button">Import Official Weights JSON</button>
               </div>
             </div>
@@ -2678,12 +2716,14 @@
             if (tab === "options") renderOptionsWorkspace();
             else renderGreeksWorkspace();
           } else if (tab === "nifty500") {
-            const [uRes, covRes] = await Promise.all([
+            const [uRes, covRes, batchRes] = await Promise.all([
               apiGet("/universe/nifty500"),
               apiGet("/universe/nifty500/coverage"),
+              apiGet("/universe/nifty500/batch-status").catch(() => null),
             ]);
             state.nifty500Data = uRes;
             state.nifty500Coverage = covRes;
+            state.nifty500BatchStatus = batchRes;
             renderNifty500Workspace();
           } else if (tab === "sector-breadth") {
             const [bRes, covRes] = await Promise.all([
@@ -2734,7 +2774,7 @@
             }
             renderPaperWorkspace();
           } else if (tab === "health") {
-            const [eng, res, logs, qual, hlth, strm, ledger, adec, tickTelem, tickRej, stPolicy, n500Cov] = await Promise.all([
+            const [eng, res, logs, qual, hlth, strm, ledger, adec, tickTelem, tickRej, stPolicy, n500Cov, dbLedgers] = await Promise.all([
               apiGet("/engines"),
               apiGet("/system/resources"),
               apiGet("/system/logs"),
@@ -2747,13 +2787,15 @@
               apiGet("/ticks/rejections?limit=25").catch(() => ({ rejections: [] })),
               apiGet("/storage-policy").catch(() => null),
               apiGet("/universe/nifty500/coverage").catch(() => null),
+              apiGet("/db/ledgers").catch(() => null),
             ]);
             state.engines = eng;
             state.tickTelemetry = tickTelem;
             state.tickRejections = tickRej?.rejections || [];
             state.storagePolicy = stPolicy;
             state.nifty500Coverage = n500Cov;
-            renderHealthWorkspace({ eng, res, logs, qual, hlth, strm, ledger, adec, tickTelem, tickRej, stPolicy, n500Cov });
+            state.dbLedgers = dbLedgers;
+            renderHealthWorkspace({ eng, res, logs, qual, hlth, strm, ledger, adec, tickTelem, tickRej, stPolicy, n500Cov, dbLedgers });
           } else if (tab === "settings") {
             const [cfg, conn, hist, ledger, scen] = await Promise.all([
               apiGet("/config"),
@@ -3528,7 +3570,8 @@
         const spotOk = fr.spot_source && fr.spot_source !== "UNAVAILABLE";
         const futOk = fr.futures_source && fr.futures_source !== "UNAVAILABLE";
         const optOk = (an.options?.chain || []).length > 0;
-        $("so-feeds-strip").innerHTML = `<span class="${spotOk ? "tag-bull" : "tag-warn"}">Spot ${spotOk ? "✓" : "--"}</span> · <span class="${futOk ? "tag-bull" : "tag-warn"}">Futures ${futOk ? "✓" : "--"}</span> · <span class="${optOk ? "tag-bull" : "tag-warn"}">Options ${optOk ? "✓" : "--"}</span> · <span class="tag-info">${fmtInt(ticksCount)} ticks</span>`;
+        const wsState = safeStatus(streamObj.ws_lifecycle_state || conn.ws_lifecycle_state, "DISCONNECTED");
+        $("so-feeds-strip").innerHTML = `<span class="${spotOk ? "tag-bull" : "tag-warn"}">Spot ${spotOk ? "✓" : "--"}</span> · <span class="${futOk ? "tag-bull" : "tag-warn"}">Futures ${futOk ? "✓" : "--"}</span> · <span class="${optOk ? "tag-bull" : "tag-warn"}">Options ${optOk ? "✓" : "--"}</span> · <span class="${wsState === "LIVE_CONFIRMED" ? "tag-bull" : "tag-info"}">WS:${esc(wsState)}</span> · <span class="tag-info">${fmtInt(ticksCount)} ticks</span>`;
         const qEl = $("so-quality");
         qEl.textContent = qg.overall_state || "UNKNOWN";
         qEl.className = `mono ${biasClass(qg.overall_state)}`;
@@ -4592,7 +4635,7 @@
       }
 
       // Page 14: System Health
-      function renderHealthWorkspace({ eng, res, logs, qual, hlth, strm, ledger, adec, tickTelem, tickRej, stPolicy, n500Cov }) {
+      function renderHealthWorkspace({ eng, res, logs, qual, hlth, strm, ledger, adec, tickTelem, tickRej, stPolicy, n500Cov, dbLedgers }) {
         const wm = res.watermarks || {}, mem = res.memory_mb || {}, cm = res.cpu_metrics || {};
         const intRes = res.sqlite_integrity?.ok === true ? res.sqlite_integrity.result : res.sqlite_integrity?.ok === false ? "FAIL" : "UNKNOWN";
         $("ops-sys-watermarks").textContent = `Node ${res.node_version || "--"} (${res.platform}/${res.arch}) · Integrity: ${intRes}`;
@@ -4608,9 +4651,10 @@
         `;
         const conn = state.connection || {};
         const tgRecs = (ledger?.records || []).length;
+        const wsLife = safeStatus(strm?.ws_lifecycle_state || hlth?.ws_lifecycle_state || conn.ws_lifecycle_state, "DISCONNECTED");
         const intRows = [
           ["Angel One SmartAPI Auth / REST", conn.credentials_configured ? (conn.session_active ? "CONNECTED" : "CREDS_SAVED") : "NOT_CONFIGURED", conn.message || "Read-only historical/quote/greeks auth only (no order APIs)"],
-          ["SmartAPI WebSocket Stream", safeStatus(strm?.state || conn.state, "DISCONNECTED"), `Received ${fmtInt(tickTelem?.received_packets ?? strm?.received ?? 0)} · Accepted ${fmtInt(tickTelem?.accepted_ticks ?? 0)} · Persisted ${fmtInt(tickTelem?.persisted_raw_ticks ?? 0)}`],
+          ["SmartAPI WebSocket Stream", wsLife, `Legacy:${safeStatus(strm?.state || conn.state, "DISCONNECTED")} · Received ${fmtInt(tickTelem?.received_packets ?? strm?.received ?? 0)} · Accepted ${fmtInt(tickTelem?.accepted_ticks ?? 0)} · Persisted ${fmtInt(tickTelem?.persisted_raw_ticks ?? 0)}`],
           ["SQLite WAL Persistence", hlth?.database_connected && res.sqlite_integrity?.ok === true ? "HEALTHY" : "CHECK", `Candles/Logs persisted locally · ${wm.disk_used_mb ?? "--"} MB`],
           ["Telegram Research Alerts", ledger?.paused ? "PAUSED" : conn.telegram_configured ? "READY" : "NOT_CONFIGURED", `Ledger records: ${tgRecs} (Research snapshot alerts only)`],
           ["Adaptive Multi-Scenario Engine", adec ? "ACTIVE" : "UNKNOWN", adec ? `v${adec.engine_version} · Regime: ${safeStatus(adec.market_regime?.primary_regime)} · ${safeStatus(adec.overall_status)}` : "Phases 1–11"],
@@ -4655,6 +4699,37 @@
           <div class="metric-cell"><span class="metric-label">WS Tiers (1/2/3)</span><span class="metric-val">${fmtInt(subCov.tier1_core_subscribed || 0)} / ${fmtInt(subCov.tier2_priority_subscribed || 0)} / ${fmtInt(subCov.tier3_universe_subscribed || 0)}</span><span class="metric-sub">Throttle: ${fmtInt(subCov.rate_limit_throttle_events || 0)} · Unres: ${fmtInt(subCov.unresolved_tokens_count ?? 500)}</span></div>
         `;
 
+        const entRows = hlth?.feed_entitlements || dbLedgers?.feed_entitlement_statuses || [];
+        if ($("health-entitlements-list")) {
+          $("health-entitlements-list").innerHTML = entRows.length
+            ? entRows.map((fe) => `
+              <div style="display:flex; justify-content:space-between; gap:10px; align-items:center; font-size:12px;">
+                <div><strong>${esc(fe.feed_name)}</strong><div style="font-size:11px; color:var(--text-secondary);">${esc(fe.entitlement_note)}</div></div>
+                <span class="mono ${biasClass(fe.status)}">${esc(safeStatus(fe.status))}</span>
+              </div>
+            `).join("")
+            : '<div class="tag-muted">No feed entitlements recorded yet.</div>';
+        }
+        const dc = hlth?.database_counts || {};
+        const ledgerSummary = [
+          ["nifty500_membership_history", dc.nifty500_membership_history ?? (dbLedgers?.nifty500_membership_history || []).length],
+          ["sector_index_weights", dc.sector_index_weights ?? (dbLedgers?.sector_index_weights || []).length],
+          ["commodity_session_metadata", dc.commodity_session_metadata ?? (dbLedgers?.commodity_session_metadata || []).length],
+          ["subscription_coverage", dc.subscription_coverage ?? (dbLedgers?.subscription_coverage ? 1 : 0)],
+          ["cross_asset_sync_audit", dc.cross_asset_sync_audit ?? (dbLedgers?.cross_asset_sync_audits || []).length],
+          ["feed_entitlement_status", dc.feed_entitlement_status ?? entRows.length],
+          ["engine_execution_ledger", dc.engine_execution_ledger ?? (dbLedgers?.engine_execution_ledger || []).length],
+          ["telegram_regression_ledger", dc.telegram_regression_ledger ?? (dbLedgers?.telegram_regression_ledger || []).length],
+        ];
+        if ($("health-ledgers-list")) {
+          $("health-ledgers-list").innerHTML = ledgerSummary.map(([tbl, cnt]) => `
+            <div style="display:flex; justify-content:space-between; font-size:12px;">
+              <span class="mono">${esc(tbl)}</span>
+              <strong class="mono ${cnt > 0 ? "tag-bull" : "tag-warn"}">${fmtInt(cnt)} rows</strong>
+            </div>
+          `).join("");
+        }
+
         const degReasons = Array.isArray(qual.quality_gate?.degraded_reasons) && qual.quality_gate.degraded_reasons.length ? ` (${qual.quality_gate.degraded_reasons.join("; ")})` : "";
         $("ops-quality-state").textContent = `Quality Gate: ${safeStatus(qual.quality_gate?.overall_state)}${degReasons}`;
         const allEngines = eng.engines || [];
@@ -4684,6 +4759,7 @@
       function renderNifty500Workspace() {
         const u = state.nifty500Data || {};
         const cov = state.nifty500Coverage || {};
+        const batch = state.nifty500BatchStatus || {};
         const sub = cov.subscription || {};
         const members = u.members || cov.members || [];
         $("n500-version-badge").textContent = `${u.version || "--"} · ${u.source || "BUNDLED"}`;
@@ -4692,12 +4768,12 @@
         $("n500-weight-tag").textContent = wSrc;
         $("n500-weight-tag").className = `ev-tag ev-${wSrc === "OFFICIAL" ? "OBSERVED" : "PROXY"}`;
         $("n500-summary-strip").innerHTML = `
-          <div class="metric-cell"><span class="metric-label">Total Members</span><span class="metric-val">${fmtInt(u.total_count ?? members.length)}</span><span class="metric-sub">NIFTY 500 Master</span></div>
+          <div class="metric-cell"><span class="metric-label">Total Members</span><span class="metric-val">${fmtInt(u.total_count ?? members.length)}</span><span class="metric-sub">Batch Eval: ${fmtInt(batch.evaluated_count || 0)}/${fmtInt(batch.total_universe || 500)} (${fmtNum(batch.coverage_pct || 0, 1)}%)</span></div>
           <div class="metric-cell"><span class="metric-label">Live Fresh Quotes</span><span class="metric-val tag-bull">${fmtInt(cov.live_fresh_count || 0)}</span><span class="metric-sub">Stale: ${fmtInt(cov.live_stale_count || 0)}</span></div>
-          <div class="metric-cell"><span class="metric-label">Historical Coverage</span><span class="metric-val tag-info">${fmtInt(cov.historical_only_count || 0)}</span><span class="metric-sub">Queued backfill: ${fmtInt(sub.backfill_queue_depth || 0)}</span></div>
+          <div class="metric-cell"><span class="metric-label">Historical Coverage</span><span class="metric-val tag-info">${fmtInt(cov.historical_only_count || 0)}</span><span class="metric-sub">Actionable: ${fmtInt(batch.actionable_count || 0)} · Cursor: ${fmtInt(batch.next_cursor || 0)}</span></div>
           <div class="metric-cell"><span class="metric-label">Unresolved / Unavailable</span><span class="metric-val tag-warn">${fmtInt(cov.unavailable_count || 0)}</span><span class="metric-sub">Missing tokens: ${fmtInt(sub.unresolved_tokens_count ?? 0)}</span></div>
         `;
-        $("n500-quota-bar").textContent = `Subscriptions — Tier 1 Core: ${sub.tier1_core_subscribed || 0} · Tier 2 Priority: ${sub.tier2_priority_subscribed || 0} · Tier 3 NIFTY500: ${sub.tier3_universe_subscribed || 0} (Total WS: ${sub.total_subscribed_tokens || 0}/950) · Depth Claimed: ${Boolean(sub.depth_entitlement_claimed)}`;
+        $("n500-quota-bar").textContent = `Subscriptions — Tier 1 Core: ${sub.tier1_core_subscribed || 0} · Tier 2 Priority: ${sub.tier2_priority_subscribed || 0} · Tier 3 NIFTY500: ${sub.tier3_universe_subscribed || 0} (Total WS: ${sub.total_subscribed_tokens || 0}/950) · Depth Claimed: ${Boolean(sub.depth_entitlement_claimed)} · Queued Batch Evaluated: ${fmtInt(batch.evaluated_count || 0)}/${fmtInt(batch.total_universe || 500)}`;
 
         const secSel = $("n500-sector-filter");
         const prevSec = secSel.value || "ALL";
@@ -5107,6 +5183,14 @@
       $("n500-sector-filter")?.addEventListener("change", renderNifty500Workspace);
       $("n500-status-filter")?.addEventListener("change", renderNifty500Workspace);
       $("btn-n500-refresh")?.addEventListener("click", () => loadTabData("nifty500"));
+      $("btn-n500-eval-batch")?.addEventListener("click", () => {
+        apiPost("/universe/nifty500/evaluate-batch", { batchSize: 25, syncScenarios: true })
+          .then((r) => {
+            showToast(`Evaluated ${r.processed ?? 0} stocks (${r.evaluated_total ?? 0}/${r.total_universe ?? 500}, ${r.coverage_pct ?? 0}%).`);
+            loadTabData("nifty500");
+          })
+          .catch((e) => showToast(e.message));
+      });
       $("btn-n500-import-open")?.addEventListener("click", () => { $("n500-import-box").style.display = "block"; });
       $("btn-n500-import-cancel")?.addEventListener("click", () => { $("n500-import-box").style.display = "none"; });
       $("btn-n500-import-submit")?.addEventListener("click", () => {
@@ -5145,6 +5229,349 @@
         }, delayMs);
       }
       scheduleNextPoll();
+    })();
+  </script>
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.4.0/firebase-app.js";
+    import {
+      getAuth,
+      GoogleAuthProvider,
+      onAuthStateChanged,
+      signInWithPopup,
+      signOut,
+    } from "https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js";
+    import {
+      addDoc,
+      collection,
+      doc,
+      getDoc,
+      getDocFromServer,
+      getDocs,
+      getFirestore,
+      limit,
+      orderBy,
+      query,
+      serverTimestamp,
+      setDoc,
+      updateDoc,
+      where,
+    } from "https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js";
+
+    const OperationType = {
+      CREATE: "create",
+      UPDATE: "update",
+      DELETE: "delete",
+      LIST: "list",
+      GET: "get",
+      WRITE: "write",
+    };
+
+    let firebaseAuth = null;
+    let firestoreDb = null;
+    let currentUser = null;
+    let authReady = false;
+
+    function showCloudError(msg) {
+      const el = document.getElementById("cloud-sync-error");
+      if (!el) return;
+      if (!msg) {
+        el.style.display = "none";
+        el.textContent = "";
+      } else {
+        el.style.display = "block";
+        el.textContent = msg;
+      }
+    }
+
+    function handleFirestoreError(error, operationType, path) {
+      const u = firebaseAuth?.currentUser;
+      const errInfo = {
+        error: error instanceof Error ? error.message : String(error),
+        operationType,
+        path,
+        authInfo: {
+          userId: u?.uid ?? null,
+          email: u?.email ?? null,
+          emailVerified: u?.emailVerified ?? null,
+          isAnonymous: u?.isAnonymous ?? null,
+          tenantId: u?.tenantId ?? null,
+          providerInfo: Array.isArray(u?.providerData)
+            ? u.providerData.map((p) => ({ providerId: p.providerId, email: p.email }))
+            : [],
+        },
+      };
+      console.error("Firestore Error:", JSON.stringify(errInfo));
+      showCloudError("Cloud sync error: unable to complete " + operationType + " on " + (path || "firestore"));
+      throw new Error(JSON.stringify(errInfo));
+    }
+
+    async function testConnection(db) {
+      try {
+        await getDocFromServer(doc(db, "test", "connection"));
+      } catch (error) {
+        if (error instanceof Error && error.message.includes("the client is offline")) {
+          console.error("Please check your Firebase configuration.");
+        }
+      }
+    }
+
+    async function upsertUserDocs(user) {
+      if (!firestoreDb || !user?.uid) return;
+      const userPath = `users/${user.uid}`;
+      const userRef = doc(firestoreDb, "users", user.uid);
+      try {
+        const snap = await getDoc(userRef);
+        if (!snap.exists()) {
+          await setDoc(userRef, {
+            uid: user.uid,
+            displayName: (user.displayName || "Researcher").slice(0, 120),
+            photoURL: (user.photoURL || "").slice(0, 512),
+            role: "researcher",
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await updateDoc(userRef, {
+            displayName: (user.displayName || "Researcher").slice(0, 120),
+            photoURL: (user.photoURL || "").slice(0, 512),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, userPath);
+      }
+
+      if (user.email) {
+        const piiPath = `users/${user.uid}/private/info`;
+        const piiRef = doc(firestoreDb, "users", user.uid, "private", "info");
+        try {
+          const piiSnap = await getDoc(piiRef);
+          if (!piiSnap.exists()) {
+            await setDoc(piiRef, {
+              uid: user.uid,
+              email: user.email.slice(0, 254),
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            await updateDoc(piiRef, {
+              email: user.email.slice(0, 254),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, piiPath);
+        }
+      }
+    }
+
+    async function loadSnapshots() {
+      const listEl = document.getElementById("cloud-snapshots-list");
+      if (!listEl) return;
+      if (!authReady || !currentUser?.uid || !firestoreDb) {
+        listEl.textContent = "Sign in to view saved research snapshots.";
+        return;
+      }
+      const path = `users/${currentUser.uid}/snapshots`;
+      try {
+        const q = query(
+          collection(firestoreDb, "users", currentUser.uid, "snapshots"),
+          where("ownerId", "==", currentUser.uid),
+          orderBy("createdAt", "desc"),
+          limit(15)
+        );
+        const snap = await getDocs(q);
+        if (snap.empty) {
+          listEl.textContent = "No saved snapshots yet.";
+          return;
+        }
+        listEl.innerHTML = snap.docs
+          .map((d) => {
+            const data = d.data();
+            const safeLine = `${data.instrument || ""} (${data.timeframe || ""}) · ${data.verdict || ""} · ${data.scenarioId || ""}`;
+            return `<div style="padding:4px 0; border-bottom:1px solid var(--border);">${safeLine.replace(/[<>&]/g, "")}</div>`;
+          })
+          .join("");
+      } catch (err) {
+        handleFirestoreError(err, OperationType.LIST, path);
+      }
+    }
+
+    async function saveWorkspace() {
+      if (!currentUser?.uid || !firestoreDb) return;
+      showCloudError("");
+      const wsPath = `users/${currentUser.uid}/workspaces/default`;
+      const wsRef = doc(firestoreDb, "users", currentUser.uid, "workspaces", "default");
+      const symBtn = document.querySelector("[data-global-sym].active");
+      const underlying = symBtn?.getAttribute("data-global-sym") === "NIFTY" ? "NIFTY" : "BANKNIFTY";
+      const tfRaw = document.getElementById("global-tf-select")?.value || "5m";
+      const timeframe = ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1D", "1W"].includes(tfRaw) ? tfRaw : "5m";
+      const cap = Number(document.getElementById("risk-capital")?.value) || 1000000;
+      const pct = Number(document.getElementById("risk-percent")?.value) || 0.5;
+      try {
+        const existing = await getDoc(wsRef);
+        if (!existing.exists()) {
+          await setDoc(wsRef, {
+            ownerId: currentUser.uid,
+            underlying,
+            timeframe,
+            assetClass: "FUTURES",
+            watchlist: ["BANKNIFTY", "NIFTY"],
+            riskCapital: Math.max(0, cap),
+            riskPct: Math.max(0.05, Math.min(100, pct)),
+            notes: "",
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await updateDoc(wsRef, {
+            underlying,
+            timeframe,
+            riskCapital: Math.max(0, cap),
+            riskPct: Math.max(0.05, Math.min(100, pct)),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        const statusEl = document.getElementById("cloud-auth-status");
+        if (statusEl) statusEl.textContent = `Synced (${currentUser.displayName || currentUser.email || "Signed in"})`;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, wsPath);
+      }
+    }
+
+    async function loadWorkspace() {
+      if (!currentUser?.uid || !firestoreDb) return;
+      showCloudError("");
+      const wsPath = `users/${currentUser.uid}/workspaces/default`;
+      try {
+        const snap = await getDoc(doc(firestoreDb, "users", currentUser.uid, "workspaces", "default"));
+        if (!snap.exists()) return;
+        const data = snap.data();
+        if (data.underlying) {
+          document.querySelector(`[data-global-sym="${data.underlying}"]`)?.click();
+        }
+        if (data.timeframe) {
+          const tfEl = document.getElementById("global-tf-select");
+          if (tfEl) {
+            tfEl.value = data.timeframe;
+            tfEl.dispatchEvent(new Event("change"));
+          }
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.GET, wsPath);
+      }
+    }
+
+    async function saveSnapshot() {
+      if (!currentUser?.uid || !firestoreDb) return;
+      showCloudError("");
+      const symBtn = document.querySelector("[data-global-sym].active");
+      const underlying = symBtn?.getAttribute("data-global-sym") === "NIFTY" ? "NIFTY" : "BANKNIFTY";
+      const tfRaw = document.getElementById("global-tf-select")?.value || "5m";
+      const timeframe = ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1D", "1W"].includes(tfRaw) ? tfRaw : "5m";
+      const verdict = (document.getElementById("ov-verdict-badge")?.textContent || "UNKNOWN").trim().slice(0, 40);
+      const scenarioId = (document.getElementById("ov-scenario-id")?.textContent || "S15").trim().slice(0, 32);
+      const regime = (document.getElementById("ov-regime")?.textContent || "UNKNOWN").trim().slice(0, 64);
+      const snapPath = `users/${currentUser.uid}/snapshots`;
+      try {
+        await addDoc(collection(firestoreDb, "users", currentUser.uid, "snapshots"), {
+          ownerId: currentUser.uid,
+          instrument: `${underlying}-FUT`.slice(0, 64),
+          assetClass: "FUTURES",
+          timeframe,
+          verdict: verdict || "UNKNOWN",
+          scenarioId: scenarioId || "S15",
+          regime: regime || "UNKNOWN",
+          summary: `${underlying} ${timeframe} ${verdict} (${scenarioId})`.slice(0, 1000),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        await loadSnapshots();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, snapPath);
+      }
+    }
+
+    function updateAuthUi(user) {
+      const topBtn = document.getElementById("btn-cloud-auth");
+      const statusEl = document.getElementById("cloud-auth-status");
+      const detailEl = document.getElementById("cloud-auth-detail");
+      const signInBtn = document.getElementById("btn-cloud-signin");
+      const signOutBtn = document.getElementById("btn-cloud-signout");
+      const saveWsBtn = document.getElementById("btn-cloud-save-ws");
+      const loadWsBtn = document.getElementById("btn-cloud-load-ws");
+      const saveSnapBtn = document.getElementById("btn-cloud-save-snap");
+      const signedIn = Boolean(user);
+      if (topBtn) topBtn.textContent = signedIn ? (user.displayName?.split(" ")[0] || "Account") : "Sign in";
+      if (statusEl) statusEl.textContent = signedIn ? (user.displayName || user.email || "Signed in") : "Signed out";
+      if (detailEl) {
+        detailEl.textContent = signedIn
+          ? "Authenticated with Google. Workspace settings and snapshots sync privately to your account."
+          : "Sign in with Google to save and restore your terminal workspace preferences and research snapshots across sessions.";
+      }
+      if (signInBtn) signInBtn.style.display = signedIn ? "none" : "inline-flex";
+      if (signOutBtn) signOutBtn.style.display = signedIn ? "inline-flex" : "none";
+      if (saveWsBtn) saveWsBtn.disabled = !signedIn;
+      if (loadWsBtn) loadWsBtn.disabled = !signedIn;
+      if (saveSnapBtn) saveSnapBtn.disabled = !signedIn;
+    }
+
+    (async function initFirebaseSync() {
+      try {
+        const res = await fetch("/firebase-applet-config.json");
+        if (!res.ok) return;
+        const cfg = await res.json();
+        if (!cfg?.projectId || !cfg?.firestoreDatabaseId) return;
+        const app = initializeApp(cfg);
+        firebaseAuth = getAuth(app);
+        firestoreDb = getFirestore(app, cfg.firestoreDatabaseId);
+        const provider = new GoogleAuthProvider();
+        testConnection(firestoreDb);
+
+        onAuthStateChanged(firebaseAuth, async (user) => {
+          authReady = true;
+          currentUser = user;
+          updateAuthUi(user);
+          if (user) {
+            try {
+              await upsertUserDocs(user);
+              await loadSnapshots();
+            } catch {
+              // handled by handleFirestoreError
+            }
+          } else {
+            await loadSnapshots();
+          }
+        });
+
+        const handleSignIn = async () => {
+          showCloudError("");
+          try {
+            await signInWithPopup(firebaseAuth, provider);
+          } catch (err) {
+            showCloudError("Sign-in cancelled or failed.");
+          }
+        };
+        const handleSignOut = async () => {
+          showCloudError("");
+          await signOut(firebaseAuth);
+        };
+
+        document.getElementById("btn-cloud-auth")?.addEventListener("click", () => {
+          if (currentUser) {
+            document.querySelector('[data-tab="settings"]')?.click();
+          } else {
+            handleSignIn();
+          }
+        });
+        document.getElementById("btn-cloud-signin")?.addEventListener("click", handleSignIn);
+        document.getElementById("btn-cloud-signout")?.addEventListener("click", handleSignOut);
+        document.getElementById("btn-cloud-save-ws")?.addEventListener("click", saveWorkspace);
+        document.getElementById("btn-cloud-load-ws")?.addEventListener("click", loadWorkspace);
+        document.getElementById("btn-cloud-save-snap")?.addEventListener("click", saveSnapshot);
+      } catch (err) {
+        console.warn("Firebase initialization skipped:", err);
+      }
     })();
   </script>
 </body>

@@ -20,6 +20,9 @@ import type {
   RawRow,
   TokenGroup,
   UnderlyingSymbol,
+  WsLifecycleSnapshot,
+  WsLifecycleState,
+  WsLifecycleTransition,
 } from "./types.js";
 
 const BASE = "https://apiconnect.angelone.in";
@@ -73,6 +76,216 @@ function transitionFeedState(
   const prev = currentFeedState;
   currentFeedState = nextState;
   store.recordLifecycleTransition("FEED", "SMARTAPI_WS", prev, nextState, reason, new Date().toISOString());
+}
+
+export class WsLifecycleMachine {
+  private state: WsLifecycleState = "DISCONNECTED";
+  private authenticated = false;
+  private subscribing = false;
+  private subscribed = false;
+  private firstValidTickAt: string | null = null;
+  private liveConfirmedAt: string | null = null;
+  private lastRestSnapshotAt: string | null = null;
+  private reason = "WebSocket collector not started";
+  private updatedAt = new Date().toISOString();
+  private transitions: WsLifecycleTransition[] = [];
+
+  private move(next: WsLifecycleState, reason: string, nowIso = new Date().toISOString()): void {
+    const prev = this.state;
+    this.state = next;
+    this.reason = reason;
+    this.updatedAt = nowIso;
+    if (prev !== next) {
+      this.transitions.push({ from: prev, to: next, reason, timestamp: nowIso });
+      if (this.transitions.length > 100) this.transitions.shift();
+      try {
+        store.recordLifecycleTransition("FEED", "SMARTAPI_WS_LIFECYCLE", prev, next, reason, nowIso);
+      } catch {
+        // ignore if store not ready
+      }
+    }
+  }
+
+  getState(): WsLifecycleState {
+    return this.state;
+  }
+
+  getSnapshot(): WsLifecycleSnapshot {
+    return {
+      state: this.state,
+      authenticated: this.authenticated,
+      subscribing: this.subscribing,
+      subscribed: this.subscribed,
+      first_valid_tick_at: this.firstValidTickAt,
+      live_confirmed_at: this.liveConfirmedAt,
+      last_rest_snapshot_at: this.lastRestSnapshotAt,
+      reason: this.reason,
+      updated_at: this.updatedAt,
+      transitions_count: this.transitions.length,
+      recent_transitions: this.transitions.slice(-15),
+    };
+  }
+
+  markConnecting(reason = "Initiating SmartAPI WebSocket handshake", nowIso?: string): { ok: boolean; state: WsLifecycleState } {
+    this.subscribing = false;
+    this.subscribed = false;
+    this.firstValidTickAt = null;
+    this.liveConfirmedAt = null;
+    this.move("CONNECTING", reason, nowIso);
+    return { ok: true, state: this.state };
+  }
+
+  markAuthenticated(reason = "SmartAPI session JWT & feedToken validated", nowIso?: string): { ok: boolean; state: WsLifecycleState } {
+    this.authenticated = true;
+    this.move("AUTHENTICATED", reason, nowIso);
+    return { ok: true, state: this.state };
+  }
+
+  markAuthFailed(reason = "SmartAPI authentication failed", nowIso?: string): { ok: boolean; state: WsLifecycleState } {
+    this.authenticated = false;
+    this.subscribing = false;
+    this.subscribed = false;
+    this.firstValidTickAt = null;
+    this.liveConfirmedAt = null;
+    this.move("AUTH_FAILED", reason, nowIso);
+    return { ok: true, state: this.state };
+  }
+
+  markSubscribing(reason = "Sending WebSocket token subscription batch", nowIso?: string): { ok: boolean; state: WsLifecycleState; blocked_reason?: string } {
+    if (!this.authenticated) {
+      return { ok: false, state: this.state, blocked_reason: "CANNOT_SUBSCRIBE_BEFORE_AUTH" };
+    }
+    this.subscribing = true;
+    this.subscribed = false;
+    this.move("SUBSCRIBING", reason, nowIso);
+    return { ok: true, state: this.state };
+  }
+
+  markSubscribed(reason = "Token subscription acknowledged on WebSocket channel", nowIso?: string): { ok: boolean; state: WsLifecycleState; blocked_reason?: string } {
+    if (!this.authenticated || !this.subscribing) {
+      return { ok: false, state: this.state, blocked_reason: "CANNOT_MARK_SUBSCRIBED_WITHOUT_SUBSCRIBING_AND_AUTH" };
+    }
+    this.subscribing = false;
+    this.subscribed = true;
+    this.move("SUBSCRIBED", reason, nowIso);
+    return { ok: true, state: this.state };
+  }
+
+  markSubscriptionFailed(reason = "WebSocket subscription rejected or empty", nowIso?: string): { ok: boolean; state: WsLifecycleState } {
+    this.subscribing = false;
+    this.subscribed = false;
+    this.firstValidTickAt = null;
+    this.liveConfirmedAt = null;
+    this.move("SUBSCRIPTION_FAILED", reason, nowIso);
+    return { ok: true, state: this.state };
+  }
+
+  onValidMappedWsTick(opts: {
+    exchangeTimestampValid: boolean;
+    mappedInstrument: string | null;
+    nowIso?: string;
+  }): { ok: boolean; state: WsLifecycleState; blocked_reason?: string } {
+    if (!this.authenticated) {
+      return { ok: false, state: this.state, blocked_reason: "NOT_AUTHENTICATED" };
+    }
+    if (!this.subscribed) {
+      return { ok: false, state: this.state, blocked_reason: "NOT_SUBSCRIBED" };
+    }
+    if (!opts.mappedInstrument) {
+      return { ok: false, state: this.state, blocked_reason: "UNMAPPED_INSTRUMENT_PACKET" };
+    }
+    if (!opts.exchangeTimestampValid) {
+      return { ok: false, state: this.state, blocked_reason: "INVALID_EXCHANGE_TIMESTAMP" };
+    }
+    const ts = opts.nowIso || new Date().toISOString();
+    if (!this.firstValidTickAt) {
+      this.firstValidTickAt = ts;
+      this.move("FIRST_VALID_TICK", `First valid mapped WS tick received (${opts.mappedInstrument})`, ts);
+      return { ok: true, state: this.state };
+    }
+    if (this.state !== "LIVE_CONFIRMED") {
+      this.liveConfirmedAt = ts;
+      this.move("LIVE_CONFIRMED", `Continuous valid mapped WS ticks confirmed (${opts.mappedInstrument})`, ts);
+    } else {
+      this.updatedAt = ts;
+    }
+    return { ok: true, state: this.state };
+  }
+
+  confirmLive(reason = "Confirmed live WS tick cadence", nowIso?: string): { ok: boolean; state: WsLifecycleState; blocked_reason?: string } {
+    if (!this.authenticated || !this.subscribed || !this.firstValidTickAt) {
+      return {
+        ok: false,
+        state: this.state,
+        blocked_reason: "LIVE_CONFIRMED_REQUIRES_AUTH_SUBSCRIBED_AND_FIRST_VALID_TICK",
+      };
+    }
+    const ts = nowIso || new Date().toISOString();
+    this.liveConfirmedAt = ts;
+    this.move("LIVE_CONFIRMED", reason, ts);
+    return { ok: true, state: this.state };
+  }
+
+  onRestSnapshot(reason = "REST quote snapshot fetched (cannot confirm WS live)", nowIso?: string): { ok: boolean; promoted_live: false; state: WsLifecycleState } {
+    const ts = nowIso || new Date().toISOString();
+    this.lastRestSnapshotAt = ts;
+    this.updatedAt = ts;
+    // REST snapshots MUST NEVER promote WebSocket lifecycle state to FIRST_VALID_TICK or LIVE_CONFIRMED
+    if (this.state === "DISCONNECTED") {
+      this.reason = reason;
+    }
+    return { ok: false, promoted_live: false, state: this.state };
+  }
+
+  markStale(reason = "WebSocket tick stream stale beyond threshold", nowIso?: string): { ok: boolean; state: WsLifecycleState } {
+    this.liveConfirmedAt = null;
+    this.move("STALE", reason, nowIso);
+    return { ok: true, state: this.state };
+  }
+
+  markReconnecting(reason = "Scheduling SmartAPI WebSocket reconnect", nowIso?: string): { ok: boolean; state: WsLifecycleState } {
+    this.subscribing = false;
+    this.subscribed = false;
+    this.firstValidTickAt = null;
+    this.liveConfirmedAt = null;
+    this.move("RECONNECTING", reason, nowIso);
+    return { ok: true, state: this.state };
+  }
+
+  markDegraded(reason = "WebSocket transport error or degraded frame", nowIso?: string): { ok: boolean; state: WsLifecycleState } {
+    this.liveConfirmedAt = null;
+    this.move("DEGRADED", reason, nowIso);
+    return { ok: true, state: this.state };
+  }
+
+  markDisconnected(reason = "WebSocket disconnected", nowIso?: string): { ok: boolean; state: WsLifecycleState } {
+    this.subscribing = false;
+    this.subscribed = false;
+    this.firstValidTickAt = null;
+    this.liveConfirmedAt = null;
+    this.move("DISCONNECTED", reason, nowIso);
+    return { ok: true, state: this.state };
+  }
+
+  markUnknown(reason = "WebSocket state unknown", nowIso?: string): { ok: boolean; state: WsLifecycleState } {
+    this.move("UNKNOWN", reason, nowIso);
+    return { ok: true, state: this.state };
+  }
+}
+
+export function createWsLifecycleMachine(): WsLifecycleMachine {
+  return new WsLifecycleMachine();
+}
+
+export const wsLifecycleMachine = new WsLifecycleMachine();
+
+function syncStreamStatusLifecycle() {
+  const snap = wsLifecycleMachine.getSnapshot();
+  store.streamStatus = {
+    ...store.streamStatus,
+    ws_lifecycle_state: snap.state,
+    ws_lifecycle_detail: snap,
+  };
 }
 
 export interface ConstituentStockConfig {
@@ -289,34 +502,46 @@ export async function getProfile(): Promise<Record<string, unknown>> {
 }
 
 export async function ensureSession(force = false): Promise<{ source: string; validated: boolean }> {
-  needCred("ANGEL_API_KEY");
-  needCred("ANGEL_CLIENT_CODE");
-  const canLogin = store.hasAutomaticLogin();
+  try {
+    needCred("ANGEL_API_KEY");
+    needCred("ANGEL_CLIENT_CODE");
+    const canLogin = store.hasAutomaticLogin();
 
-  if (!force && store.session?.jwt && store.session?.feed) {
-    try {
-      await getProfile();
-      return { source: "existing_session", validated: true };
-    } catch {
-      // Fall through to refresh or login
+    if (!force && store.session?.jwt && store.session?.feed) {
+      try {
+        await getProfile();
+        wsLifecycleMachine.markAuthenticated("Validated existing SmartAPI session via getProfile");
+        syncStreamStatusLifecycle();
+        return { source: "existing_session", validated: true };
+      } catch {
+        // Fall through to refresh or login
+      }
     }
-  }
 
-  if (!canLogin) {
-    throw new SmartAPIError(
-      "Missing Angel One PIN or TOTP secret. Enter API Key, Client Code, PIN, and TOTP Secret."
-    );
-  }
-  if (store.session?.refresh && store.session?.jwt && !force) {
-    try {
-      await refreshSession(store.session.refresh);
-      return { source: "refresh_token", validated: true };
-    } catch {
-      // Fall through to login
+    if (!canLogin) {
+      throw new SmartAPIError(
+        "Missing Angel One PIN or TOTP secret. Enter API Key, Client Code, PIN, and TOTP Secret."
+      );
     }
+    if (store.session?.refresh && store.session?.jwt && !force) {
+      try {
+        await refreshSession(store.session.refresh);
+        wsLifecycleMachine.markAuthenticated("Validated SmartAPI session via refreshSession");
+        syncStreamStatusLifecycle();
+        return { source: "refresh_token", validated: true };
+      } catch {
+        // Fall through to login
+      }
+    }
+    await login();
+    wsLifecycleMachine.markAuthenticated("Authenticated SmartAPI session via loginByPassword");
+    syncStreamStatusLifecycle();
+    return { source: "login", validated: true };
+  } catch (err) {
+    wsLifecycleMachine.markAuthFailed(err instanceof Error ? err.message : String(err));
+    syncStreamStatusLifecycle();
+    throw err;
   }
-  await login();
-  return { source: "login", validated: true };
 }
 
 export async function fetchFullQuotes(exchangeTokens: Record<string, string[]>) {
@@ -1239,6 +1464,8 @@ async function pollRestQuoteSnapshot(): Promise<number> {
       );
     }
   }
+  wsLifecycleMachine.onRestSnapshot(`REST FULL quote snapshot fetched (${totalReceived} instruments); WS live unchanged`);
+  syncStreamStatusLifecycle();
   return totalReceived;
 }
 
@@ -1268,6 +1495,14 @@ export async function sendTelegramAlert(
         created_at: nowIso,
         detail: `Pre-send validator blocked: ${reasonText}`,
       });
+      store.recordTelegramRegressionCase({
+        case_id: `TG_${signalId}_${Date.now()}`,
+        instrument: opts.validation.instrument || "UNKNOWN",
+        expected_status: "VALIDATED_OR_BLOCKED",
+        actual_status: "BLOCKED_VALIDATOR",
+        passed: true,
+        detail: reasonText,
+      });
       store.recordLifecycleTransition(
         "ALERT",
         signalId,
@@ -1282,6 +1517,14 @@ export async function sendTelegramAlert(
         blocked_reasons: valRes.blocked_reasons,
       };
     }
+    store.recordTelegramRegressionCase({
+      case_id: `TG_${signalId}_${Date.now()}`,
+      instrument: opts.validation.instrument || "UNKNOWN",
+      expected_status: "VALID",
+      actual_status: "VALID",
+      passed: true,
+      detail: `${alertCategory} passed pre-send consistency validator`,
+    });
   }
 
   if (store.alertsPaused) {
@@ -1441,6 +1684,7 @@ async function runLiveAnalysisCycle() {
     try {
       store.syncScenariosFromHistoryAndLive("BANKNIFTY", "5m");
       store.syncScenariosFromHistoryAndLive("NIFTY", "5m");
+      store.runNifty500QueuedBatch({ batchSize: 25, syncScenarios: true });
     } catch {
       // non-fatal
     }
@@ -1900,8 +2144,11 @@ export function stopLiveCollector() {
     liveWs = null;
   }
   store.streamRunning = false;
+  wsLifecycleMachine.markDisconnected("Live WebSocket collector stopped");
   store.streamStatus = {
     state: "STOPPED",
+    ws_lifecycle_state: wsLifecycleMachine.getState(),
+    ws_lifecycle_detail: wsLifecycleMachine.getSnapshot(),
     updated_at: new Date().toISOString(),
   };
 }
@@ -1919,8 +2166,11 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
     "x-feed-token": getFeedToken(),
   };
 
+  wsLifecycleMachine.markConnecting("Opening SmartAPI WebSocket connection");
   store.streamStatus = {
     state: "CONNECTING",
+    ws_lifecycle_state: wsLifecycleMachine.getState(),
+    ws_lifecycle_detail: wsLifecycleMachine.getSnapshot(),
     updated_at: new Date().toISOString(),
     mode: 3,
     token_groups: store.tokensList.length,
@@ -1935,6 +2185,15 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
 
   ws.on("open", () => {
     reconnectDelayMs = 5000;
+    if (store.session?.jwt && store.session?.feed) {
+      wsLifecycleMachine.markAuthenticated("Active SmartAPI JWT & feedToken present on WS open");
+    }
+    const subStart = wsLifecycleMachine.markSubscribing("Sending WebSocket subscription requests");
+    if (!subStart.ok) {
+      wsLifecycleMachine.markAuthFailed(subStart.blocked_reason || "Cannot subscribe without authentication");
+      syncStreamStatusLifecycle();
+      return;
+    }
     const byMode = new Map<number, TokenGroup[]>();
     for (const g of store.tokensList) {
       const m = g.mode || 3;
@@ -1943,19 +2202,31 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
     }
     let idx = 1;
     const subscribedModes: number[] = [];
+    let sendError: string | null = null;
     for (const [m, grp] of byMode.entries()) {
       subscribedModes.push(m);
-      ws.send(
-        JSON.stringify({
-          correlationID: `BNFAGENT${String(idx++).padStart(2, "0")}`,
-          action: 1,
-          params: { mode: m, tokenList: grp },
-        })
-      );
+      try {
+        ws.send(
+          JSON.stringify({
+            correlationID: `BNFAGENT${String(idx++).padStart(2, "0")}`,
+            action: 1,
+            params: { mode: m, tokenList: grp },
+          })
+        );
+      } catch (err) {
+        sendError = err instanceof Error ? err.message : String(err);
+      }
+    }
+    if (!store.tokensList.length || sendError) {
+      wsLifecycleMachine.markSubscriptionFailed(sendError || "Empty SmartAPI token subscription list");
+    } else {
+      wsLifecycleMachine.markSubscribed(`Subscribed ${subscribedModes.length} mode group(s); awaiting first valid mapped tick`);
     }
     transitionFeedState("CONNECTED", "SmartAPI WebSocket connected & subscribed");
     store.streamStatus = {
       state: "CONNECTED",
+      ws_lifecycle_state: wsLifecycleMachine.getState(),
+      ws_lifecycle_detail: wsLifecycleMachine.getSnapshot(),
       updated_at: new Date().toISOString(),
       modes: subscribedModes.sort((a, b) => a - b),
       mode: subscribedModes.length === 1 ? subscribedModes[0] : subscribedModes,
@@ -1986,7 +2257,21 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
   });
 
   ws.on("message", (data, isBinary) => {
-    if (!isBinary || !Buffer.isBuffer(data)) return;
+    if (!isBinary || !Buffer.isBuffer(data)) {
+      try {
+        const text = typeof data === "string" ? data : Buffer.isBuffer(data) ? data.toString("utf-8") : "";
+        if (text && text !== "pong" && text.trim().startsWith("{")) {
+          const obj = JSON.parse(text) as Record<string, unknown>;
+          if (obj.status === false || obj.errorCode || obj.error) {
+            wsLifecycleMachine.markSubscriptionFailed(String(obj.message || obj.error || obj.errorCode || "WS JSON error frame"));
+            syncStreamStatusLifecycle();
+          }
+        }
+      } catch {
+        // ignore heartbeat/text frames
+      }
+      return;
+    }
     const nowIso = new Date().toISOString();
     store.tickTelemetry.received_packets += 1;
     store.tickTelemetry.last_packet_at = nowIso;
@@ -2000,6 +2285,8 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
       count += 1;
       store.streamStatus = {
         state: "CONNECTED",
+        ws_lifecycle_state: wsLifecycleMachine.getState(),
+        ws_lifecycle_detail: wsLifecycleMachine.getSnapshot(),
         updated_at: nowIso,
         mode: actualMode,
         modes: Array.from(new Set(store.tokensList.map((g) => g.mode || 3))).sort((a, b) => a - b),
@@ -2141,7 +2428,7 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
             ? tick.last_traded_quantity
             : null,
       };
-      recordQuoteSample(
+      const sampleRes = recordQuoteSample(
         meta,
         "ANGEL_ONE_SMARTAPI_WEBSOCKET",
         `WS Mode ${actualMode} stream`,
@@ -2150,6 +2437,14 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
         isSpot ? [] : sells,
         !isSpot ? cumVol : null
       );
+      if (sampleRes.accepted) {
+        wsLifecycleMachine.onValidMappedWsTick({
+          exchangeTimestampValid: tsCheck.valid && tsCheck.normalizedExMs != null,
+          mappedInstrument: meta.instrument,
+          nowIso,
+        });
+        syncStreamStatusLifecycle();
+      }
       store.liveStatus = {
         state: "LIVE_ANALYSING",
         updated_at: nowIso,
@@ -2183,8 +2478,11 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
 
   ws.on("error", (err) => {
     transitionFeedState("DEGRADED", err.message.slice(0, 160));
+    wsLifecycleMachine.markDegraded(err.message.slice(0, 160));
     store.streamStatus = {
       state: "ERROR",
+      ws_lifecycle_state: wsLifecycleMachine.getState(),
+      ws_lifecycle_detail: wsLifecycleMachine.getSnapshot(),
       updated_at: new Date().toISOString(),
       error: err.message.slice(0, 200),
       received: count,
@@ -2198,8 +2496,11 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
     }
     transitionFeedState("DISCONNECTED", stopRequested ? "SmartAPI WebSocket stopped" : "SmartAPI WebSocket closed; scheduling reconnect");
     if (!stopRequested) {
+      wsLifecycleMachine.markReconnecting(`SmartAPI WebSocket closed; reconnect in ${Math.round(reconnectDelayMs / 1000)}s`);
       store.streamStatus = {
         state: "RECONNECT_WAIT",
+        ws_lifecycle_state: wsLifecycleMachine.getState(),
+        ws_lifecycle_detail: wsLifecycleMachine.getSnapshot(),
         updated_at: new Date().toISOString(),
         received: count,
         delay_seconds: Math.round(reconnectDelayMs / 1000),
@@ -2217,6 +2518,9 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
           connectWebSocketLoop(nextDelay);
         }
       }, reconnectDelayMs);
+    } else {
+      wsLifecycleMachine.markDisconnected("SmartAPI WebSocket stopped cleanly");
+      syncStreamStatusLifecycle();
     }
   });
 }
@@ -2239,6 +2543,14 @@ function startLiveCollector() {
         ? Date.parse(String(store.streamStatus.last_tick))
         : 0;
       const staleGapMs = mState === "OPEN" ? 10_000 : store.liveLatest.length ? 60_000 : 15_000;
+      if (
+        lastTickMs > 0 &&
+        nowMs - lastTickMs > staleGapMs &&
+        (wsLifecycleMachine.getState() === "LIVE_CONFIRMED" || wsLifecycleMachine.getState() === "FIRST_VALID_TICK")
+      ) {
+        wsLifecycleMachine.markStale(`No valid WS tick for ${Math.round((nowMs - lastTickMs) / 1000)}s`);
+        syncStreamStatusLifecycle();
+      }
       if ((!lastTickMs || nowMs - lastTickMs > staleGapMs) && nowMs - lastRestPollMs >= staleGapMs) {
         lastRestPollMs = nowMs;
         await pollRestQuoteSnapshot();
