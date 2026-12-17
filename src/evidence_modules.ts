@@ -1,4 +1,5 @@
 import {
+  computeTrueRangeAtr,
   evaluateLiquidityLevels,
   evaluateStructureWithProtectedSwings,
   evaluateSweepLifecycle,
@@ -238,9 +239,7 @@ export function evaluateP2DisplacementMomentum(ctx: EvidenceEvaluationContext): 
     };
   }
 
-  const atrWindow = bars.slice(-20);
-  const atr =
-    atrWindow.reduce((sum, b) => sum + ((b.high ?? b.close) - (b.low ?? b.close)), 0) / atrWindow.length;
+  const atr = computeTrueRangeAtr(bars, 20, bars.length - 1);
   const mult = ctx.thresholdProfile.displacement_atr_mult || 1.4;
   const recent = bars.slice(-6);
 

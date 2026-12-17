@@ -14,6 +14,7 @@ import {
   computeDevelopingPocSeries,
   computeGapClassification,
   computeMarketImpactRecords,
+  computeTrueRangeAtr,
   detectOverlappingOpposingZones,
   emitBarRevisionEvent,
   evaluateBehaviourHypotheses,
@@ -5541,10 +5542,10 @@ class MemoryStore {
     }
 
     // Volatility, Expansion/Compression & Realized Volatility & Expected Move
-    const barRanges = bars.slice(-20).map((b) => (b.high ?? b.close) - (b.low ?? b.close));
-    const atr = barRanges.length ? round2(barRanges.reduce((a, b) => a + b, 0) / barRanges.length) : null;
-    const barRanges5 = bars.slice(-5).map((b) => (b.high ?? b.close) - (b.low ?? b.close));
-    const atr5 = barRanges5.length >= 5 ? round2(barRanges5.reduce((a, b) => a + b, 0) / barRanges5.length) : null;
+    const rawAtr20 = bars.length ? computeTrueRangeAtr(bars, 20, bars.length - 1) : 0;
+    const atr = bars.length && rawAtr20 > 0 ? round2(rawAtr20) : bars.length ? 0 : null;
+    const rawAtr5 = bars.length >= 5 ? computeTrueRangeAtr(bars, 5, bars.length - 1) : 0;
+    const atr5 = bars.length >= 5 ? round2(rawAtr5) : null;
     const atrRatio = atr != null && atr > 0 && atr5 != null ? round2(atr5 / atr) : null;
     const volRegimeState: "EXPANSION" | "COMPRESSION" | "NORMAL" | "UNKNOWN" =
       atrRatio == null || bars.length < 20
@@ -9531,8 +9532,7 @@ class MemoryStore {
         fvgMinGap: cfg.fvg_min_gap,
         obMinimumBody: cfg.ob_minimum_body,
       });
-      const rngs = prefix.slice(-20).map((b) => (b.high ?? b.close) - (b.low ?? b.close));
-      const atrLocal = rngs.length ? rngs.reduce((a, b) => a + b, 0) / rngs.length : 0;
+      const atrLocal = computeTrueRangeAtr(prefix, 20, prefix.length - 1);
       const disp = prefix.slice(-10).map((b) => {
         const r = (b.high ?? b.close) - (b.low ?? b.close);
         return {
@@ -9725,8 +9725,8 @@ class MemoryStore {
     let eligibilityReasons: string[] = lastPrice != null ? ["NO_CONFIRMED_SETUP"] : ["NO_PRICE_DATA"];
 
     if (bars5m.length >= 12 && lastPrice != null && lastPrice > 0) {
-      const rSlice = bars5m.slice(-14).map((b) => (b.high ?? b.close) - (b.low ?? b.close));
-      atr5m = rSlice.length ? round2(rSlice.reduce((a, b) => a + b, 0) / rSlice.length) : null;
+      const rawAtr5m = computeTrueRangeAtr(bars5m, 14, bars5m.length - 1);
+      atr5m = rawAtr5m > 0 ? round2(rawAtr5m) : null;
 
       const st = evaluateStructureWithProtectedSwings(bars5m.slice(-80), 3);
       const swp = evaluateSweepLifecycle(bars5m.slice(-80), 3, 6);

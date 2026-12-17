@@ -1,8 +1,8 @@
 import crypto from "node:crypto";
 import { assessScopedDataContract } from "./data_contract.js";
 import { runAdaptiveDecisionEngine } from "./decision_engine.js";
-import { CODE_VERSION } from "./engines_core.js";
-import { runAdaptiveSignalsPaperSimulation, runChronologicalPaperSimulation } from "./paper_sim.js";
+import { CODE_VERSION, computeTrueRangeAtr, deriveCalibrationStage } from "./engines_core.js";
+import { runAdaptiveSignalsPaperSimulation, runChronologicalPaperSimulation, sanitizePaperBars } from "./paper_sim.js";
 import type {
   AdaptiveRegimeMetrics,
   AdaptiveReplayReport,
@@ -114,12 +114,20 @@ function summarizeSplitTrades(
   entries: Array<{ win: boolean; netPts: number }>
 ): AdaptiveSplitMetrics {
   if (!entries.length) {
-    return { trades: 0, wins: 0, net_points: 0, expectancy_pts: 0, win_rate_pct: null };
+    return {
+      trades: 0,
+      split_status: "NO_SAMPLE",
+      wins: 0,
+      net_points: null,
+      expectancy_pts: null,
+      win_rate_pct: null,
+    };
   }
   const wins = entries.filter((e) => e.win).length;
   const totalNet = entries.reduce((s, e) => s + e.netPts, 0);
   return {
     trades: entries.length,
+    split_status: "OK",
     wins,
     net_points: round2(totalNet),
     expectancy_pts: round2(totalNet / entries.length),
@@ -142,10 +150,7 @@ function runCausalPass(
     const prefix = sorted.slice(0, i + 1);
     const curBar = prefix[prefix.length - 1];
 
-    const atrSlice = prefix.slice(Math.max(0, prefix.length - 20));
-    const atr20 =
-      atrSlice.reduce((s, b) => s + ((b.high ?? b.close) - (b.low ?? b.close)), 0) /
-      Math.max(1, atrSlice.length);
+    const atr20 = computeTrueRangeAtr(prefix, 20, prefix.length - 1);
 
     const dataContract = assessScopedDataContract({
       instrument: input.instrument,
@@ -248,17 +253,14 @@ function runCausalPass(
 
 export function runAdaptiveHistoricalReplay(input: AdaptiveReplayInput): AdaptiveReplayReport {
   const maxBars = Math.max(30, input.maxBars ?? 200);
-  const sorted = input.bars
-    .filter((b) => Number.isFinite(b.close) && !Number.isNaN(Date.parse(b.timestamp)))
-    .slice()
-    .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp))
-    .slice(-maxBars);
+  const { validBars, quarantinedCount } = sanitizePaperBars(input.bars);
+  const sorted = validBars.slice(-maxBars);
 
-  const lastClose = sorted.length ? sorted[sorted.length - 1].close : 0;
-  const isLowNominal = lastClose > 0 && lastClose < 10000;
-  const spreadPts = input.spreadPoints ?? (isLowNominal ? Math.max(0.2, round2(lastClose * 0.0004)) : input.underlying === "BANKNIFTY" ? 2.5 : 1.0);
-  const slippagePts = input.slippagePoints ?? (isLowNominal ? Math.max(0.15, round2(lastClose * 0.0003)) : input.underlying === "BANKNIFTY" ? 2.0 : 1.0);
-  const feePts = input.feePointsRoundtrip ?? (isLowNominal ? Math.max(0.4, round2(lastClose * 0.0006)) : input.underlying === "BANKNIFTY" ? 3.5 : 1.5);
+  const firstClose = sorted.length ? sorted[0].close : 0;
+  const isLowNominal = firstClose > 0 && firstClose < 10000;
+  const spreadPts = input.spreadPoints ?? (isLowNominal ? Math.max(0.2, round2(firstClose * 0.0004)) : input.underlying === "BANKNIFTY" ? 2.5 : 1.0);
+  const slippagePts = input.slippagePoints ?? (isLowNominal ? Math.max(0.15, round2(firstClose * 0.0003)) : input.underlying === "BANKNIFTY" ? 2.0 : 1.0);
+  const feePts = input.feePointsRoundtrip ?? (isLowNominal ? Math.max(0.4, round2(firstClose * 0.0006)) : input.underlying === "BANKNIFTY" ? 3.5 : 1.5);
   const latencyBars = Math.max(1, input.latencyBars ?? 1);
   const horizonBars = Math.max(4, input.horizonBars ?? 10);
   const warmup = Math.min(Math.max(12, input.warmupBars ?? 22), Math.max(12, sorted.length - horizonBars - 3));
@@ -437,9 +439,14 @@ export function runAdaptiveHistoricalReplay(input: AdaptiveReplayInput): Adaptiv
         allPaperNets.push(netPts);
 
         const entry = { win: groundTruthPositive && netPts > 0, netPts };
-        if (snap.index < trainCutIdx) trainTrades.push(entry);
-        else if (snap.index < valCutIdx) valTrades.push(entry);
-        else testTrades.push(entry);
+        const endIdxFwd = snap.index + latencyBars + horizonBars;
+        if (snap.index < trainCutIdx) {
+          if (endIdxFwd < trainCutIdx) trainTrades.push(entry);
+        } else if (snap.index < valCutIdx) {
+          if (endIdxFwd < valCutIdx) valTrades.push(entry);
+        } else {
+          testTrades.push(entry);
+        }
       } else if (
         groundTruthPositive &&
         ((sid === "S03" && snap.primary_regime === "TRENDING_UP") ||
@@ -454,6 +461,12 @@ export function runAdaptiveHistoricalReplay(input: AdaptiveReplayInput): Adaptiv
 
     const sampleSize = tp + fp;
     const totalOutcome = tp + fp + fn;
+    const scCal = deriveCalibrationStage({
+      totalSamples: brierN,
+      valSamples: valTrades.length,
+      testSamples: testTrades.length,
+      minRequired: 10,
+    });
     perScenarioMetrics.push({
       scenario_id: sid,
       name: SCENARIO_NAMES[sid],
@@ -473,7 +486,8 @@ export function runAdaptiveHistoricalReplay(input: AdaptiveReplayInput): Adaptiv
       invalidation_rate: sampleSize > 0 ? round4(invCount / sampleSize) : null,
       avg_time_to_detection_bars: detectionDurations.length ? 1 : null,
       brier_score: brierN >= 10 ? round4(brierSum / brierN) : null,
-      calibration_status: brierN >= 10 ? "CALIBRATED" : "UNKNOWN",
+      calibration_status: scCal.calibration_status,
+      calibration_stage: scCal.calibration_stage,
       paper_expectancy_pts: allPaperNets.length
         ? round2(allPaperNets.reduce((a, b) => a + b, 0) / allPaperNets.length)
         : null,
@@ -540,7 +554,19 @@ export function runAdaptiveHistoricalReplay(input: AdaptiveReplayInput): Adaptiv
       if (snap.index >= valCutIdx) testNets.push(net);
     }
 
+    let valRegCount = 0;
+    let testRegCount = 0;
+    for (const s of regSnaps) {
+      if (s.index >= trainCutIdx && s.index < valCutIdx) valRegCount++;
+      else if (s.index >= valCutIdx) testRegCount++;
+    }
     const n = tp + fp;
+    const regCal = deriveCalibrationStage({
+      totalSamples: brierN,
+      valSamples: Math.min(valRegCount, testNets.length ? 2 : valRegCount),
+      testSamples: testNets.length,
+      minRequired: 10,
+    });
     perRegimeMetrics.push({
       regime: reg,
       instrument: input.instrument,
@@ -553,7 +579,8 @@ export function runAdaptiveHistoricalReplay(input: AdaptiveReplayInput): Adaptiv
       false_positive_rate: n > 0 ? round4(fp / n) : null,
       invalidation_rate: n > 0 ? round4(invCount / n) : null,
       brier_score: brierN >= 10 ? round4(brierSum / brierN) : null,
-      calibration_status: brierN >= 10 ? "CALIBRATED" : "UNKNOWN",
+      calibration_status: regCal.calibration_status,
+      calibration_stage: regCal.calibration_stage,
       paper_expectancy_pts: nets.length ? round2(nets.reduce((a, b) => a + b, 0) / nets.length) : null,
       test_expectancy_pts: testNets.length ? round2(testNets.reduce((a, b) => a + b, 0) / testNets.length) : null,
     });
@@ -702,6 +729,9 @@ export function runAdaptiveHistoricalReplay(input: AdaptiveReplayInput): Adaptiv
   const causalChecks: ReplayCausalChecks = {
     bar_prefix_causal: true,
     htf_future_filtered_count: passA.htfFutureFilteredCount,
+    embargo_bars: horizonBars,
+    embargo_excluded_signals: (paperOos.embargo_excluded_signals ?? 0) + (adaptiveOosSim.embargo_excluded_signals ?? 0),
+    quarantined_bars_count: quarantinedCount,
     train_val_test_splits: {
       train_bars: Math.max(0, trainCutIdx - warmup),
       validation_bars: Math.max(0, valCutIdx - trainCutIdx),

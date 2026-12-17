@@ -706,11 +706,21 @@ export interface OutcomeAttributionRecord {
   evidence_class: "DERIVED";
 }
 
+export type CalibrationStage =
+  | "UNKNOWN"
+  | "INSUFFICIENT_SAMPLE"
+  | "SAMPLE_THRESHOLD_MET"
+  | "VALIDATION_COMPLETE"
+  | "OOS_EVALUATED"
+  | "PROVISIONALLY_CALIBRATED"
+  | "SUFFICIENT_OOS_EVIDENCE";
+
 export interface ProbabilityCalibrationSummary {
   scenario_id: string;
   sample_size: number;
   min_required_samples: number;
   probability_status: "CALIBRATED" | "UNKNOWN";
+  calibration_stage?: CalibrationStage;
   empirical_frequency: number | null;
   calibrated_probability?: number | null;
   oos_validated?: boolean;
@@ -736,6 +746,22 @@ export interface NoLookaheadAuditResult {
 
 export type ResearchExecutionVariant = "CLOSE_CONFIRMATION" | "RETEST_ZONE" | "ZONE_RESPONSE";
 
+export interface PaperSimulationTargetCandidate {
+  label: string;
+  price: number | null;
+  rr: number | null;
+  accepted: boolean;
+  rejection_reason?: "MISSING_LEVEL" | "WRONG_SIDE" | "BELOW_MIN_RR" | "NOT_NEAREST";
+}
+
+export interface PaperSimulationSplitSummary {
+  trades: number;
+  split_status?: "OK" | "NO_SAMPLE";
+  expectancy_pts: number | null;
+  win_rate_pct: number | null;
+  max_drawdown_pts: number | null;
+}
+
 export interface PaperSimulationTrade {
   trade_id: string;
   underlying: UnderlyingSymbol;
@@ -753,14 +779,20 @@ export interface PaperSimulationTrade {
   next_structural_ref: number;
   htf_target_ref: number;
   target_selection_rule: string;
+  target_selection_reason?: string;
+  candidate_targets?: PaperSimulationTargetCandidate[];
+  rejected_targets?: PaperSimulationTargetCandidate[];
   expiry_context: string;
   exit_price: number;
   spread_cost: number;
   fee_cost: number;
   slippage_cost: number;
+  cost_pct_of_entry?: number | null;
   gross_points: number;
   net_points: number;
   outcome: "TARGET" | "INVALIDATED" | "HORIZON_CLOSE";
+  exit_reason?: "TARGET" | "INVALIDATED" | "HORIZON_CLOSE" | "GAP_EXIT";
+  gap_exit?: boolean;
   split: "TRAIN" | "VALIDATION" | "TEST";
   scenario_id?: string;
   intrabar_ambiguous?: boolean;
@@ -773,8 +805,9 @@ export interface PaperSimulationVariantSummary {
   false_positives: number;
   max_drawdown_pts: number;
   win_rate_pct: number | null;
-  test_expectancy_pts: number;
+  test_expectancy_pts: number | null;
   calibration_status: "CALIBRATED" | "UNKNOWN";
+  calibration_stage?: CalibrationStage;
 }
 
 export interface PaperSimulationReport {
@@ -792,21 +825,54 @@ export interface PaperSimulationReport {
     slippage_points: number;
     latency_bars: number;
     horizon_bars: number;
+    embargo_bars?: number;
     target_selection_rule: string;
     no_backfill_enforced: boolean;
     intrabar_tie_breaker?: "CONSERVATIVE_SL_FIRST";
   };
+  cost_model?: {
+    version: string;
+    provenance: "MODEL_ESTIMATED" | "USER_CONFIGURED" | "BROKER_OBSERVED";
+    unit_basis: "POINTS";
+    lot_size: number | null;
+    future_price_leakage_removed: true;
+    avg_cost_points_per_trade: number;
+  };
   splits: {
-    train: { trades: number; expectancy_pts: number; win_rate_pct: number | null; max_drawdown_pts: number };
-    validation: { trades: number; expectancy_pts: number; win_rate_pct: number | null; max_drawdown_pts: number };
-    test: { trades: number; expectancy_pts: number; win_rate_pct: number | null; max_drawdown_pts: number };
+    train: PaperSimulationSplitSummary;
+    validation: PaperSimulationSplitSummary;
+    test: PaperSimulationSplitSummary;
   };
   sample_size: number;
   expectancy_pts: number;
   false_positives: number;
   max_drawdown_pts: number;
   calibration_status: "CALIBRATED" | "UNKNOWN";
+  calibration_stage?: CalibrationStage;
   coverage_pct: number;
+  coverage_funnel?: {
+    total_bars: number;
+    valid_bars: number;
+    eligible_bars: number;
+    signals_detected: number;
+    signals_accepted: number;
+    signals_rejected: number;
+    embargo_excluded_signals: number;
+    unique_bars_covered: number;
+  };
+  outcome_breakdown?: {
+    target_hits: number;
+    invalidated: number;
+    horizon_close: number;
+    gap_exits: number;
+    unresolved_excluded: number;
+    denominator_trades: number;
+  };
+  quarantined_bars_count?: number;
+  quarantine_reasons?: Record<string, number>;
+  rejected_snapshots_count?: number;
+  snapshot_rejections?: Record<string, number>;
+  embargo_excluded_signals?: number;
   gap_events_count?: number;
   ambiguous_bars_count?: number;
   intrabar_tie_breaker?: "CONSERVATIVE_SL_FIRST";
@@ -1681,9 +1747,10 @@ export interface AdaptiveDecisionReport {
 
 export interface AdaptiveSplitMetrics {
   trades: number;
+  split_status?: "OK" | "NO_SAMPLE";
   wins: number;
-  net_points: number;
-  expectancy_pts: number;
+  net_points: number | null;
+  expectancy_pts: number | null;
   win_rate_pct: number | null;
 }
 
@@ -1707,6 +1774,7 @@ export interface AdaptiveScenarioMetrics {
   avg_time_to_detection_bars: number | null;
   brier_score: number | null;
   calibration_status: "CALIBRATED" | "UNKNOWN";
+  calibration_stage?: CalibrationStage;
   paper_expectancy_pts: number | null;
   splits: {
     train: AdaptiveSplitMetrics;
@@ -1728,6 +1796,7 @@ export interface AdaptiveRegimeMetrics {
   invalidation_rate: number | null;
   brier_score: number | null;
   calibration_status: "CALIBRATED" | "UNKNOWN";
+  calibration_stage?: CalibrationStage;
   paper_expectancy_pts: number | null;
   test_expectancy_pts: number | null;
 }
@@ -1759,6 +1828,9 @@ export interface ReplayBenchmarkEntry {
 export interface ReplayCausalChecks {
   bar_prefix_causal: true;
   htf_future_filtered_count: number;
+  embargo_bars?: number;
+  embargo_excluded_signals?: number;
+  quarantined_bars_count?: number;
   train_val_test_splits: {
     train_bars: number;
     validation_bars: number;

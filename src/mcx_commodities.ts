@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  computeTrueRangeAtr,
   evaluateLiquidityLevels,
   evaluateStructureWithProtectedSwings,
   evaluateSweepLifecycle,
@@ -802,8 +803,8 @@ export function analyzeMcxContract(params: {
 
   if (bars.length >= 8) {
     const recent = bars.slice(-140);
-    const ranges = recent.slice(-20).map((b) => (b.high ?? b.close) - (b.low ?? b.close));
-    atr = ranges.length ? round2(ranges.reduce((a, b) => a + b, 0) / ranges.length) : null;
+    const rawAtr = computeTrueRangeAtr(recent, 20, recent.length - 1);
+    atr = rawAtr > 0 ? round2(rawAtr) : null;
 
     const rets: number[] = [];
     for (let i = 1; i < Math.min(recent.length, 30); i++) {

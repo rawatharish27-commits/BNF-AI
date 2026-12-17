@@ -36,6 +36,63 @@ import type {
 
 export const CODE_VERSION = "2.7.0-blueprint";
 
+export function computeTrueRangeAtr(
+  bars: Array<{ high?: number | null; low?: number | null; close: number }>,
+  period = 20,
+  endIdx = bars.length - 1
+): number {
+  if (!bars.length || endIdx < 0) return 0;
+  const clampedEnd = Math.min(endIdx, bars.length - 1);
+  const start = Math.max(0, clampedEnd - Math.max(1, period) + 1);
+  let sum = 0;
+  let count = 0;
+  for (let k = start; k <= clampedEnd; k++) {
+    const b = bars[k];
+    const hi = b.high ?? b.close;
+    const lo = b.low ?? b.close;
+    if (!Number.isFinite(hi) || !Number.isFinite(lo) || !Number.isFinite(b.close)) continue;
+    const prevClose = k > 0 && Number.isFinite(bars[k - 1].close) ? bars[k - 1].close : b.close;
+    const tr = Math.max(hi - lo, Math.abs(hi - prevClose), Math.abs(lo - prevClose));
+    if (Number.isFinite(tr) && tr >= 0) {
+      sum += tr;
+      count++;
+    }
+  }
+  return count > 0 ? sum / count : 0;
+}
+
+export function deriveCalibrationStage(params: {
+  totalSamples: number;
+  valSamples: number;
+  testSamples: number;
+  minRequired?: number;
+  walkForwardSelected?: boolean;
+}): {
+  calibration_status: "CALIBRATED" | "UNKNOWN";
+  calibration_stage: import("./types.js").CalibrationStage;
+} {
+  const minReq = params.minRequired ?? 10;
+  if (params.totalSamples <= 0) {
+    return { calibration_status: "UNKNOWN", calibration_stage: "UNKNOWN" };
+  }
+  if (params.totalSamples < minReq) {
+    return { calibration_status: "UNKNOWN", calibration_stage: "INSUFFICIENT_SAMPLE" };
+  }
+  if (params.valSamples < 2) {
+    return { calibration_status: "UNKNOWN", calibration_stage: "SAMPLE_THRESHOLD_MET" };
+  }
+  if (params.testSamples < 2) {
+    return { calibration_status: "UNKNOWN", calibration_stage: "VALIDATION_COMPLETE" };
+  }
+  if (params.testSamples >= 5 && params.totalSamples >= 20) {
+    return { calibration_status: "CALIBRATED", calibration_stage: "SUFFICIENT_OOS_EVIDENCE" };
+  }
+  return {
+    calibration_status: "CALIBRATED",
+    calibration_stage: params.walkForwardSelected ? "PROVISIONALLY_CALIBRATED" : "OOS_EVALUATED",
+  };
+}
+
 export const ALL_ENGINE_CONTRACTS: EngineContractSpec[] = [
   {
     id: "E00",

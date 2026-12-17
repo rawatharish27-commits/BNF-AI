@@ -142,10 +142,17 @@ export interface WalkForwardCalibrationResult {
   profile: ThresholdProfile;
   calibration_cohort: CalibrationCohort;
   calibrated: boolean;
+  calibration_stage: import("./types.js").CalibrationStage;
+  embargo_bars: number;
+  split_boundaries: {
+    train_bars: number;
+    validation_bars: number;
+    test_bars: number;
+  };
   train_trades: number;
   validation_trades: number;
   test_trades: number;
-  test_expectancy_pts: number;
+  test_expectancy_pts: number | null;
   test_win_rate_pct: number | null;
   candidate_multiples_tested: number[];
   selected_displacement_mult: number;
@@ -162,9 +169,9 @@ export function inferCalibrationCohort(instrument: string): CalibrationCohort {
 /**
  * Walk-forward threshold validator (chronological Train -> Validation -> strictly untouched Test).
  * Prevents small-sample tuning & repeated test-set overfitting:
- * - Parameter selection occurs ONLY on Train+Validation splits.
- * - Test split is evaluated ONCE on the selected multiple.
- * - Will NOT emit WALK_FORWARD_VALIDATED if combined closed samples < 10.
+ * - Parameter selection AND regime estimation occur ONLY on Train+Validation splits [0..splitValEnd).
+ * - Uses single authoritative split boundaries with holding-window embargo (never double-slices!).
+ * - Test split [splitValEnd..n) is evaluated ONCE out-of-sample on the selected multiple.
  */
 export function runWalkForwardThresholdCalibration(
   bars: RawRow[],
@@ -174,24 +181,32 @@ export function runWalkForwardThresholdCalibration(
   explicitCohort?: CalibrationCohort
 ): WalkForwardCalibrationResult {
   const calibration_cohort = explicitCohort || inferCalibrationCohort(instrument);
-  const regime = detectAdaptiveMarketRegime({ instrument, timeframe, bars });
-  const vol = resolveVolatilityBucket(regime.all_regimes);
-  const baseProfile = resolveThresholdProfile({
-    instrument,
-    timeframe,
-    volatility_regime: vol,
-    market_regime: regime.primary_regime,
-  });
+  const embargoBars = 12;
 
   if (bars.length < 90) {
+    const regime = detectAdaptiveMarketRegime({ instrument, timeframe, bars });
+    const vol = resolveVolatilityBucket(regime.all_regimes);
+    const baseProfile = resolveThresholdProfile({
+      instrument,
+      timeframe,
+      volatility_regime: vol,
+      market_regime: regime.primary_regime,
+    });
     return {
       profile: baseProfile,
       calibration_cohort,
       calibrated: false,
+      calibration_stage: "INSUFFICIENT_SAMPLE",
+      embargo_bars: embargoBars,
+      split_boundaries: {
+        train_bars: Math.floor(bars.length * 0.5),
+        validation_bars: Math.floor(bars.length * 0.75) - Math.floor(bars.length * 0.5),
+        test_bars: bars.length - Math.floor(bars.length * 0.75),
+      },
       train_trades: 0,
       validation_trades: 0,
       test_trades: 0,
-      test_expectancy_pts: 0,
+      test_expectancy_pts: null,
       test_win_rate_pct: null,
       candidate_multiples_tested: [],
       selected_displacement_mult: baseProfile.displacement_atr_mult,
@@ -201,22 +216,41 @@ export function runWalkForwardThresholdCalibration(
 
   const candidateMultiples = [1.2, 1.35, 1.5];
   const n = bars.length;
-  const splitTrainEnd = Math.floor(n * 0.55);
-  const splitValEnd = Math.floor(n * 0.8);
+  // Single authoritative split cuts used identically for optimization and OOS test evaluation
+  const splitTrainEnd = Math.floor(n * 0.5);
+  const splitValEnd = Math.floor(n * 0.75);
   const trainValBars = bars.slice(0, splitValEnd);
+
+  // Detect regime strictly on Train+Validation prefix — never peek at Test!
+  const regime = detectAdaptiveMarketRegime({ instrument, timeframe, bars: trainValBars });
+  const vol = resolveVolatilityBucket(regime.all_regimes);
+  const baseProfile = resolveThresholdProfile({
+    instrument,
+    timeframe,
+    volatility_regime: vol,
+    market_regime: regime.primary_regime,
+  });
 
   let bestMult = baseProfile.displacement_atr_mult;
   let bestValScore = -Infinity;
 
-  // Select solely on Validation split inside Train+Validation slice — never fall back to combined Train expectancy or peek at Test!
+  // Select solely on Validation split inside Train+Validation slice with shared boundaries & embargo
   for (const mult of candidateMultiples) {
     const simTv = runChronologicalPaperSimulation(trainValBars, {
       underlying,
+      instrument,
       timeframe,
       variant: "CLOSE_CONFIRMATION",
       displacement_atr_mult: mult,
+      horizon_bars: embargoBars,
+      embargo_bars: embargoBars,
+      split_boundaries: {
+        train_end: splitTrainEnd,
+        val_end: splitValEnd,
+        embargo_bars: embargoBars,
+      },
     });
-    if (simTv.splits.validation.trades < 2) {
+    if (simTv.splits.validation.trades < 2 || simTv.splits.validation.expectancy_pts == null) {
       continue;
     }
     const exp = simTv.splits.validation.expectancy_pts;
@@ -228,12 +262,20 @@ export function runWalkForwardThresholdCalibration(
     }
   }
 
-  // Single OOS evaluation across full series so Test split trades use untouched post-Val bars
+  // Single OOS evaluation across full series with identical Train/Val boundaries and embargo
   const fullSim = runChronologicalPaperSimulation(bars, {
     underlying,
+    instrument,
     timeframe,
     variant: "CLOSE_CONFIRMATION",
     displacement_atr_mult: bestMult,
+    horizon_bars: embargoBars,
+    embargo_bars: embargoBars,
+    split_boundaries: {
+      train_end: splitTrainEnd,
+      val_end: splitValEnd,
+      embargo_bars: embargoBars,
+    },
   });
   const totalTrades = fullSim.sample_size;
   const valTrades = fullSim.splits.validation.trades;
@@ -245,23 +287,40 @@ export function runWalkForwardThresholdCalibration(
     splitTrainEnd > 20 &&
     Number.isFinite(bestValScore);
 
+  const stage = !validated
+    ? totalTrades < 10
+      ? "INSUFFICIENT_SAMPLE"
+      : valTrades < 2
+      ? "SAMPLE_THRESHOLD_MET"
+      : "VALIDATION_COMPLETE"
+    : oosTrades >= 5 && totalTrades >= 20
+    ? "SUFFICIENT_OOS_EVIDENCE"
+    : "PROVISIONALLY_CALIBRATED";
+
   const profile: ThresholdProfile = validated
     ? {
         ...baseProfile,
         displacement_atr_mult: bestMult,
         calibration_source: "WALK_FORWARD_VALIDATED",
-        validation_note: `Walk-forward validated (${fullSim.splits.train.trades} train / ${valTrades} val / ${oosTrades} OOS test trades).`,
+        validation_note: `Walk-forward validated (${fullSim.splits.train.trades} train / ${valTrades} val / ${oosTrades} OOS test trades; embargo=${embargoBars} bars; stage=${stage}).`,
       }
     : {
         ...baseProfile,
         calibration_source: "DEFAULT",
-        validation_note: `Retaining DEFAULT profile: total sample_size=${totalTrades} (<10 min), validation=${valTrades} (<2 min), or OOS test=${oosTrades} (<2 min). Small-sample auto-tuning blocked.`,
+        validation_note: `Retaining DEFAULT profile (${stage}): total sample_size=${totalTrades} (<10 min), validation=${valTrades} (<2 min), or OOS test=${oosTrades} (<2 min). Small-sample auto-tuning blocked.`,
       };
 
   return {
     profile,
     calibration_cohort,
     calibrated: validated,
+    calibration_stage: stage,
+    embargo_bars: embargoBars,
+    split_boundaries: {
+      train_bars: splitTrainEnd,
+      validation_bars: splitValEnd - splitTrainEnd,
+      test_bars: n - splitValEnd,
+    },
     train_trades: fullSim.splits.train.trades,
     validation_trades: fullSim.splits.validation.trades,
     test_trades: oosTrades,
@@ -270,7 +329,7 @@ export function runWalkForwardThresholdCalibration(
     candidate_multiples_tested: candidateMultiples,
     selected_displacement_mult: profile.displacement_atr_mult,
     guard_reason: validated
-      ? `Validated on untouched OOS test split (${calibration_cohort} cohort)`
-      : `Small sample guard active (${calibration_cohort} cohort): production defaults preserved without overfitting`,
+      ? `Validated on untouched OOS test split (${calibration_cohort} cohort, ${stage})`
+      : `Small sample guard active (${calibration_cohort} cohort, ${stage}): production defaults preserved without overfitting`,
   };
 }

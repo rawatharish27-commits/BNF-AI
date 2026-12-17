@@ -1,5 +1,7 @@
 import crypto from "node:crypto";
 import {
+  computeTrueRangeAtr,
+  deriveCalibrationStage,
   evaluateLiquidityLevels,
   evaluateQualityGate,
   evaluateStructureWithProtectedSwings,
@@ -1938,6 +1940,12 @@ export function computeProbabilityCalibrations(
     const valRows = rows.slice(trainCut, valCut);
     const testRows = rows.slice(valCut);
     const oosReady = n >= minRequiredSamples && valRows.length >= 2 && testRows.length >= 2;
+    const calStage = deriveCalibrationStage({
+      totalSamples: n,
+      valSamples: valRows.length,
+      testSamples: testRows.length,
+      minRequired: minRequiredSamples,
+    });
 
     if (!oosReady) {
       summaries.push({
@@ -1945,6 +1953,7 @@ export function computeProbabilityCalibrations(
         sample_size: n,
         min_required_samples: minRequiredSamples,
         probability_status: "UNKNOWN",
+        calibration_stage: calStage.calibration_stage,
         empirical_frequency: null,
         calibrated_probability: null,
         oos_validated: false,
@@ -1984,6 +1993,7 @@ export function computeProbabilityCalibrations(
       sample_size: n,
       min_required_samples: minRequiredSamples,
       probability_status: "CALIBRATED",
+      calibration_stage: calStage.calibration_stage,
       empirical_frequency: empiricalFreq,
       calibrated_probability: calibratedProb,
       oos_validated: true,
@@ -2758,8 +2768,7 @@ export function runComprehensiveScenarioMatrix(params?: {
       const zones = evaluateZoneLifecycles(prefix, 60);
       const liq = evaluateLiquidityLevels(prefix, eqTol, "FUTURES");
 
-      const rngs = prefix.slice(-20).map((b) => (b.high ?? b.close) - (b.low ?? b.close));
-      const atrLocal = rngs.length ? rngs.reduce((a, b) => a + b, 0) / rngs.length : 0;
+      const atrLocal = computeTrueRangeAtr(prefix, 20, prefix.length - 1);
       const disp = prefix.slice(-10).map((b) => {
         const r = (b.high ?? b.close) - (b.low ?? b.close);
         return {
