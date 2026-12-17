@@ -167,3 +167,129 @@ test("Phase 1.4: Daily bullish close vs Intraday bearish structure AND Daily bea
   assert.equal(conflict2.cross_timeframe_conflict, true);
   assert.ok(conflict2.combined_label.includes("DAILY BEARISH") && conflict2.combined_label.includes("INTRADAY BULLISH"));
 });
+
+test("Phase 2 & 3 Plan: getIndexAnalytics never cross-substitutes Spot/Futures and buildDailyVsIntradayContext isolates structures & rejects stale daily bars", async () => {
+  const { store } = await import("../src/store.js");
+  const { db } = await import("../src/db.js");
+  const prevMtf = { ...store.mtfHistory };
+  const prevLatest = [...store.liveLatest];
+  const prevLiveSeries = [...store.liveSeries];
+  const prevRawEvents = [...store.rawEvents];
+  const prevHistPayload = store.historyPayload;
+  const prevFutHist = [...store.futuresHistoryCandles];
+  const prevLoadHistoryCandles = db.loadHistoryCandles.bind(db);
+
+  try {
+    const futInst = store.resolveTargetInstrument("BANKNIFTY", "FUTURES");
+    const spot5m = makeSeries("BANKNIFTY-SPOT", "SPOT", [52000, 52020, 52040, 52060, 52080, 52100, 52120, 52140]);
+    const fut5m = makeSeries(futInst, "FUTURES", [52200, 52180, 52160, 52140, 52120, 52100, 52080, 52060]);
+    store.liveLatest = [];
+    store.liveSeries = [];
+    store.rawEvents = [];
+    store.historyPayload = null;
+    store.futuresHistoryCandles = [];
+    (db as unknown as { loadHistoryCandles: () => null }).loadHistoryCandles = () => null;
+
+    // Case 1: SPOT requested when SPOT missing & FUTURES present -> UNKNOWN, never Futures data
+    store.mtfHistory = {
+      [futInst]: { "5m": fut5m },
+    };
+    const spotMissing = store.getIndexAnalytics("BANKNIFTY", "5m", "SPOT");
+    assert.equal(spotMissing.requested_asset, "SPOT");
+    assert.equal(spotMissing.selected_asset, "SPOT");
+    assert.equal(spotMissing.analytics_source_status, "UNKNOWN");
+    assert.equal(spotMissing.analytics_missing_reason, "SPOT_BARS_UNAVAILABLE");
+    assert.equal(spotMissing.candles.length, 0);
+    assert.equal(spotMissing.instrument, "BANKNIFTY-SPOT");
+
+    // Case 2: FUTURES requested when FUTURES missing & SPOT present -> UNKNOWN unless researchFallback: true
+    store.mtfHistory = {
+      "BANKNIFTY-SPOT": { "5m": spot5m },
+    };
+    const futMissing = store.getIndexAnalytics("BANKNIFTY", "5m", "FUTURES");
+    assert.equal(futMissing.selected_asset, "FUTURES");
+    assert.equal(futMissing.analytics_source_status, "UNKNOWN");
+    assert.equal(futMissing.candles.length, 0);
+    assert.equal(futMissing.research_fallback_used, false);
+
+    const futFallback = store.getIndexAnalytics("BANKNIFTY", "5m", "FUTURES", undefined, { researchFallback: true });
+    assert.equal(futFallback.research_fallback_used, true);
+    assert.equal(futFallback.analytics_source_status, "AVAILABLE");
+    assert.ok(futFallback.candles.length > 0);
+
+    // Case 3: Both present -> explicit Spot vs Futures stay independent
+    store.mtfHistory = {
+      "BANKNIFTY-SPOT": { "5m": spot5m },
+      [futInst]: { "5m": fut5m },
+    };
+    const anSpot = store.getIndexAnalytics("BANKNIFTY", "5m", "SPOT");
+    const anFut = store.getIndexAnalytics("BANKNIFTY", "5m", "FUTURES");
+    assert.equal(anSpot.instrument, "BANKNIFTY-SPOT");
+    assert.equal(anSpot.candles[anSpot.candles.length - 1].close, 52140);
+    assert.equal(anFut.instrument, futInst);
+    assert.equal(anFut.candles[anFut.candles.length - 1].close, 52060);
+
+    // Case 4: buildDailyVsIntradayContext never copies Futures close as Spot LTP or Futures bars as intraday Spot structure
+    const dailyUp = makeSeries("BANKNIFTY-SPOT", "SPOT", [51800, 51950, 52000], 86_400_000, "2026-12-14T03:45:00.000Z");
+    const futOnlyCtx = buildDailyVsIntradayContext({
+      underlying: "BANKNIFTY",
+      dailySpotBars: dailyUp,
+      intradayFuturesBars: fut5m,
+      selectedAsset: "FUTURES",
+      selectedAssetBars: fut5m,
+      intradayTimeframe: "5m",
+      marketState: "OPEN",
+      nowMs: Date.parse("2026-12-16T09:00:00.000Z"),
+    });
+    assert.equal(futOnlyCtx.intraday_spot_structure, "UNAVAILABLE");
+    assert.equal(futOnlyCtx.intraday_futures_structure, "BEARISH");
+    assert.equal(futOnlyCtx.daily_source_asset, "SPOT");
+    assert.equal(futOnlyCtx.intraday_source_asset, "FUTURES");
+    assert.ok(futOnlyCtx.missing_data_reasons?.includes("INTRADAY_SPOT_BARS_MISSING"));
+
+    // Case 5: Conflicting intraday Spot vs Futures structures flagged explicitly
+    const spotBull = makeSeries("BANKNIFTY-SPOT", "SPOT", [52000, 52030, 52060, 52100, 52140, 52180, 52220, 52260]);
+    const futBear = makeSeries("BANKNIFTY-FUT-30DEC2026", "FUTURES", [52300, 52260, 52220, 52180, 52140, 52100, 52060, 52020]);
+    const clashCtx = buildDailyVsIntradayContext({
+      underlying: "BANKNIFTY",
+      dailySpotBars: dailyUp,
+      spotLtp: 52260,
+      intradaySpotBars: spotBull,
+      intradayFuturesBars: futBear,
+      selectedAsset: "FUTURES",
+      selectedAssetBars: futBear,
+      intradayTimeframe: "5m",
+      marketState: "OPEN",
+      nowMs: Date.parse("2026-12-16T09:00:00.000Z"),
+    });
+    assert.equal(clashCtx.spot_futures_intraday_conflict, true);
+    assert.equal(clashCtx.cross_timeframe_conflict, true);
+
+    // Case 6: Stale daily bars (>7d older than intraday) -> daily_direction = UNKNOWN
+    const oldDaily = makeSeries("BANKNIFTY-SPOT", "SPOT", [51000, 51200, 51400], 86_400_000, "2026-11-01T03:45:00.000Z");
+    const staleCtx = buildDailyVsIntradayContext({
+      underlying: "BANKNIFTY",
+      dailySpotBars: oldDaily,
+      spotLtp: 52260,
+      intradaySpotBars: spotBull,
+      intradayFuturesBars: futBear,
+      selectedAsset: "SPOT",
+      selectedAssetBars: spotBull,
+      intradayTimeframe: "5m",
+      marketState: "OPEN",
+      nowMs: Date.parse("2026-12-16T09:00:00.000Z"),
+    });
+    assert.equal(staleCtx.daily_direction, "UNKNOWN");
+    assert.equal(staleCtx.daily_candle_status, "UNKNOWN");
+    assert.ok(staleCtx.missing_data_reasons?.includes("DAILY_BARS_STALE"));
+  } finally {
+    store.mtfHistory = prevMtf;
+    store.liveLatest = prevLatest;
+    store.liveSeries = prevLiveSeries;
+    store.rawEvents = prevRawEvents;
+    store.historyPayload = prevHistPayload;
+    store.futuresHistoryCandles = prevFutHist;
+    db.loadHistoryCandles = prevLoadHistoryCandles;
+  }
+});
+

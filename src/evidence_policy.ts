@@ -34,15 +34,19 @@ export interface ScenarioPolicyEvaluation {
   effective_threshold: number;
   required_groups: EvidenceGroupId[];
   applicable_groups: EvidenceGroupId[];
+  not_applicable_groups: EvidenceGroupId[];
   passed_groups: EvidenceGroupId[];
   failed_groups: EvidenceGroupId[];
   contradicted_groups: EvidenceGroupId[];
   missing_groups: EvidenceGroupId[];
+  missing_groups_count: number;
   groups_applicable: number;
   groups_passed: number;
   groups_contradicted: number;
   mandatory_met: boolean;
   p6_integrity_passed: boolean;
+  policy_exception_applied: string | null;
+  no_trade_reason: string | null;
   passed: boolean;
   group_results: EvidenceGroupEvaluation[];
   summary: string;
@@ -210,12 +214,15 @@ export function evaluateScenarioEvidencePolicy(params: {
         module_id: modId,
         state: "NOT_APPLICABLE",
         direction: mod?.direction ?? "UNKNOWN",
-        detail: mod?.missing_data_reason || `${modId} not applicable on stream`,
+        detail: mod?.missing_data_reason || `${modId} explicitly not supported on this instrument`,
       });
+      if (policy.mandatory_groups.includes(gId)) {
+        mandatoryMet = false;
+      }
       continue;
     }
 
-    // Missing (UNKNOWN) groups stay applicable so missing data never lowers effective_threshold
+    // Missing (UNKNOWN) groups stay applicable so missing data never shrinks applicable pool or weakens policy
     groupsApplicable++;
 
     if (mod.status === "UNKNOWN") {
@@ -252,7 +259,6 @@ export function evaluateScenarioEvidencePolicy(params: {
     if (state === "PASS") groupsPassed++;
     if (state === "FAIL_CONTRADICTION") groupsContradicted++;
     if (policy.mandatory_groups.includes(gId) && state !== "PASS") {
-      // Allow neutral regime/range/breakout checks if score >= 50
       if (!(params.targetDirection === "NEUTRAL" && mod.score >= 50)) {
         mandatoryMet = false;
       }
@@ -268,33 +274,53 @@ export function evaluateScenarioEvidencePolicy(params: {
   }
 
   const targetReq = params.overrideMinAffirmative ?? policy.min_affirmative_groups;
-  const effectiveThreshold =
-    groupsApplicable <= 0
-      ? 0
-      : groupsApplicable <= 3
-      ? Math.min(2, targetReq, groupsApplicable)
-      : Math.min(targetReq, groupsApplicable);
+  // Phase 1 Fix: Never silently lower effectiveThreshold when groupsApplicable <= 3 or market data is missing
+  const effectiveThreshold = targetReq;
+  const notApplicableGroups = groupResults
+    .filter((g) => g.state === "NOT_APPLICABLE")
+    .map((g) => g.group_id);
+  const missingGroups = groupResults
+    .filter((g) => g.state === "MISSING")
+    .map((g) => g.group_id);
+
+  const hasApplicableOrSentinel = policy.applicable_groups.length === 0 || groupsApplicable > 0;
   const passed =
     p6Ok &&
+    hasApplicableOrSentinel &&
     mandatoryMet &&
     groupsPassed >= effectiveThreshold &&
     groupsContradicted === 0;
 
+  let noTradeReason: string | null = null;
+  if (!passed) {
+    if (!p6Ok) noTradeReason = "NO_TRADE_P6_INTEGRITY_BLOCKED";
+    else if (!hasApplicableOrSentinel) noTradeReason = "NO_TRADE_NO_USABLE_EVIDENCE";
+    else if (groupsContradicted > 0) noTradeReason = "NO_TRADE_CONTRADICTORY_EVIDENCE";
+    else if (!mandatoryMet) noTradeReason = "NO_TRADE_MANDATORY_GROUP_BLOCKED";
+    else noTradeReason = `NO_TRADE_INSUFFICIENT_EVIDENCE (${groupsPassed}/${effectiveThreshold})`;
+  }
+
   return {
-    policy_version: "1.0.0",
+    policy_version: "1.1.0",
     threshold_required: targetReq,
     effective_threshold: effectiveThreshold,
     required_groups: [...policy.mandatory_groups],
     applicable_groups: groupResults.filter((g) => g.state !== "NOT_APPLICABLE").map((g) => g.group_id),
+    not_applicable_groups: notApplicableGroups,
     passed_groups: groupResults.filter((g) => g.state === "PASS").map((g) => g.group_id),
     failed_groups: groupResults.filter((g) => g.state === "NEUTRAL").map((g) => g.group_id),
     contradicted_groups: groupResults.filter((g) => g.state === "FAIL_CONTRADICTION").map((g) => g.group_id),
-    missing_groups: groupResults.filter((g) => g.state === "MISSING").map((g) => g.group_id),
+    missing_groups: missingGroups,
+    missing_groups_count: missingGroups.length,
     groups_applicable: groupsApplicable,
     groups_passed: groupsPassed,
     groups_contradicted: groupsContradicted,
     mandatory_met: mandatoryMet,
     p6_integrity_passed: p6Ok,
+    policy_exception_applied: notApplicableGroups.length
+      ? `EXPLICIT_NOT_SUPPORTED_GROUPS_EXCLUDED:${notApplicableGroups.join(",")}`
+      : null,
+    no_trade_reason: noTradeReason,
     passed,
     group_results: groupResults,
     summary: `${groupsPassed}/${groupsApplicable} evidence groups aligned (req >=${effectiveThreshold}, contradicted=${groupsContradicted}, P6=${p6Ok ? "PASS" : "BLOCKED"})`,

@@ -2058,11 +2058,20 @@ class MemoryStore {
       maxSkewSeconds: cfg.max_timestamp_skew_seconds,
       staleAfterSeconds: STALE_AFTER_SECONDS,
     });
+    const { holidays } = loadHolidays();
+    const mStateReconcile = marketState(new Date(), holidays);
+    const preferredIntradayAsset = futBars.length >= 6 ? "FUTURES" : "SPOT";
     const daily_vs_intraday = buildDailyVsIntradayContext({
       underlying,
-      dailyBars: spot1dBars.length >= 3 ? spot1dBars : fut1dBars,
-      intradayBars: futBars.length >= 6 ? futBars : spotBars,
+      dailySpotBars: spot1dBars,
+      dailyFuturesBars: fut1dBars,
+      spotLtp: reconciliation.spot_ltp,
+      intradaySpotBars: spotBars,
+      intradayFuturesBars: futBars,
+      selectedAsset: preferredIntradayAsset,
+      selectedAssetBars: preferredIntradayAsset === "FUTURES" ? futBars : spotBars,
       intradayTimeframe: tf,
+      marketState: mStateReconcile,
     });
     const nowMs = Date.now();
     const auditKey = `${reconciliation.basis_classification}|${reconciliation.basis_status}|${reconciliation.spot_ltp ?? "null"}|${reconciliation.futures_ltp ?? "null"}`;
@@ -4337,20 +4346,59 @@ class MemoryStore {
     underlying: UnderlyingSymbol,
     tf: TimeframeKey = "5m",
     chartAsset?: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | "COMMODITY",
-    customInstrument?: string
+    customInstrument?: string,
+    options?: { researchFallback?: boolean }
   ) {
     const cfg = loadConfig();
     const futBars = this.getBarsForTimeframe(underlying, "FUTURES", tf);
     const spotBars = this.getBarsForTimeframe(underlying, "SPOT", tf);
-    const requestedAsset = chartAsset || (futBars.length >= 6 ? "FUTURES" : "SPOT");
+    const selectionExplicit = Boolean(chartAsset);
+    const researchFallbackAllowed = options?.researchFallback === true;
+    let researchFallbackUsed = false;
+    let selectionReason = selectionExplicit ? `EXPLICIT_${chartAsset}` : "AUTO_PREFERRED_FUTURES_THEN_SPOT";
+
+    let requestedAsset: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | "COMMODITY";
+    let isolatedAssetBars: RawRow[];
+    if (chartAsset === "SPOT") {
+      requestedAsset = "SPOT";
+      isolatedAssetBars = spotBars;
+    } else if (chartAsset === "FUTURES") {
+      requestedAsset = "FUTURES";
+      if (futBars.length > 0) {
+        isolatedAssetBars = futBars;
+      } else if (researchFallbackAllowed && spotBars.length > 0) {
+        isolatedAssetBars = spotBars;
+        researchFallbackUsed = true;
+        selectionReason = "RESEARCH_FALLBACK_FUTURES_TO_SPOT";
+      } else {
+        isolatedAssetBars = [];
+      }
+    } else if (chartAsset) {
+      requestedAsset = chartAsset;
+      isolatedAssetBars = this.getBarsForTimeframe(underlying, requestedAsset, tf, customInstrument);
+    } else {
+      requestedAsset = futBars.length >= 6 ? "FUTURES" : "SPOT";
+      isolatedAssetBars = requestedAsset === "FUTURES" ? futBars : spotBars;
+    }
+
     const primaryAsset: "FUTURES" | "SPOT" =
-      requestedAsset === "SPOT" ? "SPOT" : requestedAsset === "FUTURES" ? "FUTURES" : futBars.length >= 6 ? "FUTURES" : "SPOT";
-    const isolatedAssetBars =
       requestedAsset === "SPOT"
-        ? spotBars
+        ? "SPOT"
         : requestedAsset === "FUTURES"
-        ? futBars
-        : this.getBarsForTimeframe(underlying, requestedAsset, tf, customInstrument);
+        ? "FUTURES"
+        : futBars.length >= 6
+        ? "FUTURES"
+        : "SPOT";
+    const analyticsSourceStatus: "AVAILABLE" | "UNKNOWN" =
+      isolatedAssetBars.length > 0 ? "AVAILABLE" : "UNKNOWN";
+    const analyticsMissingReason =
+      isolatedAssetBars.length > 0
+        ? null
+        : requestedAsset === "SPOT"
+        ? "SPOT_BARS_UNAVAILABLE"
+        : requestedAsset === "FUTURES"
+        ? "FUTURES_BARS_UNAVAILABLE"
+        : `${requestedAsset}_BARS_UNAVAILABLE`;
     const bars = isolatedAssetBars.slice(-220);
 
     // Swings, BOS/CHoCH, Sweeps, FVG, OB, Premium/Discount
@@ -5774,20 +5822,46 @@ class MemoryStore {
       tf,
       cfg
     );
-    const dailyBarsForCtx = this.getBarsForTimeframe(underlying, requestedAsset === "SPOT" ? "SPOT" : primaryAsset, "1D", customInstrument);
+    const spot1dBars = this.getBarsForTimeframe(underlying, "SPOT", "1D");
+    const fut1dBars = this.getBarsForTimeframe(underlying, "FUTURES", "1D");
+    const { holidays: idxHolidays } = loadHolidays();
+    const idxMarketState = marketState(new Date(), idxHolidays);
     const dailyVsIntraday = buildDailyVsIntradayContext({
       underlying,
-      dailyBars: dailyBarsForCtx.length >= 2 ? dailyBarsForCtx : this.getBarsForTimeframe(underlying, "SPOT", "1D"),
-      intradayBars: bars,
+      dailySpotBars: spot1dBars,
+      dailyFuturesBars: fut1dBars,
+      spotLtp,
+      intradaySpotBars: spotBars,
+      intradayFuturesBars: futBars,
+      selectedAsset: requestedAsset,
+      selectedAssetBars: bars,
       intradayTimeframe: tf,
+      marketState: idxMarketState,
     });
+    const resolvedInstrument =
+      requestedAsset === "SPOT"
+        ? `${underlying}-SPOT`
+        : requestedAsset === "FUTURES"
+        ? bars[0]?.instrument || nearFutMeta?.instrument || `${underlying}-FUT`
+        : bars[0]?.instrument || customInstrument || `${underlying}-${requestedAsset}`;
 
     return {
       underlying,
       timeframe: tf,
       primary_asset: primaryAsset,
       requested_asset: requestedAsset,
-      instrument: bars[0]?.instrument || customInstrument || `${underlying}-${requestedAsset}`,
+      selected_asset: requestedAsset,
+      selection_explicit: selectionExplicit,
+      selection_reason: selectionReason,
+      research_fallback_used: researchFallbackUsed,
+      analytics_source_status: analyticsSourceStatus,
+      analytics_missing_reason: analyticsMissingReason,
+      data_availability: {
+        spot_bars: spotBars.length,
+        futures_bars: futBars.length,
+        selected_bars: bars.length,
+      },
+      instrument: resolvedInstrument,
       candles: bars.slice(-140),
       chart_overlays: chartOverlays,
       spot_ltp: spotLtp,
@@ -6700,10 +6774,10 @@ class MemoryStore {
       ? "BEARISH"
       : "NEUTRAL";
 
-    // Core 15m & 5m & 3m analytics directly from underlying's bars
-    const analytics15m = this.getIndexAnalytics(underlying, "15m");
-    const analytics5m = this.getIndexAnalytics(underlying, "5m");
-    const analytics3m = this.getIndexAnalytics(underlying, "3m");
+    // Core 15m & 5m & 3m analytics directly from underlying's explicitly selected asset
+    const analytics15m = this.getIndexAnalytics(underlying, "15m", assetClass);
+    const analytics5m = this.getIndexAnalytics(underlying, "5m", assetClass);
+    const analytics3m = this.getIndexAnalytics(underlying, "3m", assetClass);
 
     const sourceSeries =
       !useHistory && futLiveSeries
@@ -7435,8 +7509,10 @@ class MemoryStore {
       verdict_label: canonicalVerdictLabel,
       execution_mode: activeMode,
       instrument: activeInstrument,
+      selected_asset: assetClass,
+      selected_instrument: activeInstrument,
       source_label: useHistory
-        ? `Angel One Historical · ${underlying} Spot`
+        ? `Angel One Historical · ${underlying} ${assetClass === "FUTURES" ? "Futures" : "Spot"}`
         : `Angel One Live · ${underlying} Futures`,
       confidence_score: canonicalConfidence,
       confirmed_pillars: confirmedCount,
@@ -7528,8 +7604,15 @@ class MemoryStore {
     return compiledOut;
   }
 
-  getAdaptiveDecision(underlying: UnderlyingSymbol = "BANKNIFTY", tf: TimeframeKey = "5m"): AdaptiveDecisionReport {
-    const an = this.getIndexAnalytics(underlying, tf);
+  getAdaptiveDecision(
+    underlying: UnderlyingSymbol = "BANKNIFTY",
+    tf: TimeframeKey = "5m",
+    preferredAsset?: "SPOT" | "FUTURES"
+  ): AdaptiveDecisionReport {
+    const resolvedAsset: "SPOT" | "FUTURES" =
+      preferredAsset ??
+      (this.getBarsForTimeframe(underlying, "FUTURES", tf).length >= 6 ? "FUTURES" : "SPOT");
+    const an = this.getIndexAnalytics(underlying, tf, resolvedAsset);
     const { holidays } = loadHolidays();
     const mState = marketState(new Date(), holidays);
     const cfg = loadConfig();
@@ -7657,7 +7740,7 @@ class MemoryStore {
 
   compileOptionsTradeDecision(underlying: UnderlyingSymbol = "BANKNIFTY") {
     const baseDecision = this.compileTradeDecision(underlying);
-    const an = this.getIndexAnalytics(underlying, "5m");
+    const an = this.getIndexAnalytics(underlying, "5m", "SPOT");
     const chain = an.options.chain;
     const spotRef = an.spot_ltp;
     const atmStrike = an.options.atm_strike;
@@ -7997,8 +8080,14 @@ class MemoryStore {
     if (cachedIntel && cachedIntel.key === intelKey && Date.now() - cachedIntel.cachedAtMs < 2500) {
       return cachedIntel.value as never;
     }
-    const an = this.getIndexAnalytics(underlying, tf);
     const dec = this.compileTradeDecision(underlying);
+    const intelTargetAsset: "SPOT" | "FUTURES" =
+      dec.selected_asset === "SPOT" || dec.instrument?.endsWith("-SPOT")
+        ? "SPOT"
+        : barsEarly.length >= 6
+        ? "FUTURES"
+        : "SPOT";
+    const an = this.getIndexAnalytics(underlying, tf, intelTargetAsset);
     const bars = this.getBarsForTimeframe(underlying, an.primary_asset, tf);
     const liveData = liveDataSnap;
     const lastDepth = this.depthEvents[this.depthEvents.length - 1];
@@ -8604,7 +8693,8 @@ class MemoryStore {
       version: `${cfg.version}-alt`,
       sweep_followup_bars: Math.max(2, cfg.sweep_followup_bars + 2),
     });
-    const an = this.getIndexAnalytics(underlying, tf);
+    const replayAsset: "FUTURES" | "SPOT" = futBars.length >= 10 ? "FUTURES" : "SPOT";
+    const an = this.getIndexAnalytics(underlying, tf, replayAsset);
     const simPaper = runChronologicalPaperSimulation(bars.slice(-200), {
       underlying,
       timeframe: tf,

@@ -282,6 +282,7 @@ export function deriveBarStructureDirection(bars: RawRow[]): "BULLISH" | "BEARIS
 export function buildDailyVsIntradayContext(params: {
   underlying: UnderlyingSymbol | string;
   dailySpotBars?: RawRow[];
+  dailyFuturesBars?: RawRow[];
   dailyBars?: RawRow[];
   spotLtp?: number | null;
   intradaySpotBars?: RawRow[];
@@ -296,12 +297,35 @@ export function buildDailyVsIntradayContext(params: {
 }): DailyVsIntradayContext {
   const nowMs = params.nowMs ?? Date.now();
   const todayIst = todayIstDate(nowMs);
-  const dailySource = params.dailySpotBars ?? params.dailyBars ?? [];
+  const missingReasons: string[] = [];
+
+  // Strict Spot vs Futures daily separation: prefer Spot 1D, only use Futures 1D if Spot 1D is absent and explicitly provided
+  let dailySourceAsset: "SPOT" | "FUTURES" | "UNKNOWN" = "UNKNOWN";
+  let dailySource: RawRow[] = [];
+  if (params.dailySpotBars && params.dailySpotBars.length > 0) {
+    dailySource = params.dailySpotBars;
+    dailySourceAsset = "SPOT";
+  } else if (params.dailyFuturesBars && params.dailyFuturesBars.length > 0) {
+    dailySource = params.dailyFuturesBars;
+    dailySourceAsset = "FUTURES";
+    missingReasons.push("DAILY_SPOT_BARS_MISSING_USING_FUTURES_DAILY");
+  } else if (params.dailyBars && params.dailyBars.length > 0) {
+    dailySource = params.dailyBars;
+    const ac = String(params.dailyBars[0]?.asset_class || "").toUpperCase();
+    dailySourceAsset = ac === "FUTURES" ? "FUTURES" : ac === "SPOT" ? "SPOT" : "UNKNOWN";
+  } else {
+    missingReasons.push("DAILY_BARS_MISSING");
+  }
+
   const sorted1d = [...dailySource].sort(
     (a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp)
   );
   const last1d = sorted1d.length ? sorted1d[sorted1d.length - 1] : null;
-  const last1dIstDay = last1d ? new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(Date.parse(last1d.timestamp))) : null;
+  const last1dMs = last1d ? Date.parse(last1d.timestamp) : NaN;
+  const last1dIstDay =
+    last1d && Number.isFinite(last1dMs)
+      ? new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(last1dMs))
+      : null;
   const isTodayForming = last1dIstDay === todayIst && (params.marketState || "CLOSED") === "OPEN";
   const prevCompleted1d = isTodayForming
     ? sorted1d.length >= 2
@@ -309,22 +333,75 @@ export function buildDailyVsIntradayContext(params: {
       : null
     : last1d;
 
-  const prevClose = prevCompleted1d && Number.isFinite(prevCompleted1d.close) ? round2(prevCompleted1d.close) : null;
-  const fallbackIntraday = params.selectedAssetBars ?? params.intradayBars ?? [];
+  // Strict Spot vs Futures intraday series isolation (never cross-substitute)
+  const inferredIntradayAsset = String(params.intradayBars?.[0]?.asset_class || "").toUpperCase();
+  const spotIntradaySeries =
+    params.intradaySpotBars ??
+    (params.selectedAsset === "SPOT" ? params.selectedAssetBars : undefined) ??
+    (inferredIntradayAsset === "SPOT" ? params.intradayBars : undefined) ??
+    [];
+  const futIntradaySeries =
+    params.intradayFuturesBars ??
+    (params.selectedAsset === "FUTURES" ? params.selectedAssetBars : undefined) ??
+    (inferredIntradayAsset === "FUTURES" ? params.intradayBars : undefined) ??
+    [];
+  const selectedSeries =
+    params.selectedAssetBars ??
+    params.intradayBars ??
+    (params.selectedAsset === "SPOT"
+      ? spotIntradaySeries
+      : params.selectedAsset === "FUTURES"
+      ? futIntradaySeries
+      : futIntradaySeries.length > 0
+      ? futIntradaySeries
+      : spotIntradaySeries);
+
+  if (spotIntradaySeries.length === 0) missingReasons.push("INTRADAY_SPOT_BARS_MISSING");
+  if (futIntradaySeries.length === 0) missingReasons.push("INTRADAY_FUTURES_BARS_MISSING");
+
+  const lastSelectedBar = selectedSeries.length ? selectedSeries[selectedSeries.length - 1] : null;
+  const lastSelectedMs = lastSelectedBar ? Date.parse(lastSelectedBar.timestamp) : NaN;
+
+  // Reject stale daily bars relative to intraday session (> 7 calendar days gap) or live market (> 7 days old when spotLtp live)
+  const dailyGapVsIntradayMs =
+    Number.isFinite(last1dMs) && Number.isFinite(lastSelectedMs) ? lastSelectedMs - last1dMs : NaN;
+  const dailyAgeMs = Number.isFinite(last1dMs) ? nowMs - last1dMs : NaN;
+  const isDailyStaleRelative =
+    (Number.isFinite(dailyGapVsIntradayMs) && dailyGapVsIntradayMs > 7 * 86_400_000) ||
+    (params.marketState === "OPEN" &&
+      params.spotLtp != null &&
+      Number.isFinite(dailyAgeMs) &&
+      dailyAgeMs > 7 * 86_400_000);
+  if (isDailyStaleRelative) {
+    missingReasons.push("DAILY_BARS_STALE");
+  }
+
+  const prevClose =
+    !isDailyStaleRelative && prevCompleted1d && Number.isFinite(prevCompleted1d.close)
+      ? round2(prevCompleted1d.close)
+      : null;
+  const lastSpotIntraday = spotIntradaySeries.length ? spotIntradaySeries[spotIntradaySeries.length - 1] : null;
+  // Strictly Spot LTP -> Spot intraday close -> Spot 1D close. NEVER substitute Futures LTP/close as Spot!
   const currentSpot =
     params.spotLtp != null && Number.isFinite(params.spotLtp)
       ? round2(params.spotLtp)
-      : last1d && Number.isFinite(last1d.close)
+      : lastSpotIntraday && Number.isFinite(lastSpotIntraday.close)
+      ? round2(lastSpotIntraday.close)
+      : dailySourceAsset === "SPOT" && last1d && Number.isFinite(last1d.close) && !isDailyStaleRelative
       ? round2(last1d.close)
-      : fallbackIntraday.length
-      ? round2(fallbackIntraday[fallbackIntraday.length - 1].close)
       : null;
+
+  const dailyRefPrice =
+    dailySourceAsset === "FUTURES"
+      ? (futIntradaySeries.length ? round2(futIntradaySeries[futIntradaySeries.length - 1].close) : last1d && Number.isFinite(last1d.close) ? round2(last1d.close) : null)
+      : currentSpot;
+
   const dailyRetPct =
-    prevClose != null && prevClose > 0 && currentSpot != null
-      ? round2(((currentSpot - prevClose) / prevClose) * 100)
+    prevClose != null && prevClose > 0 && dailyRefPrice != null
+      ? round2(((dailyRefPrice - prevClose) / prevClose) * 100)
       : null;
   const dailyCandleStatus: DailyVsIntradayContext["daily_candle_status"] =
-    !sorted1d.length ? "UNKNOWN" : isTodayForming ? "FORMING" : "COMPLETED";
+    !sorted1d.length || isDailyStaleRelative ? "UNKNOWN" : isTodayForming ? "FORMING" : "COMPLETED";
   const dailyDirection: DailyVsIntradayContext["daily_direction"] =
     dailyRetPct == null
       ? "UNKNOWN"
@@ -334,9 +411,9 @@ export function buildDailyVsIntradayContext(params: {
       ? "BEARISH"
       : "NEUTRAL";
 
-  const intradaySpotStruct = deriveBarStructureDirection(params.intradaySpotBars ?? fallbackIntraday);
-  const intradayFutStruct = deriveBarStructureDirection(params.intradayFuturesBars ?? fallbackIntraday);
-  const selectedStruct = deriveBarStructureDirection(fallbackIntraday);
+  const intradaySpotStruct = deriveBarStructureDirection(spotIntradaySeries);
+  const intradayFutStruct = deriveBarStructureDirection(futIntradaySeries);
+  const selectedStruct = deriveBarStructureDirection(selectedSeries);
   const selectedAssetLabel = params.selectedAsset || params.intradayTimeframe || "INTRADAY";
 
   const primaryIntraday = selectedStruct !== "UNAVAILABLE"
@@ -345,14 +422,17 @@ export function buildDailyVsIntradayContext(params: {
     ? intradaySpotStruct
     : intradayFutStruct;
 
+  const spotFuturesIntradayConflict =
+    intradaySpotStruct !== "UNAVAILABLE" &&
+    intradayFutStruct !== "UNAVAILABLE" &&
+    intradaySpotStruct !== "NEUTRAL" &&
+    intradayFutStruct !== "NEUTRAL" &&
+    intradaySpotStruct !== intradayFutStruct;
+
   const conflict =
     (dailyDirection === "BULLISH" && primaryIntraday === "BEARISH") ||
     (dailyDirection === "BEARISH" && primaryIntraday === "BULLISH") ||
-    (intradaySpotStruct !== "UNAVAILABLE" &&
-      intradayFutStruct !== "UNAVAILABLE" &&
-      intradaySpotStruct !== "NEUTRAL" &&
-      intradayFutStruct !== "NEUTRAL" &&
-      intradaySpotStruct !== intradayFutStruct);
+    spotFuturesIntradayConflict;
 
   const combinedLabel =
     dailyDirection !== "UNKNOWN" && primaryIntraday !== "UNAVAILABLE"
@@ -368,13 +448,7 @@ export function buildDailyVsIntradayContext(params: {
     conflictDetail = `Positive daily change (${dailyRetPct ?? "--"}%) diverges from bearish intraday ${selectedAssetLabel} structure.`;
   } else if (dailyDirection === "BEARISH" && primaryIntraday === "BULLISH") {
     conflictDetail = `Negative daily change (${dailyRetPct ?? "--"}%) diverges from bullish intraday ${selectedAssetLabel} recovery.`;
-  } else if (
-    intradaySpotStruct !== "UNAVAILABLE" &&
-    intradayFutStruct !== "UNAVAILABLE" &&
-    intradaySpotStruct !== "NEUTRAL" &&
-    intradayFutStruct !== "NEUTRAL" &&
-    intradaySpotStruct !== intradayFutStruct
-  ) {
+  } else if (spotFuturesIntradayConflict) {
     conflictDetail = `Intraday Spot structure (${intradaySpotStruct}) differs from Futures structure (${intradayFutStruct}).`;
   }
 
@@ -388,6 +462,18 @@ export function buildDailyVsIntradayContext(params: {
     };
   }
 
+  const intradaySourceRaw = String(
+    params.selectedAsset || lastSelectedBar?.asset_class || ""
+  ).toUpperCase();
+  const intradaySourceAsset: DailyVsIntradayContext["intraday_source_asset"] =
+    intradaySourceRaw === "SPOT" ||
+    intradaySourceRaw === "FUTURES" ||
+    intradaySourceRaw === "OPTIONS" ||
+    intradaySourceRaw === "EQUITY" ||
+    intradaySourceRaw === "COMMODITY"
+      ? (intradaySourceRaw as DailyVsIntradayContext["intraday_source_asset"])
+      : "UNKNOWN";
+
   return {
     underlying: params.underlying,
     prev_session_close: prevClose,
@@ -400,7 +486,15 @@ export function buildDailyVsIntradayContext(params: {
     selected_asset_structure: selectedStruct,
     combined_label: combinedLabel,
     cross_timeframe_conflict: conflict,
+    spot_futures_intraday_conflict: spotFuturesIntradayConflict,
     conflict_detail: conflictDetail,
+    daily_source_asset: dailySourceAsset,
+    daily_instrument: last1d?.instrument || null,
+    daily_last_bar_time: last1d?.timestamp || null,
+    intraday_source_asset: selectedSeries.length ? intradaySourceAsset : "UNKNOWN",
+    intraday_instrument: lastSelectedBar?.instrument || null,
+    intraday_last_bar_time: lastSelectedBar?.timestamp || null,
+    missing_data_reasons: missingReasons,
     htf_context: htfContext,
   };
 }

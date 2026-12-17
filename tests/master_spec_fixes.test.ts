@@ -467,3 +467,211 @@ test("Task 3.2, 5.4 & Phase 13: Engine invocation provenance persists in SQLite,
   }
 });
 
+test("Phase 1 Plan: 3-of-5 evidence policy rejects silent reduction and handles all 9 strict cases", () => {
+  const mkContract = (assetClass: "FUTURES" | "SPOT"): ScopedDataContract => ({
+    instrument: assetClass === "SPOT" ? "BANKNIFTY-SPOT" : "BANKNIFTY-FUT-TEST",
+    asset_class: assetClass,
+    timeframe: "5m",
+    evaluated_at: new Date().toISOString(),
+    overall_status: "AVAILABLE",
+    mode: "HISTORICAL",
+    stale_after_seconds: 120,
+    age_seconds: 0,
+    bars_count: 50,
+    ohlc_valid: true,
+    timestamps_monotonic: true,
+    duplicates_count: 0,
+    missing_required_fields: [],
+    optional_degraded_fields: [],
+    fields: {},
+    issues: [],
+  });
+  const mkMod = (
+    id: "P1" | "P2" | "P3" | "P4" | "P5" | "P6",
+    status: EvidenceModuleOutput["status"],
+    direction: EvidenceModuleOutput["direction"] = "BULLISH",
+    score = 75
+  ): EvidenceModuleOutput => ({
+    id,
+    name: id,
+    status,
+    value: {},
+    score: status === "AVAILABLE" ? score : 0,
+    direction,
+    source: "TEST",
+    timestamp: new Date().toISOString(),
+    timeframe: "5m",
+    methodology: "TEST",
+    confidence: status === "AVAILABLE" ? 0.85 : 0,
+    reasons: [status],
+    contradictory_evidence: [],
+    missing_dependencies: [],
+    missing_data_reason: status === "UNKNOWN" || status === "NOT_SUPPORTED" ? status : null,
+    data_quality: status,
+    applicable_scenarios: ["S01"],
+  });
+
+  // 1) 5 applicable, 3 PASS -> passes
+  const c5p3 = evaluateScenarioEvidencePolicy({
+    scenarioId: "S01",
+    targetDirection: "BULLISH",
+    modules: [
+      mkMod("P1", "AVAILABLE", "BULLISH", 75),
+      mkMod("P2", "AVAILABLE", "BULLISH", 70),
+      mkMod("P3", "AVAILABLE", "BULLISH", 68),
+      mkMod("P4", "AVAILABLE", "NEUTRAL", 30),
+      mkMod("P5", "AVAILABLE", "NEUTRAL", 20),
+      mkMod("P6", "AVAILABLE", "NEUTRAL", 85),
+    ],
+    dataContract: mkContract("FUTURES"),
+  });
+  assert.equal(c5p3.passed, true);
+  assert.equal(c5p3.threshold_required, 3);
+  assert.equal(c5p3.effective_threshold, 3);
+
+  // 2) 5 applicable, 2 PASS -> fails
+  const c5p2 = evaluateScenarioEvidencePolicy({
+    scenarioId: "S01",
+    targetDirection: "BULLISH",
+    modules: [
+      mkMod("P1", "AVAILABLE", "BULLISH", 75),
+      mkMod("P2", "AVAILABLE", "BULLISH", 70),
+      mkMod("P3", "AVAILABLE", "NEUTRAL", 30),
+      mkMod("P4", "AVAILABLE", "NEUTRAL", 30),
+      mkMod("P5", "AVAILABLE", "NEUTRAL", 20),
+      mkMod("P6", "AVAILABLE", "NEUTRAL", 85),
+    ],
+    dataContract: mkContract("FUTURES"),
+  });
+  assert.equal(c5p2.passed, false);
+  assert.match(String(c5p2.no_trade_reason), /NO_TRADE_INSUFFICIENT_EVIDENCE/);
+
+  // 3) 4 applicable, 2 PASS -> fails under 3-required policy
+  const c4p2 = evaluateScenarioEvidencePolicy({
+    scenarioId: "S01",
+    targetDirection: "BULLISH",
+    modules: [
+      mkMod("P1", "AVAILABLE", "BULLISH", 75),
+      mkMod("P2", "AVAILABLE", "BULLISH", 70),
+      mkMod("P3", "AVAILABLE", "NEUTRAL", 30),
+      mkMod("P4", "AVAILABLE", "NEUTRAL", 30),
+      mkMod("P5", "NOT_SUPPORTED", "UNKNOWN", 0),
+      mkMod("P6", "AVAILABLE", "NEUTRAL", 85),
+    ],
+    dataContract: mkContract("SPOT"),
+  });
+  assert.equal(c4p2.groups_applicable, 4);
+  assert.equal(c4p2.effective_threshold, 3);
+  assert.equal(c4p2.passed, false);
+
+  // 4) 3 applicable, 2 PASS -> MUST NOT silently reduce threshold to 2
+  const c3p2 = evaluateScenarioEvidencePolicy({
+    scenarioId: "S01",
+    targetDirection: "BULLISH",
+    modules: [
+      mkMod("P1", "AVAILABLE", "BULLISH", 75),
+      mkMod("P2", "AVAILABLE", "BULLISH", 70),
+      mkMod("P3", "AVAILABLE", "NEUTRAL", 30),
+      mkMod("P4", "NOT_SUPPORTED", "UNKNOWN", 0),
+      mkMod("P5", "NOT_SUPPORTED", "UNKNOWN", 0),
+      mkMod("P6", "AVAILABLE", "NEUTRAL", 85),
+    ],
+    dataContract: mkContract("SPOT"),
+  });
+  assert.equal(c3p2.groups_applicable, 3);
+  assert.equal(c3p2.threshold_required, 3);
+  assert.equal(c3p2.effective_threshold, 3);
+  assert.equal(c3p2.passed, false);
+
+  // 5) UNKNOWN group does NOT count as PASS (and increases missing_groups_count)
+  const cUnknown = evaluateScenarioEvidencePolicy({
+    scenarioId: "S01",
+    targetDirection: "BULLISH",
+    modules: [
+      mkMod("P1", "AVAILABLE", "BULLISH", 75),
+      mkMod("P2", "AVAILABLE", "BULLISH", 70),
+      mkMod("P3", "UNKNOWN", "UNKNOWN", 0),
+      mkMod("P4", "UNKNOWN", "UNKNOWN", 0),
+      mkMod("P5", "UNKNOWN", "UNKNOWN", 0),
+      mkMod("P6", "AVAILABLE", "NEUTRAL", 85),
+    ],
+    dataContract: mkContract("FUTURES"),
+  });
+  assert.equal(cUnknown.groups_passed, 2);
+  assert.equal(cUnknown.missing_groups_count, 3);
+  assert.equal(cUnknown.passed, false);
+
+  // 6) Mandatory group (P1) UNKNOWN -> blocked even if P2/P3/P4 pass
+  const cMandUnknown = evaluateScenarioEvidencePolicy({
+    scenarioId: "S01",
+    targetDirection: "BULLISH",
+    modules: [
+      mkMod("P1", "UNKNOWN", "UNKNOWN", 0),
+      mkMod("P2", "AVAILABLE", "BULLISH", 75),
+      mkMod("P3", "AVAILABLE", "BULLISH", 75),
+      mkMod("P4", "AVAILABLE", "BULLISH", 75),
+      mkMod("P5", "AVAILABLE", "NEUTRAL", 20),
+      mkMod("P6", "AVAILABLE", "NEUTRAL", 85),
+    ],
+    dataContract: mkContract("FUTURES"),
+  });
+  assert.equal(cMandUnknown.mandatory_met, false);
+  assert.equal(cMandUnknown.passed, false);
+  assert.equal(cMandUnknown.no_trade_reason, "NO_TRADE_MANDATORY_GROUP_BLOCKED");
+
+  // 7) Contradictory group -> blocked
+  const cContra = evaluateScenarioEvidencePolicy({
+    scenarioId: "S01",
+    targetDirection: "BULLISH",
+    modules: [
+      mkMod("P1", "AVAILABLE", "BULLISH", 75),
+      mkMod("P2", "AVAILABLE", "BULLISH", 75),
+      mkMod("P3", "AVAILABLE", "BULLISH", 75),
+      mkMod("P4", "AVAILABLE", "BEARISH", 80),
+      mkMod("P5", "AVAILABLE", "NEUTRAL", 20),
+      mkMod("P6", "AVAILABLE", "NEUTRAL", 85),
+    ],
+    dataContract: mkContract("FUTURES"),
+  });
+  assert.equal(cContra.groups_contradicted, 1);
+  assert.equal(cContra.passed, false);
+  assert.equal(cContra.no_trade_reason, "NO_TRADE_CONTRADICTORY_EVIDENCE");
+
+  // 8) Explicit NOT_APPLICABLE optional group (SPOT omits E5) -> documented policy exception, threshold stays 3
+  const cSpotNa = evaluateScenarioEvidencePolicy({
+    scenarioId: "S01",
+    targetDirection: "BULLISH",
+    modules: [
+      mkMod("P1", "AVAILABLE", "BULLISH", 75),
+      mkMod("P2", "AVAILABLE", "BULLISH", 75),
+      mkMod("P3", "AVAILABLE", "BULLISH", 75),
+      mkMod("P4", "AVAILABLE", "NEUTRAL", 20),
+      mkMod("P5", "NOT_SUPPORTED", "UNKNOWN", 0),
+      mkMod("P6", "AVAILABLE", "NEUTRAL", 85),
+    ],
+    dataContract: mkContract("SPOT"),
+  });
+  assert.equal(cSpotNa.passed, true);
+  assert.deepEqual(cSpotNa.not_applicable_groups, ["E5_DERIVATIVES_FLOW"]);
+  assert.ok(String(cSpotNa.policy_exception_applied).includes("E5_DERIVATIVES_FLOW"));
+
+  // 9) No usable evidence (all groups NOT_SUPPORTED) -> NO-TRADE (never passes on 0>=0)
+  const cNone = evaluateScenarioEvidencePolicy({
+    scenarioId: "S01",
+    targetDirection: "BULLISH",
+    modules: [
+      mkMod("P1", "NOT_SUPPORTED", "UNKNOWN", 0),
+      mkMod("P2", "NOT_SUPPORTED", "UNKNOWN", 0),
+      mkMod("P3", "NOT_SUPPORTED", "UNKNOWN", 0),
+      mkMod("P4", "NOT_SUPPORTED", "UNKNOWN", 0),
+      mkMod("P5", "NOT_SUPPORTED", "UNKNOWN", 0),
+      mkMod("P6", "AVAILABLE", "NEUTRAL", 85),
+    ],
+    dataContract: mkContract("SPOT"),
+  });
+  assert.equal(cNone.groups_applicable, 0);
+  assert.equal(cNone.passed, false);
+  assert.equal(cNone.no_trade_reason, "NO_TRADE_NO_USABLE_EVIDENCE");
+});
+
+

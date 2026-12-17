@@ -391,6 +391,8 @@ export interface CompiledDecision {
   verdict_label: string;
   execution_mode: "LIVE_FUTURES_CONFIRMED" | "HISTORICAL_RESEARCH_ONLY" | "AWAITING_DATA" | "MARKET_CLOSED_RESEARCH";
   instrument: string | null;
+  selected_asset?: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | "COMMODITY";
+  selected_instrument?: string | null;
   source_label: string;
   confidence_score: number;
   confirmed_pillars: number;
@@ -1835,7 +1837,15 @@ export interface DailyVsIntradayContext {
   selected_asset_structure: "BULLISH" | "BEARISH" | "NEUTRAL" | "UNAVAILABLE";
   combined_label: string;
   cross_timeframe_conflict: boolean;
+  spot_futures_intraday_conflict?: boolean;
   conflict_detail: string | null;
+  daily_source_asset?: "SPOT" | "FUTURES" | "UNKNOWN";
+  daily_instrument?: string | null;
+  daily_last_bar_time?: string | null;
+  intraday_source_asset?: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | "COMMODITY" | "UNKNOWN";
+  intraday_instrument?: string | null;
+  intraday_last_bar_time?: string | null;
+  missing_data_reasons?: string[];
   htf_context: Record<"15m" | "30m" | "1h" | "4h" | "1D" | "1W", {
     trend: "BULLISH" | "BEARISH" | "NEUTRAL" | "UNAVAILABLE";
     bars_count: number;
