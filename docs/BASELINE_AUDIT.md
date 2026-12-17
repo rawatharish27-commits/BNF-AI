@@ -22,3 +22,10 @@ Execution Boundary Verification: Verified NO broker order-placement API, trade e
 ## Open Risks & Unresolved Items
 - Intermarket feeds (`GIFT NIFTY`, `USD/INR`, `DXY`, `US Yields`, `Crude Oil`), BANKNIFTY/NIFTY individual constituents, FII/DII daily cash/derivatives flows, and RBI event calendar are NOT supplied by Angel One SmartAPI and remain explicitly `UNKNOWN` / `OPEN_DECISION` per `docs/OPEN_DECISIONS.md`.
 - Numeric starter thresholds in `config/research.json` (`threshold_profile: STARTER_DEFAULTS_REVIEW_REQUIRED`) are non-calibrated starter defaults and remain open decisions until out-of-sample validated on long multi-month histories.
+
+## v2.7.2 Reconciliation Updates
+- Standardized 9-field engine readiness telemetry & `execution_counts` across all 37 implemented engines (`CORE_E00_E26` + `IMPLEMENTED_EXTENSION_E27_E36`).
+- Unified `/decision` canonically under the multi-scenario adaptive engine (`3-of-5` evidence policy across `S01–S15`, `S10`/`S11` marked `regime_only`, P1–P6 provenance/contradictions, legacy decision isolated).
+- Added pre-send Telegram validator (`src/telegram_validator.ts`), category-separated `alert_ledger` (`RESEARCH_EVENT`, `PAPER_LIFECYCLE`, `SYSTEM_HEALTH`), and event-identity dedupe removing `bucket15` duplicate alerts.
+- Hardened paper tracker (`T11–T15`) with idempotent `processed_lifecycle_events`, strict `TRAILED_STOP_HIT` exit taxonomy, slippage/gap evidence (`expected_stop_price`, `slippage_points`, `exit_reason`), and INR + points accounting.
+- Hardened non-vacuous replay verification (`INCOMPLETE` on 0 bars) and aligned Overview, Monitor, Structure, Liquidity, Evidence, Signals, and Replay dashboard renderers with backend payloads.

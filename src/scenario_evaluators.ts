@@ -1,3 +1,4 @@
+import { evaluateScenarioEvidencePolicy } from "./evidence_policy.js";
 import type {
   AdaptiveDecisionStatus,
   AdaptiveScenarioEvaluation,
@@ -326,6 +327,13 @@ export function evaluateParallelScenarios(input: ParallelScenarioInput): Adaptiv
         ? 0
         : round2((evidenceScore * 0.65 + cfg.regime_compat * 0.25 + p6.score * 0.1) * reliabilityFactor + oosAdj);
 
+    const policyRes = evaluateScenarioEvidencePolicy({
+      scenarioId: cfg.scenario_id,
+      targetDirection: cfg.direction,
+      modules: evidenceModules,
+      dataContract,
+    });
+
     const hasLiveStaleWarning = warnings.some((w) => w.affected_data.includes("live_websocket_ticks"));
     let status = statusFromScore(
       prereqsOk,
@@ -336,6 +344,13 @@ export function evaluateParallelScenarios(input: ParallelScenarioInput): Adaptiv
       scProfile
     );
     if (rrDeficient && status === "CONFIRMED_AS_RESEARCH") {
+      status = "CANDIDATE";
+    }
+    if (
+      cfg.scenario_id !== "S15" &&
+      status === "CONFIRMED_AS_RESEARCH" &&
+      !policyRes.passed
+    ) {
       status = "CANDIDATE";
     }
 
@@ -364,6 +379,19 @@ export function evaluateParallelScenarios(input: ParallelScenarioInput): Adaptiv
       linked_blueprint_ids: cfg.linked_blueprint_ids,
       regime_compatibility_score: cfg.regime_compat,
       threshold_profile_id: scProfile.profile_id,
+      policy_result: {
+        policy_version: policyRes.policy_version,
+        threshold_required: policyRes.threshold_required,
+        effective_threshold: policyRes.effective_threshold,
+        groups_applicable: policyRes.groups_applicable,
+        groups_passed: policyRes.groups_passed,
+        groups_contradicted: policyRes.groups_contradicted,
+        mandatory_met: policyRes.mandatory_met,
+        p6_integrity_passed: policyRes.p6_integrity_passed,
+        passed: policyRes.passed,
+        summary: policyRes.summary,
+      },
+      regime_only: cfg.category === "VOLATILITY" || cfg.scenario_id === "S15",
     });
   };
 
@@ -769,23 +797,22 @@ export function evaluateParallelScenarios(input: ParallelScenarioInput): Adaptiv
     });
   }
 
-  // S10 VOLATILITY_EXPANSION
+  // S10 VOLATILITY_EXPANSION (pure volatility regime tag — strictly separated from directional bias)
   {
     const exp = regimeTags.includes("VOLATILITY_EXPANSION") || regimeTags.includes("HIGH_VOLATILITY") || dispDir !== null;
     const prereqMet = exp ? ["ATR_OR_RANGE_EXPANSION"] : [];
     const missingPrereq = exp ? [] : ["atr_expansion_ratio_or_displacement"];
-    const dir: "BULLISH" | "BEARISH" | "NEUTRAL" = dispDir ?? (p1.direction === "BULLISH" || p1.direction === "BEARISH" ? p1.direction : "NEUTRAL");
     let score = 46;
     const confirms: string[] = [];
     if (regimeTags.includes("VOLATILITY_EXPANSION")) { score += 22; confirms.push("ATR_EXPANSION_REGIME"); }
-    if (dispDir) { score += 18; confirms.push(`${dispDir}_DISPLACEMENT`); }
+    if (dispDir) { score += 18; confirms.push(`EXPANSION_IMPULSE_DETECTED (${dispDir})`); }
     if (p5Val.india_vix != null && Number(p5Val.india_vix) >= 18) { score += 8; confirms.push("ELEVATED_INDIA_VIX"); }
 
     pushScenario({
       scenario_id: "S10",
       name: "VOLATILITY_EXPANSION",
       category: "VOLATILITY",
-      direction: dir,
+      direction: "NEUTRAL",
       prerequisites_met: prereqMet,
       missing_prerequisites: missingPrereq,
       confirmations: confirms,
@@ -798,7 +825,9 @@ export function evaluateParallelScenarios(input: ParallelScenarioInput): Adaptiv
       raw_score: score,
       regime_compat: exp ? 88 : 30,
       linked_blueprint_ids: ["F01", "F02", "H10"],
-      explanation: exp ? "Adaptive ATR / range expansion regime detected." : "Volatility currently normal or compressed.",
+      explanation: exp
+        ? `Volatility Expansion regime detected (isolated from directional bias; impulse=${dispDir ?? "NONE"}).`
+        : "Volatility currently normal or compressed.",
     });
   }
 
@@ -979,6 +1008,19 @@ export function evaluateParallelScenarios(input: ParallelScenarioInput): Adaptiv
       : "Standby — one or more concrete S01-S14 scenarios are currently active.",
     linked_blueprint_ids: ["J03"],
     regime_compatibility_score: !anyStrong ? 85 : 15,
+    policy_result: {
+      policy_version: "1.0.0",
+      threshold_required: 0,
+      effective_threshold: 0,
+      groups_applicable: 0,
+      groups_passed: 0,
+      groups_contradicted: 0,
+      mandatory_met: true,
+      p6_integrity_passed: !hardDataBlock,
+      passed: !anyStrong && !hardDataBlock,
+      summary: !anyStrong ? "Abstention sentinel active" : "Standby",
+    },
+    regime_only: true,
   });
 
   return results;

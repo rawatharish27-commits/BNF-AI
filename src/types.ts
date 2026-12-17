@@ -1,18 +1,31 @@
 export type EngineStatus = "PASS" | "PARTIAL" | "NOT_CONFIGURED" | "NOT_RUN" | "FAILED";
 
+export type EngineExecutionState = "IMPLEMENTED" | "PARTIAL" | "BLOCKED" | "UNKNOWN" | "NOT_CONFIGURED";
+export type EngineCategory = "CORE_E00_E26" | "IMPLEMENTED_EXTENSION_E27_E36";
+
 export interface EngineEntry {
   id: string;
   engine: string;
-  category?: "CORE_E00_E26" | "PROPOSED_E27_E36";
+  category?: EngineCategory;
   status: EngineStatus;
   module: string;
   detail: string;
+  registration_state: "REGISTERED";
+  execution_state: EngineExecutionState;
+  input_availability: "AVAILABLE" | "PARTIAL" | "MISSING";
+  input_freshness: "LIVE_FRESH" | "LIVE_STALE" | "HISTORICAL_RESEARCH" | "UNAVAILABLE" | "UNKNOWN";
+  dependencies: string[];
+  output_availability: "AVAILABLE" | "PARTIAL" | "NONE";
+  error_or_blocker: string | null;
+  last_successful_execution: string | null;
+  source_and_config_version: string;
 }
 
 export interface EngineReport {
   generated_at: string;
   engine_count: number;
   counts: Record<EngineStatus, number>;
+  execution_counts?: Record<EngineExecutionState, number>;
   engines: EngineEntry[];
   data_coverage: Record<string, unknown>;
   source_coverage: Record<string, number>;
@@ -213,10 +226,14 @@ export interface MultiTimeframeRow {
   role: "EXECUTION" | "CORE_SETUP" | "HTF_CONFIRMATION";
   trend: "BULLISH" | "BEARISH" | "NEUTRAL" | "UNAVAILABLE";
   structure: string;
+  last_break?: string;
   last_close: number | null;
   change_pct: number | null;
   bars_count: number;
   last_bar_time: string | null;
+  bar_age_seconds?: number | null;
+  freshness?: "LIVE_FRESH" | "LIVE_STALE" | "HISTORICAL_RESEARCH" | "UNAVAILABLE";
+  htf_conflict_with_ltf?: boolean;
   support_zone: string | null;
   resistance_zone: string | null;
 }
@@ -231,15 +248,21 @@ export interface SignalRecord {
   timeframe: string;
   signal_time: string;
   entry: number;
+  research_reference_price?: number | null;
+  simulated_fill_price?: number | null;
   stop_loss: number;
   initial_stop_loss?: number | null;
+  expected_stop_price?: number | null;
   trailing_stop_active?: boolean;
   stop_transitions?: SignalStopTransition[];
+  processed_lifecycle_events?: string[];
   targets: number[];
   risk_points: number;
   reward_ratio: number;
   zone: string;
   depth_status: string;
+  lot_size?: number | null;
+  quantity?: number | null;
   state:
     | "ACTIVE"
     | "TARGET_1_HIT"
@@ -259,12 +282,19 @@ export interface SignalRecord {
     | "GAP_EXIT"
     | "EXPIRED";
   exit_classification?: "TARGET_HIT" | "INITIAL_SL_HIT" | "TRAILED_STOP_HIT" | "GAP_EXIT" | "EXPIRED" | null;
+  exit_reason?: string | null;
   exit_price?: number | null;
   exit_time?: string | null;
+  exit_quote_time?: string | null;
+  exit_quote_price?: number | null;
+  slippage_points?: number | null;
   pnl_points?: number | null;
   gross_pnl_points?: number | null;
   estimated_cost_points?: number | null;
   net_pnl_points?: number | null;
+  gross_pnl_inr?: number | null;
+  estimated_cost_inr?: number | null;
+  net_pnl_inr?: number | null;
   unrealized_pnl_points?: number | null;
   signal_eligibility?: SignalEligibilityStatus;
   eligibility_reasons?: string[];
@@ -344,6 +374,8 @@ export interface CompiledDecision {
     atr_buffer: number | null;
     quantity_status: string;
     lots: number | null;
+    lot_size?: number | null;
+    quantity?: number | null;
     gross_risk_amount?: number | null;
     estimated_net_risk_amount?: number | null;
     estimated_cost_amount?: number | null;
@@ -380,6 +412,33 @@ export interface CompiledDecision {
   telegram_eligible: boolean;
   adaptive_decision?: AdaptiveDecisionReport;
   decision_reconciliation?: DecisionReconciliation;
+  legacy_decision?: {
+    verdict: "BUY" | "SELL" | "WAIT" | "UNAVAILABLE";
+    direction: "BULLISH" | "BEARISH" | null;
+    confirmed_pillars: number;
+    confidence_score: number;
+    rationale: string;
+  };
+  canonical_source?: "ADAPTIVE_MULTI_SCENARIO_ENGINE";
+  active_scenario?: {
+    scenario_id: string;
+    name: string;
+    direction: "BULLISH" | "BEARISH" | "NEUTRAL";
+    status: AdaptiveDecisionStatus;
+    evidence_score: number;
+    policy_summary?: string | null;
+  } | null;
+  snapshot_meta?: {
+    snapshot_version: string;
+    snapshot_generated_at: string;
+    canonical_verdict: string;
+    canonical_direction: string | null;
+    canonical_status: string;
+    canonical_scenario_id: string | null;
+    last_bar_time?: string | null;
+    mode_tag?: string;
+    freshness?: string;
+  };
 }
 
 // =====================================================================
@@ -435,7 +494,8 @@ export type AlertLifecycleState =
   | "SENT"
   | "FAILED"
   | "RETRYING"
-  | "SUPPRESSED_DUPLICATE";
+  | "SUPPRESSED_DUPLICATE"
+  | "BLOCKED_VALIDATOR";
 
 export interface LifecycleTransitionRecord {
   transition_id: string;
@@ -457,7 +517,7 @@ export interface LifecycleTransitionRecord {
 export interface EngineContractSpec {
   id: string;
   engine: string;
-  category: "CORE_E00_E26" | "PROPOSED_E27_E36";
+  category: EngineCategory;
   implementation_priority: "P1" | "P2" | "P3" | "P4" | "P5" | "EXTENSION";
   purpose: string;
   inputs: string[];
@@ -737,7 +797,7 @@ export interface BarRevisionEvent {
 export interface LiquidityLevelObject {
   level_id: string;
   liquidity_type: "EQH" | "EQL" | "BSL" | "SSL" | "PDH" | "PDL" | "ORH" | "ORL";
-  asset_class: "SPOT" | "FUTURES";
+  asset_class: "SPOT" | "FUTURES" | "EQUITY" | "OPTIONS";
   price: number;
   source_bar_time: string;
   touches: number;
@@ -865,6 +925,7 @@ export interface AlertDeliveryRecord {
   alert_id: string;
   signal_id: string;
   channel: "TELEGRAM";
+  alert_category?: "RESEARCH_EVENT" | "SCENARIO_TRANSITION" | "PAPER_LIFECYCLE" | "SYSTEM_HEALTH";
   state: AlertLifecycleState;
   created_at: string;
   detail: string;
@@ -1258,14 +1319,23 @@ export interface EvidenceModuleOutput {
   direction: "BULLISH" | "BEARISH" | "NEUTRAL" | "MIXED" | "UNKNOWN";
   source: string;
   timestamp: string | null;
+  evaluation_timestamp?: string;
+  evidence_timestamp?: string | null;
   timeframe: string;
   methodology: string;
   confidence: number;
   reasons: string[];
+  contradictory_evidence: string[];
   missing_dependencies: string[];
   missing_data_reason: string | null;
   data_quality: FieldQualityStatus;
   applicable_scenarios: AdaptiveScenarioId[];
+  provenance?: {
+    source: string;
+    asset_class: string;
+    timeframe: string;
+    mode_tag: string;
+  };
 }
 
 export type BlockerCategory =
@@ -1319,6 +1389,19 @@ export interface AdaptiveScenarioEvaluation {
   linked_blueprint_ids: string[];
   regime_compatibility_score: number;
   threshold_profile_id?: string;
+  policy_result?: {
+    policy_version: string;
+    threshold_required: number;
+    effective_threshold: number;
+    groups_applicable: number;
+    groups_passed: number;
+    groups_contradicted: number;
+    mandatory_met: boolean;
+    p6_integrity_passed: boolean;
+    passed: boolean;
+    summary: string;
+  };
+  regime_only?: boolean;
 }
 
 export type MarketSessionPhase = "PRE_OPEN" | "OPENING_RANGE" | "MID_SESSION" | "CLOSING_HOUR" | "CLOSED";

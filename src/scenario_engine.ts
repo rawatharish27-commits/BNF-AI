@@ -2023,6 +2023,15 @@ export function runNoLookaheadAudit(params: {
   const violations: string[] = [];
   const lastBarMs = params.bars.length ? Date.parse(params.bars[params.bars.length - 1].timestamp) : Number.POSITIVE_INFINITY;
 
+  if (params.bars.length === 0) {
+    violations.push("No historical bars available for no-lookahead audit (INCOMPLETE).");
+  }
+  checks.push({
+    check: "NON_EMPTY_BAR_DATASET",
+    passed: params.bars.length > 0,
+    detail: params.bars.length > 0 ? `${params.bars.length} bars audited` : "0 bars supplied — audit INCOMPLETE",
+  });
+
   // 1. Chronological ordering check on bars
   let monotonicOk = true;
   for (let i = 1; i < params.bars.length; i++) {

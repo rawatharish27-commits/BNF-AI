@@ -4,7 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import WebSocket from "ws";
 import { db } from "./db.js";
-import { DATA_DIR, loadHolidays, marketState, resampleBars, ROOT, store } from "./store.js";
+import { DATA_DIR, loadConfig, loadHolidays, marketState, resampleBars, ROOT, store } from "./store.js";
+import {
+  buildEventIdentitySignalId,
+  validateTelegramAlertPayload,
+  type AlertCategory,
+  type TelegramValidationInput,
+} from "./telegram_validator.js";
 import type {
   CredentialsMap,
   DepthLevel,
@@ -1023,15 +1029,52 @@ async function pollRestQuoteSnapshot(): Promise<number> {
 
 export async function sendTelegramAlert(
   message: string,
-  signalId = "MANUAL"
-): Promise<{ status: string; error?: string }> {
+  signalId = "MANUAL",
+  opts?: { alert_category?: AlertCategory; validation?: TelegramValidationInput }
+): Promise<{ status: string; error?: string; blocked_reasons?: string[] }> {
   const nowIso = new Date().toISOString();
   const alertId = `${signalId}_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
+  const alertCategory: AlertCategory = opts?.alert_category || "RESEARCH_EVENT";
+
+  if (opts?.validation) {
+    const valRes = validateTelegramAlertPayload({
+      ...opts.validation,
+      alert_category: alertCategory,
+      message,
+    });
+    if (!valRes.valid) {
+      const reasonText = valRes.blocked_reasons.join(" | ");
+      db.recordAlertAttempt({
+        alert_id: alertId,
+        signal_id: signalId,
+        channel: "TELEGRAM",
+        alert_category: alertCategory,
+        state: "BLOCKED_VALIDATOR",
+        created_at: nowIso,
+        detail: `Pre-send validator blocked: ${reasonText}`,
+      });
+      store.recordLifecycleTransition(
+        "ALERT",
+        signalId,
+        "PENDING",
+        "BLOCKED_VALIDATOR",
+        reasonText,
+        nowIso
+      );
+      return {
+        status: "BLOCKED_VALIDATOR",
+        error: reasonText,
+        blocked_reasons: valRes.blocked_reasons,
+      };
+    }
+  }
+
   if (store.alertsPaused) {
     db.recordAlertAttempt({
       alert_id: alertId,
       signal_id: signalId,
       channel: "TELEGRAM",
+      alert_category: alertCategory,
       state: "SUPPRESSED_DUPLICATE",
       created_at: nowIso,
       detail: "Suppressed because alerts are paused by operator",
@@ -1043,6 +1086,7 @@ export async function sendTelegramAlert(
       alert_id: alertId,
       signal_id: signalId,
       channel: "TELEGRAM",
+      alert_category: alertCategory,
       state: "SUPPRESSED_DUPLICATE",
       created_at: nowIso,
       detail: `Deduplicated alert for signal ${signalId}`,
@@ -1059,13 +1103,15 @@ export async function sendTelegramAlert(
     "TELEGRAM",
     alertId,
     nowIso,
-    `Dispatching alert (${signalId})`
+    `Dispatching alert (${signalId})`,
+    alertCategory
   );
   if (!reservation.reserved) {
     db.recordAlertAttempt({
       alert_id: alertId,
       signal_id: signalId,
       channel: "TELEGRAM",
+      alert_category: alertCategory,
       state: "SUPPRESSED_DUPLICATE",
       created_at: nowIso,
       detail: `Deduplicated concurrent/persisted alert (${reservation.existing_state || "SENT"}) for ${signalId}`,
@@ -1093,12 +1139,12 @@ export async function sendTelegramAlert(
   try {
     const first = await attemptDispatch();
     if (first.ok) {
-      db.finalizeAlertReservation(signalId, "TELEGRAM", "SENT", alertId, new Date().toISOString(), first.detail);
+      db.finalizeAlertReservation(signalId, "TELEGRAM", "SENT", alertId, new Date().toISOString(), first.detail, alertCategory);
       store.recordLifecycleTransition("ALERT", signalId, "PENDING", "SENT", "Telegram alert delivered", nowIso);
       return { status: "SENT" };
     }
 
-    db.finalizeAlertReservation(signalId, "TELEGRAM", "FAILED", alertId, new Date().toISOString(), first.detail);
+    db.finalizeAlertReservation(signalId, "TELEGRAM", "FAILED", alertId, new Date().toISOString(), first.detail, alertCategory);
     store.recordLifecycleTransition("ALERT", signalId, "PENDING", "FAILED", first.detail, nowIso);
     db.finalizeAlertReservation(
       signalId,
@@ -1106,19 +1152,20 @@ export async function sendTelegramAlert(
       "RETRYING",
       alertId,
       new Date().toISOString(),
-      `Retrying Telegram dispatch (${signalId})`
+      `Retrying Telegram dispatch (${signalId})`,
+      alertCategory
     );
     store.recordLifecycleTransition("ALERT", signalId, "FAILED", "RETRYING", "Retrying Telegram alert delivery", new Date().toISOString());
 
     await new Promise((r) => setTimeout(r, 400));
     const retry = await attemptDispatch();
     const retryState = retry.ok ? "SENT" : "FAILED";
-    db.finalizeAlertReservation(signalId, "TELEGRAM", retryState, alertId, new Date().toISOString(), retry.detail);
+    db.finalizeAlertReservation(signalId, "TELEGRAM", retryState, alertId, new Date().toISOString(), retry.detail, alertCategory);
     store.recordLifecycleTransition("ALERT", signalId, "RETRYING", retryState, retry.detail, new Date().toISOString());
     return retry.ok ? { status: "SENT" } : { status: "FAILED", error: retry.detail };
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : "Error";
-    db.finalizeAlertReservation(signalId, "TELEGRAM", "FAILED", alertId, new Date().toISOString(), errMsg);
+    db.finalizeAlertReservation(signalId, "TELEGRAM", "FAILED", alertId, new Date().toISOString(), errMsg, alertCategory);
     store.recordLifecycleTransition("ALERT", signalId, "PENDING", "FAILED", errMsg, nowIso);
     db.finalizeAlertReservation(
       signalId,
@@ -1126,19 +1173,20 @@ export async function sendTelegramAlert(
       "RETRYING",
       alertId,
       new Date().toISOString(),
-      `Retrying after transport error: ${errMsg}`
+      `Retrying after transport error: ${errMsg}`,
+      alertCategory
     );
     store.recordLifecycleTransition("ALERT", signalId, "FAILED", "RETRYING", errMsg, new Date().toISOString());
     try {
       await new Promise((r) => setTimeout(r, 400));
       const retry = await attemptDispatch();
       const retryState = retry.ok ? "SENT" : "FAILED";
-      db.finalizeAlertReservation(signalId, "TELEGRAM", retryState, alertId, new Date().toISOString(), retry.detail);
+      db.finalizeAlertReservation(signalId, "TELEGRAM", retryState, alertId, new Date().toISOString(), retry.detail, alertCategory);
       store.recordLifecycleTransition("ALERT", signalId, "RETRYING", retryState, retry.detail, new Date().toISOString());
       return retry.ok ? { status: "SENT" } : { status: "FAILED", error: retry.detail };
     } catch (retryErr) {
       const retryMsg = retryErr instanceof Error ? retryErr.message : errMsg;
-      db.finalizeAlertReservation(signalId, "TELEGRAM", "FAILED", alertId, new Date().toISOString(), retryMsg);
+      db.finalizeAlertReservation(signalId, "TELEGRAM", "FAILED", alertId, new Date().toISOString(), retryMsg, alertCategory);
       store.recordLifecycleTransition("ALERT", signalId, "RETRYING", "FAILED", retryMsg, new Date().toISOString());
       return { status: "FAILED", error: retryMsg };
     }
@@ -1152,6 +1200,7 @@ async function runLiveAnalysisCycle() {
   const allLivePoints = store.liveSeries.flatMap((s) => s.points);
   if (!allLivePoints.length) return;
   const nowMs = Date.now();
+  const cfg = loadConfig();
   const { holidays } = loadHolidays();
   const mState = marketState(new Date(nowMs), holidays);
   const liveTickKey = `${allLivePoints.length}:${String(store.streamStatus.last_tick || "")}:${String(store.streamStatus.received || 0)}`;
@@ -1189,7 +1238,6 @@ async function runLiveAnalysisCycle() {
 
   let alertStatus = mState === "OPEN" ? "NO_VALID_SETUP" : "MARKET_CLOSED";
   let optionsStatus = "MONITORING_CE_PE_GREEKS";
-  const bucket15 = Math.floor(nowMs / 900_000);
 
   // Evaluate all active signals for T1/T2 trailing SL, T3 hit, SL_TRAILED_PROFIT, TRAILED_STOP_HIT, GAP_EXIT, and INITIAL_SL_HIT
   const outcomeEvents = store.evaluateSignalsOnTick();
@@ -1224,15 +1272,24 @@ async function runLiveAnalysisCycle() {
       const trailNote =
         ev.event === "TARGET_1_HIT" || ev.event === "TARGET_2_HIT"
           ? `\n🛡 New Trailed SL: ₹${s.stop_loss.toFixed(2)}`
-          : `\nExit: ₹${Number(latestPx).toFixed(2)}`;
+          : `\nExit: ₹${Number(latestPx).toFixed(2)}${s.slippage_points != null ? ` (Slippage: ${s.slippage_points >= 0 ? "+" : ""}${s.slippage_points} pts)` : ""}`;
       const msg =
         `📊 BNF-AI TRADE TRACKER\n\n` +
         `${header}\n` +
         `📌 ${actionLabel} ${s.instrument} (${s.asset_class || "FUTURES"})\n` +
-        `🎯 Entry: ₹${s.entry.toFixed(2)}${trailNote}\n` +
-        `📈 Gross PnL: ${pts >= 0 ? "+" : ""}${Number(pts).toFixed(2)} pts${netPts != null ? ` | Net: ${netPts >= 0 ? "+" : ""}${Number(netPts).toFixed(2)} pts` : ""}\n` +
+        `🎯 Research Ref: ₹${(s.research_reference_price ?? s.entry).toFixed(2)}${trailNote}\n` +
+        `📈 Gross PnL: ${pts >= 0 ? "+" : ""}${Number(pts).toFixed(2)} pts${netPts != null ? ` | Net: ${netPts >= 0 ? "+" : ""}${Number(netPts).toFixed(2)} pts` : ""}${s.net_pnl_inr != null ? ` (₹${s.net_pnl_inr >= 0 ? "+" : ""}${s.net_pnl_inr.toFixed(0)})` : ""}\n` +
         `⚠️ Research tracker · no broker order.`;
-      await sendTelegramAlert(msg, `${s.signal_id}:${ev.event}`);
+      await sendTelegramAlert(msg, `${s.signal_id}:${ev.event}`, {
+        alert_category: "PAPER_LIFECYCLE",
+        validation: {
+          alert_category: "PAPER_LIFECYCLE",
+          instrument: s.instrument,
+          asset_class: s.asset_class || "FUTURES",
+          direction: s.direction,
+          require_sizing: false,
+        },
+      });
     }
   }
 
@@ -1250,19 +1307,30 @@ async function runLiveAnalysisCycle() {
       decision.trade_plan.target_3
     ) {
       const futInst = decision.instrument || sym;
-      const sigId = `${futInst}-${decision.verdict}-${bucket15}`;
+      const ad = decision.adaptive_decision;
+      const primaryScenId = ad?.primary_signal?.scenario_id || decision.active_scenario?.scenario_id || "CORE_SMC";
+      const evidenceTs = decision.snapshot_meta?.last_bar_time || decision.generated_at;
+      const dirVal = decision.trade_plan.direction || (decision.verdict === "BUY" ? "BULLISH" : "BEARISH");
+      const sigId = buildEventIdentitySignalId({
+        instrument: futInst,
+        scenario_id: primaryScenId,
+        direction: dirVal,
+        evidence_timestamp: evidenceTs,
+        timeframe: decision.entry_timeframe || "5m",
+        config_version: cfg.version,
+        transition: "NEW_SETUP",
+      });
       if (
         !store.sentSignalIds.has(sigId) &&
         !db.isAlertDuplicate(sigId) &&
         !store.hasOpenSignal(futInst, sym, "FUTURES") &&
         !store.inSignalCooldown(futInst, 15 * 60_000, sym, "FUTURES")
       ) {
-        store.sentSignalIds.add(sigId);
-        const ad = decision.adaptive_decision;
         const adRegime = ad?.market_regime?.primary_regime || "UNKNOWN_REGIME";
-        const adScen = ad?.primary_signal ? `${ad.primary_signal.scenario_id} (${ad.primary_signal.scenario_name})` : "CORE_SMC";
+        const adScen = ad?.primary_signal ? `${ad.primary_signal.scenario_id} (${ad.primary_signal.scenario_name})` : primaryScenId;
         const dirText =
           decision.verdict === "BUY" ? `BULLISH SETUP – BUY ${sym}` : `BEARISH SETUP – SELL ${sym}`;
+        const conflictNote = ad?.conflicts?.[0]?.summary ? `\n⚠️ Competing Conflict: ${ad.conflicts[0].summary}` : "";
         const msg =
           `🏛️ ${sym} ADAPTIVE RESEARCH SIGNAL\n\n` +
           `${decision.verdict === "BUY" ? "🟢" : "🔴"} ${dirText}\n\n` +
@@ -1275,29 +1343,64 @@ async function runLiveAnalysisCycle() {
           `🥉 Target 3 (1:2.5): ₹${decision.trade_plan.target_3.toFixed(2)}\n` +
           `⚖️ R:R Ratio: 1:${decision.trade_plan.reward_ratio}\n` +
           `📦 Lot Sizing: ${decision.trade_plan.lots != null ? `${decision.trade_plan.lots} lot(s)` : decision.trade_plan.quantity_status}\n` +
-          `📝 Reason: ${decision.rationale}\n` +
+          `📝 Reason: ${decision.rationale}${conflictNote}\n` +
           `⚠️ Research & paper tracking only; zero broker order placed.`;
+
+        const futValidation: TelegramValidationInput = {
+          alert_category: "RESEARCH_EVENT",
+          verdict: decision.verdict,
+          direction: dirVal,
+          asset_class: "FUTURES",
+          instrument: futInst,
+          lots: decision.trade_plan.lots,
+          quantity: decision.trade_plan.quantity,
+          sizing_status: decision.trade_plan.quantity_status,
+          require_sizing: true,
+          rationale: decision.rationale,
+          scenario_id: ad?.primary_signal?.scenario_id || null,
+          scenario_name: ad?.primary_signal?.scenario_name || null,
+          primary_score: ad?.primary_signal?.evidence_score ?? null,
+          competing_scenarios: (ad?.ranked_scenarios || [])
+            .filter((r) => r.scenario_id !== ad?.primary_signal?.scenario_id)
+            .slice(0, 3)
+            .map((r) => ({ scenario_id: r.scenario_id, score: r.evidence_score, status: r.status, direction: r.direction })),
+          is_stale: decision.snapshot_meta?.mode_tag !== "LIVE",
+          mode_tag: decision.snapshot_meta?.mode_tag || "LIVE",
+          freshness: decision.snapshot_meta?.freshness || "LIVE_FRESH",
+        };
 
         let tgState = "NOT_CONFIGURED";
         if (store.telegramConfigured()) {
-          const sent = await sendTelegramAlert(msg, sigId);
+          const sent = await sendTelegramAlert(msg, sigId, {
+            alert_category: "RESEARCH_EVENT",
+            validation: futValidation,
+          });
           tgState = sent.status;
           alertStatus = sent.status;
         } else {
-          alertStatus = "NOT_CONFIGURED";
+          const preCheck = validateTelegramAlertPayload({ ...futValidation, message: msg });
+          tgState = preCheck.valid ? "NOT_CONFIGURED" : "BLOCKED_VALIDATOR";
+          alertStatus = tgState;
         }
+        if (tgState === "BLOCKED_VALIDATOR") {
+          continue;
+        }
+        store.sentSignalIds.add(sigId);
         const sigRecord = {
           signal_id: sigId,
           underlying: sym,
           asset_class: "FUTURES" as const,
           instrument: futInst,
-          direction: decision.trade_plan.direction || (decision.verdict === "BUY" ? "BULLISH" : "BEARISH"),
+          direction: dirVal,
           timeframe: decision.entry_timeframe || "5m",
           signal_time: decision.generated_at,
           entry: decision.trade_plan.entry,
+          research_reference_price: decision.trade_plan.entry,
+          simulated_fill_price: decision.trade_plan.entry,
           stop_loss: decision.trade_plan.stop_loss,
           initial_stop_loss: decision.trade_plan.stop_loss,
           stop_transitions: [],
+          processed_lifecycle_events: [],
           targets: [
             decision.trade_plan.target_1,
             decision.trade_plan.target_2,
@@ -1307,8 +1410,10 @@ async function runLiveAnalysisCycle() {
           reward_ratio: decision.trade_plan.reward_ratio,
           zone: decision.pillars[2]?.summary || "SMC Setup",
           depth_status: decision.pillars[4]?.summary || "OBSERVED",
-          state: "ACTIVE",
-          outcome: "PENDING",
+          lot_size: decision.trade_plan.lot_size ?? null,
+          quantity: decision.trade_plan.quantity ?? null,
+          state: "ACTIVE" as const,
+          outcome: "PENDING" as const,
           signal_eligibility: decision.signal_eligibility,
           eligibility_reasons: decision.eligibility_reasons,
           telegram_status: tgState,
@@ -1341,19 +1446,26 @@ async function runLiveAnalysisCycle() {
       opt.target_2 != null &&
       opt.target_3 != null
     ) {
-      const optSigId = `${opt.instrument}-BUY-${bucket15}`;
+      const optSigId = buildEventIdentitySignalId({
+        instrument: opt.instrument,
+        scenario_id: decision.active_scenario?.scenario_id || "OPTIONS_SETUP",
+        direction: "BULLISH",
+        evidence_timestamp: decision.snapshot_meta?.last_bar_time || opt.generated_at,
+        timeframe: decision.entry_timeframe || "5m",
+        config_version: cfg.version,
+        transition: "NEW_SETUP",
+      });
       if (
         !store.sentSignalIds.has(optSigId) &&
         !db.isAlertDuplicate(optSigId) &&
         !store.hasOpenSignal(opt.instrument, sym, "OPTIONS") &&
         !store.inSignalCooldown(opt.instrument, 15 * 60_000, sym, "OPTIONS")
       ) {
-        store.sentSignalIds.add(optSigId);
         const optMsg =
           `🎯 ${sym} OPTIONS (${opt.option_type}) SIGNAL\n\n` +
           `🟢 BUY ${opt.instrument} (ATM/ITM)\n\n` +
           `📌 Strike: ${opt.strike ?? "--"} ${opt.option_type || ""} | Spot: ₹${opt.spot_ltp?.toFixed(2) ?? "--"}\n` +
-          `🎯 Entry Premium: ₹${opt.entry.toFixed(2)}\n` +
+          `🎯 Research Ref Premium: ₹${opt.entry.toFixed(2)}\n` +
           `🛑 Stop Loss: ₹${opt.stop_loss.toFixed(2)} (Risk: ${opt.risk_points} pts)\n` +
           `🥇 Target 1 (1:1.5): ₹${opt.target_1.toFixed(2)}\n` +
           `🥈 Target 2 (1:2.0): ₹${opt.target_2.toFixed(2)}\n` +
@@ -1362,32 +1474,68 @@ async function runLiveAnalysisCycle() {
           `📝 Reason: ${opt.rationale}\n` +
           `⚠️ Signal only; no broker order is placed.`;
 
+        const optMeta = Object.values(store.instrumentMap).find((m) => m.instrument === opt.instrument);
+        const optToken = optMeta?.token || null;
+        const optValidation: TelegramValidationInput = {
+          alert_category: "RESEARCH_EVENT",
+          verdict: opt.verdict,
+          direction: "BULLISH",
+          asset_class: "OPTIONS",
+          instrument: opt.instrument,
+          lots: opt.lots,
+          quantity: opt.quantity,
+          sizing_status: opt.quantity_status,
+          require_sizing: true,
+          rationale: opt.rationale,
+          options_meta: {
+            expiry: opt.expiry ?? optMeta?.expiry ?? null,
+            token: optToken,
+            spread_quality: opt.spread_quality ?? null,
+            eligibility: opt.signal_eligibility,
+          },
+        };
+
         let tgState = "NOT_CONFIGURED";
         if (store.telegramConfigured()) {
-          const sent = await sendTelegramAlert(optMsg, optSigId);
+          const sent = await sendTelegramAlert(optMsg, optSigId, {
+            alert_category: "RESEARCH_EVENT",
+            validation: optValidation,
+          });
           tgState = sent.status;
           optionsStatus = sent.status;
+        } else {
+          const preCheck = validateTelegramAlertPayload({ ...optValidation, message: optMsg });
+          tgState = preCheck.valid ? "NOT_CONFIGURED" : "BLOCKED_VALIDATOR";
         }
+        if (tgState === "BLOCKED_VALIDATOR") {
+          continue;
+        }
+        store.sentSignalIds.add(optSigId);
         const optRecord = {
           signal_id: optSigId,
           underlying: sym,
           asset_class: "OPTIONS" as const,
           instrument: opt.instrument,
           expiry: opt.expiry ?? null,
-          direction: "BULLISH",
+          direction: "BULLISH" as const,
           timeframe: "5m",
           signal_time: opt.generated_at,
           entry: opt.entry,
+          research_reference_price: opt.entry,
+          simulated_fill_price: opt.entry,
           stop_loss: opt.stop_loss,
           initial_stop_loss: opt.stop_loss,
           stop_transitions: [],
+          processed_lifecycle_events: [],
           targets: [opt.target_1, opt.target_2, opt.target_3],
           risk_points: opt.risk_points,
           reward_ratio: opt.reward_ratio,
           zone: `${opt.option_type || "OPT"} ${opt.strike ?? ""}`.trim(),
           depth_status: opt.iv != null ? `IV ${opt.iv}%` : "OPTIONS_STREAM",
-          state: "ACTIVE",
-          outcome: "PENDING",
+          lot_size: opt.lot_size ?? null,
+          quantity: opt.quantity ?? null,
+          state: "ACTIVE" as const,
+          outcome: "PENDING" as const,
           signal_eligibility: opt.signal_eligibility,
           eligibility_reasons: opt.eligibility_reasons,
           telegram_status: tgState,
@@ -1408,18 +1556,25 @@ async function runLiveAnalysisCycle() {
       if (eq.quote_freshness !== "LIVE_FRESH" || eq.signal_eligibility !== "PAPER_SIMULATION_ELIGIBLE") {
         continue;
       }
-      const eqSigId = `${eq.instrument}-${eq.signal_verdict}-${bucket15}`;
+      const eqSigId = buildEventIdentitySignalId({
+        instrument: eq.instrument,
+        scenario_id: eq.active_scenario || "EQ_SMC",
+        direction: plan.direction,
+        evidence_timestamp: eq.last_bar_time || new Date().toISOString(),
+        timeframe: "5m",
+        config_version: cfg.version,
+        transition: "NEW_SETUP",
+      });
       if (
         !store.sentSignalIds.has(eqSigId) &&
         !db.isAlertDuplicate(eqSigId) &&
         !store.hasOpenSignal(eq.instrument, undefined, "EQUITY") &&
         !store.inSignalCooldown(eq.instrument, 20 * 60_000, undefined, "EQUITY")
       ) {
-        store.sentSignalIds.add(eqSigId);
         const eqMsg =
           `📈 NSE CASH EQUITY SIGNAL\n\n` +
           `${eq.signal_verdict === "BUY" ? "🟢 BUY" : "🔴 SELL"} ${eq.instrument} (Cash EQ)\n\n` +
-          `🎯 Entry Price: ₹${plan.entry.toFixed(2)}\n` +
+          `🎯 Research Ref Price: ₹${plan.entry.toFixed(2)}\n` +
           `🛑 Stop Loss: ₹${plan.stop_loss.toFixed(2)} (Risk: ${plan.risk_points} pts)\n` +
           `🥇 Target 1 (1:1.5): ₹${plan.target_1.toFixed(2)}\n` +
           `🥈 Target 2 (1:2.0): ₹${plan.target_2.toFixed(2)}\n` +
@@ -1428,11 +1583,37 @@ async function runLiveAnalysisCycle() {
           `📝 Reason: ${plan.rationale}\n` +
           `⚠️ Signal only; no broker order is placed.`;
 
+        const eqValidation: TelegramValidationInput = {
+          alert_category: "RESEARCH_EVENT",
+          verdict: eq.signal_verdict,
+          direction: plan.direction,
+          asset_class: "EQUITY",
+          instrument: eq.instrument,
+          shares: plan.shares,
+          quantity: plan.shares,
+          sizing_status: plan.shares != null && plan.shares > 0 ? "SIZED" : "DISABLED_SETTINGS_INCOMPLETE",
+          require_sizing: true,
+          rationale: plan.rationale,
+          scenario_id: eq.active_scenario || null,
+          freshness: eq.quote_freshness,
+          is_stale: eq.quote_freshness !== "LIVE_FRESH",
+        };
+
         let tgState = "NOT_CONFIGURED";
         if (store.telegramConfigured()) {
-          const sent = await sendTelegramAlert(eqMsg, eqSigId);
+          const sent = await sendTelegramAlert(eqMsg, eqSigId, {
+            alert_category: "RESEARCH_EVENT",
+            validation: eqValidation,
+          });
           tgState = sent.status;
+        } else {
+          const preCheck = validateTelegramAlertPayload({ ...eqValidation, message: eqMsg });
+          tgState = preCheck.valid ? "NOT_CONFIGURED" : "BLOCKED_VALIDATOR";
         }
+        if (tgState === "BLOCKED_VALIDATOR") {
+          continue;
+        }
+        store.sentSignalIds.add(eqSigId);
         const eqRecord = {
           signal_id: eqSigId,
           underlying: eq.starter_weight_bnf_pct > 0 ? "BANKNIFTY" : "NIFTY",
@@ -1442,16 +1623,21 @@ async function runLiveAnalysisCycle() {
           timeframe: "5m",
           signal_time: new Date().toISOString(),
           entry: plan.entry,
+          research_reference_price: plan.entry,
+          simulated_fill_price: plan.entry,
           stop_loss: plan.stop_loss,
           initial_stop_loss: plan.stop_loss,
           stop_transitions: [],
+          processed_lifecycle_events: [],
           targets: [plan.target_1, plan.target_2, plan.target_3],
           risk_points: plan.risk_points,
           reward_ratio: plan.reward_ratio,
           zone: eq.active_scenario || "Cash Equity SMC",
           depth_status: "EQUITY_CASH",
-          state: "ACTIVE",
-          outcome: "PENDING",
+          lot_size: 1,
+          quantity: plan.shares ?? null,
+          state: "ACTIVE" as const,
+          outcome: "PENDING" as const,
           signal_eligibility: eq.signal_eligibility,
           eligibility_reasons: eq.eligibility_reasons,
           telegram_status: tgState,
@@ -1711,7 +1897,16 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
       };
       liveReconnectTimer = setTimeout(() => {
         transitionFeedState("RECOVERING", "Reconnecting SmartAPI WebSocket after wait");
-        connectWebSocketLoop(Math.min(60000, reconnectDelayMs * 2));
+        const nextDelay = Math.min(60000, reconnectDelayMs * 2);
+        if (store.hasAutomaticLogin()) {
+          ensureSession(false)
+            .catch(() => undefined)
+            .finally(() => {
+              if (!stopRequested) connectWebSocketLoop(nextDelay);
+            });
+        } else {
+          connectWebSocketLoop(nextDelay);
+        }
       }, reconnectDelayMs);
     }
   });

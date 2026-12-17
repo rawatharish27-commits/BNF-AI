@@ -14,6 +14,7 @@ import {
   computeDevelopingPocSeries,
   computeGapClassification,
   computeMarketImpactRecords,
+  detectOverlappingOpposingZones,
   emitBarRevisionEvent,
   evaluateBehaviourHypotheses,
   evaluateDepthResiliency,
@@ -68,7 +69,9 @@ import type {
   CredentialsMap,
   DecisionPillar,
   DepthSnapshot,
+  EngineCategory,
   EngineEntry,
+  EngineExecutionState,
   EngineReport,
   EngineStatus,
   InstrumentMeta,
@@ -248,16 +251,16 @@ const ENGINE_SPECS: Array<[string, string, string, string | null]> = [
   ["E24", "Dashboard/API", "server.ts + src/dashboard.html", null],
   ["E25", "Replay and analytics", "src/engines_core.ts#runDeterministicReplayCheck", "events"],
   ["E26", "Storage/audit/configuration", "src/db.ts", "config"],
-  ["E27", "Scenario registry*", "src/scenario_engine.ts#SCENARIO_CATALOGUE", "scenario_registry"],
-  ["E28", "Event relationship*", "src/scenario_engine.ts#buildEventRelationships", "scenario_registry"],
-  ["E29", "Scenario matcher*", "src/scenario_engine.ts#matchScenariosAndCompete", "scenario_registry"],
-  ["E30", "Scenario discovery*", "src/scenario_engine.ts#discoverProvisionalPatterns", "scenario_registry"],
-  ["E31", "Scenario competition*", "src/scenario_engine.ts#matchScenariosAndCompete", "scenario_registry"],
-  ["E32", "Regime transition*", "src/scenario_engine.ts#detectRegimeTransitions", "scenario_registry"],
-  ["E33", "Outcome attribution*", "src/scenario_engine.ts#attributeCaseOutcome", "scenario_registry"],
-  ["E34", "Probability calibration*", "src/scenario_engine.ts#computeProbabilityCalibrations", "scenario_registry"],
-  ["E35", "No-lookahead auditor*", "src/scenario_engine.ts#runNoLookaheadAudit", "scenario_registry"],
-  ["E36", "Scenario dashboard*", "src/dashboard.html#view-scenarios", null],
+  ["E27", "Scenario registry", "src/scenario_engine.ts#SCENARIO_CATALOGUE", "scenario_registry"],
+  ["E28", "Event relationship", "src/scenario_engine.ts#buildEventRelationships", "scenario_registry"],
+  ["E29", "Scenario matcher", "src/scenario_engine.ts#matchScenariosAndCompete", "scenario_registry"],
+  ["E30", "Scenario discovery", "src/scenario_engine.ts#discoverProvisionalPatterns", "scenario_registry"],
+  ["E31", "Scenario competition", "src/scenario_engine.ts#matchScenariosAndCompete", "scenario_registry"],
+  ["E32", "Regime transition", "src/scenario_engine.ts#detectRegimeTransitions", "scenario_registry"],
+  ["E33", "Outcome attribution", "src/scenario_engine.ts#attributeCaseOutcome", "scenario_registry"],
+  ["E34", "Probability calibration", "src/scenario_engine.ts#computeProbabilityCalibrations", "scenario_registry"],
+  ["E35", "No-lookahead auditor", "src/scenario_engine.ts#runNoLookaheadAudit", "scenario_registry"],
+  ["E36", "Scenario dashboard", "src/dashboard.html#view-scenarios", null],
 ];
 
 function safeReadJson<T>(filePath: string): T | null {
@@ -652,21 +655,45 @@ function engineStatusFor(code: string, d: Record<string, unknown>): [EngineStatu
       return ["PASS", `Scenario registry active (${SCENARIO_CATALOGUE.length} canonical versioned definitions).`];
     }
     if (!hasBars && !hasEvents) {
-      return ["PARTIAL", `Proposed extension ${code} standing by (awaiting bars/events).`];
+      return ["PARTIAL", `Implemented extension ${code} standing by (awaiting bars/events).`];
     }
-    return ["PASS", `Proposed blueprint extension ${code} active on ${Array.isArray(d.bars) ? d.bars.length : 0} bars (${SCENARIO_CATALOGUE.length} scenarios).`];
+    return ["PASS", `Implemented extension ${code} active on ${Array.isArray(d.bars) ? d.bars.length : 0} bars (${SCENARIO_CATALOGUE.length} scenarios).`];
   }
   return ["PASS", "Pipeline output present; inspect source coverage and engine limitations."];
 }
 
 export function buildEngineReport(data?: Record<string, unknown>): EngineReport {
   const d = data || {};
+  const nowIso = new Date().toISOString();
+  const cfg = (d.config as Record<string, unknown>) || {};
+  const cfgVersion = typeof cfg.version === "string" && cfg.version ? cfg.version : "1.0.0";
+  const bars = Array.isArray(d.bars) ? (d.bars as Array<Record<string, unknown>>) : [];
+  const lastBarTs = bars.length ? Date.parse(String(bars[bars.length - 1]?.timestamp || "")) : NaN;
+  const barAgeSec = Number.isFinite(lastBarTs) ? Math.max(0, Math.round((Date.now() - lastBarTs) / 1000)) : null;
+
+  const mapExecState = (st: EngineStatus): EngineExecutionState => {
+    if (st === "PASS") return "IMPLEMENTED";
+    if (st === "PARTIAL") return "PARTIAL";
+    if (st === "NOT_CONFIGURED") return "NOT_CONFIGURED";
+    if (st === "FAILED") return "BLOCKED";
+    return "UNKNOWN";
+  };
+
+  const executionCounts: Record<EngineExecutionState, number> = {
+    IMPLEMENTED: 0,
+    PARTIAL: 0,
+    BLOCKED: 0,
+    UNKNOWN: 0,
+    NOT_CONFIGURED: 0,
+  };
+
   const engines: EngineEntry[] = ENGINE_SPECS.map(([id, engine, module, key]) => {
     const num = Number(id.slice(1));
-    const category: EngineEntry["category"] = num <= 26 ? "CORE_E00_E26" : "PROPOSED_E27_E36";
+    const category: EngineCategory = num <= 26 ? "CORE_E00_E26" : "IMPLEMENTED_EXTENSION_E27_E36";
+    const contract = ALL_ENGINE_CONTRACTS.find((c) => c.id === id);
     let status: EngineStatus;
     let detail: string;
-    if (category === "PROPOSED_E27_E36") {
+    if (category === "IMPLEMENTED_EXTENSION_E27_E36") {
       [status, detail] = engineStatusFor(id, d);
     } else if (key !== null && !(key in d)) {
       status = "NOT_RUN";
@@ -674,7 +701,37 @@ export function buildEngineReport(data?: Record<string, unknown>): EngineReport 
     } else {
       [status, detail] = engineStatusFor(id, d);
     }
-    return { id, engine, status, module, detail, category };
+    const executionState = mapExecState(status);
+    executionCounts[executionState]++;
+
+    const inputFreshness: EngineEntry["input_freshness"] =
+      status === "NOT_CONFIGURED"
+        ? "UNKNOWN"
+        : bars.length > 0 && barAgeSec !== null
+        ? barAgeSec <= 180
+          ? "LIVE_FRESH"
+          : "HISTORICAL_RESEARCH"
+        : status === "PASS"
+        ? "LIVE_FRESH"
+        : "UNAVAILABLE";
+
+    return {
+      id,
+      engine: contract?.engine || engine,
+      status,
+      module,
+      detail,
+      category,
+      registration_state: "REGISTERED",
+      execution_state: executionState,
+      input_availability: status === "PASS" ? "AVAILABLE" : status === "PARTIAL" ? "PARTIAL" : "MISSING",
+      input_freshness: inputFreshness,
+      dependencies: contract?.dependencies || [],
+      output_availability: status === "PASS" ? "AVAILABLE" : status === "PARTIAL" ? "PARTIAL" : "NONE",
+      error_or_blocker: status === "PASS" ? null : detail,
+      last_successful_execution: status === "PASS" ? nowIso : null,
+      source_and_config_version: `${CODE_VERSION}@${cfgVersion}`,
+    };
   });
 
   const counts: Record<EngineStatus, number> = {
@@ -688,9 +745,10 @@ export function buildEngineReport(data?: Record<string, unknown>): EngineReport 
     counts[e.status]++;
   }
   return {
-    generated_at: new Date().toISOString(),
+    generated_at: nowIso,
     engine_count: engines.length,
     counts,
+    execution_counts: executionCounts,
     engines,
     data_coverage: (d.coverage as Record<string, unknown>) || {},
     source_coverage: (d.source_coverage as Record<string, number>) || {},
@@ -1835,20 +1893,96 @@ class MemoryStore {
         ? Math.max(0, Math.floor((Date.now() - liveNewestMs) / 1000))
         : null;
 
+    let depthNewestMs = -Infinity;
+    for (const dEntry of this.liveDepth) {
+      const lastSnap = dEntry.snapshots[dEntry.snapshots.length - 1];
+      const ts = lastSnap?.receive_time || lastSnap?.timestamp;
+      if (ts && Number.isFinite(Date.parse(ts))) {
+        depthNewestMs = Math.max(depthNewestMs, Date.parse(ts));
+      }
+    }
+    const depthAgeSeconds = Number.isFinite(depthNewestMs)
+      ? Math.max(0, Math.floor((Date.now() - depthNewestMs) / 1000))
+      : null;
+
+    const seenInstruments = new Set<string>();
+    const quotes: Array<Record<string, unknown>> = [];
+    for (const q of latest) {
+      const instName = String(q.instrument || "");
+      if (!instName) continue;
+      seenInstruments.add(instName);
+      const qTs = String(q.receive_time || q.timestamp || "");
+      const qMs = qTs ? Date.parse(qTs) : NaN;
+      const qAgeSec = Number.isFinite(qMs) ? Math.max(0, Math.floor((Date.now() - qMs) / 1000)) : null;
+      const isHistOnly = String(q.source || "").includes("HISTORICAL");
+      const qFreshness: PerInstrumentFreshnessState | "HISTORICAL_RESEARCH" =
+        qAgeSec == null
+          ? "UNAVAILABLE"
+          : isHistOnly && qAgeSec > STALE_AFTER_SECONDS
+          ? "HISTORICAL_RESEARCH"
+          : qAgeSec <= STALE_AFTER_SECONDS
+          ? "LIVE_FRESH"
+          : "LIVE_STALE";
+      const dEntry = this.liveDepth.find((d) => d.instrument === instName);
+      const dSnap = dEntry?.snapshots[dEntry.snapshots.length - 1];
+      const dTs = dSnap?.receive_time || dSnap?.timestamp || null;
+      const dAgeSec = dTs && Number.isFinite(Date.parse(dTs)) ? Math.max(0, Math.floor((Date.now() - Date.parse(dTs)) / 1000)) : null;
+      const isSpot = String(q.asset_class || "") === "SPOT";
+      const mapped = Object.values(this.instrumentMap).some((m) => m.instrument === instName);
+      quotes.push({
+        ...q,
+        volume_display: isSpot ? "N/A (Spot Index)" : q.volume ?? null,
+        oi_display: isSpot ? "N/A (Spot Index)" : q.oi ?? null,
+        quote_age_seconds: qAgeSec,
+        depth_age_seconds: isSpot ? null : dAgeSec,
+        freshness_status: qFreshness,
+        normalization_status: mapped ? "SYMBOL_MAPPED" : "RAW",
+      });
+    }
+
+    for (const meta of Object.values(this.instrumentMap)) {
+      if (!meta.instrument || seenInstruments.has(meta.instrument)) continue;
+      if (meta.asset_class === "OPTIONS") continue;
+      seenInstruments.add(meta.instrument);
+      quotes.push({
+        asset_class: meta.asset_class,
+        instrument: meta.instrument,
+        underlying: meta.underlying || null,
+        source: "SUBSCRIBED_NO_TICKS",
+        interval: "live",
+        timestamp: null,
+        receive_time: null,
+        last_price: null,
+        volume: null,
+        oi: null,
+        volume_display: meta.asset_class === "SPOT" ? "N/A (Spot Index)" : null,
+        oi_display: meta.asset_class === "SPOT" ? "N/A (Spot Index)" : null,
+        bid: null,
+        ask: null,
+        quote_age_seconds: null,
+        depth_age_seconds: null,
+        freshness_status: "UNAVAILABLE",
+        normalization_status: "SYMBOL_MAPPED",
+      });
+    }
+
     return {
       generated_at: new Date().toISOString(),
       source_as_of: newestIso,
       live_as_of: liveNewestIso,
       age_seconds: ageSeconds,
+      quote_age_seconds: ageSeconds,
+      depth_age_seconds: depthAgeSeconds,
       stale_after_seconds: STALE_AFTER_SECONDS,
       has_live_data: this.liveSeries.length > 0,
       is_stale: ageSeconds === null || ageSeconds > STALE_AFTER_SECONDS,
       series: allSeries,
       latest,
+      quotes,
       depth: this.liveDepth,
       coverage: counts,
       limitations: {
-        spot: "BANKNIFTY Spot index feed is LTP/OHLC only; index volume, OI, bid/ask and depth are not supplied.",
+        spot: "BANKNIFTY/NIFTY Spot index feed is LTP/OHLC only; index volume, OI, bid/ask and depth are N/A (not supplied by exchange).",
         derivatives: "Futures/options are broker WebSocket samples; volume is the cumulative-volume delta per sample.",
         depth: "Displayed five-level book is a snapshot proxy, not executed flow or hidden liquidity.",
         greeks: "Greeks are available only after an explicit Angel One option-Greeks refresh.",
@@ -2989,29 +3123,45 @@ class MemoryStore {
   }
 
   evaluateMtfMatrix(underlying: UnderlyingSymbol, assetClass: "SPOT" | "FUTURES"): MultiTimeframeRow[] {
-    const tfs: Array<{ tf: TimeframeKey; role: MultiTimeframeRow["role"] }> = [
-      { tf: "1m", role: "EXECUTION" },
-      { tf: "3m", role: "EXECUTION" },
-      { tf: "5m", role: "CORE_SETUP" },
-      { tf: "15m", role: "CORE_SETUP" },
-      { tf: "30m", role: "HTF_CONFIRMATION" },
-      { tf: "1h", role: "HTF_CONFIRMATION" },
-      { tf: "4h", role: "HTF_CONFIRMATION" },
-      { tf: "1D", role: "HTF_CONFIRMATION" },
-      { tf: "1W", role: "HTF_CONFIRMATION" },
+    const tfs: Array<{ tf: TimeframeKey; role: MultiTimeframeRow["role"]; maxFreshSec: number }> = [
+      { tf: "1m", role: "EXECUTION", maxFreshSec: Math.max(STALE_AFTER_SECONDS, 180) },
+      { tf: "3m", role: "EXECUTION", maxFreshSec: Math.max(STALE_AFTER_SECONDS, 360) },
+      { tf: "5m", role: "CORE_SETUP", maxFreshSec: Math.max(STALE_AFTER_SECONDS, 600) },
+      { tf: "15m", role: "CORE_SETUP", maxFreshSec: Math.max(STALE_AFTER_SECONDS, 1200) },
+      { tf: "30m", role: "HTF_CONFIRMATION", maxFreshSec: 3600 },
+      { tf: "1h", role: "HTF_CONFIRMATION", maxFreshSec: 7200 },
+      { tf: "4h", role: "HTF_CONFIRMATION", maxFreshSec: 28800 },
+      { tf: "1D", role: "HTF_CONFIRMATION", maxFreshSec: 172800 },
+      { tf: "1W", role: "HTF_CONFIRMATION", maxFreshSec: 691200 },
     ];
-    return tfs.map(({ tf, role }) => {
+    const streamConnected = this.streamStatus.state === "CONNECTED";
+    const rows: MultiTimeframeRow[] = tfs.map(({ tf, role, maxFreshSec }) => {
       const bars = this.getBarsForTimeframe(underlying, assetClass, tf);
+      const lastBarTime = bars.length ? bars[bars.length - 1].timestamp : null;
+      const barAgeSec =
+        lastBarTime && Number.isFinite(Date.parse(lastBarTime))
+          ? Math.max(0, Math.floor((Date.now() - Date.parse(lastBarTime)) / 1000))
+          : null;
+      const computeFreshness = (): MultiTimeframeRow["freshness"] => {
+        if (!bars.length || barAgeSec == null) return "UNAVAILABLE";
+        if (barAgeSec <= maxFreshSec) return "LIVE_FRESH";
+        return streamConnected ? "LIVE_STALE" : "HISTORICAL_RESEARCH";
+      };
+
       if (bars.length < 4) {
         return {
           timeframe: tf,
           role,
           trend: "UNAVAILABLE",
           structure: "Awaiting candles",
+          last_break: "Awaiting candles",
           last_close: bars.length ? bars[bars.length - 1].close : null,
           change_pct: null,
           bars_count: bars.length,
-          last_bar_time: bars.length ? bars[bars.length - 1].timestamp : null,
+          last_bar_time: lastBarTime,
+          bar_age_seconds: barAgeSec,
+          freshness: bars.length ? computeFreshness() : "UNAVAILABLE",
+          htf_conflict_with_ltf: false,
           support_zone: null,
           resistance_zone: null,
         };
@@ -3057,14 +3207,33 @@ class MemoryStore {
         role,
         trend,
         structure,
+        last_break: structure,
         last_close: round2(last.close),
         change_pct: chgPct,
         bars_count: bars.length,
         last_bar_time: last.timestamp,
+        bar_age_seconds: barAgeSec,
+        freshness: computeFreshness(),
+        htf_conflict_with_ltf: false,
         support_zone: `${round2(minL)}`,
         resistance_zone: `${round2(maxH)}`,
       };
     });
+
+    const coreTrends = rows
+      .filter((r) => (r.timeframe === "5m" || r.timeframe === "15m") && (r.trend === "BULLISH" || r.trend === "BEARISH"))
+      .map((r) => r.trend);
+    const ltfBull = coreTrends.filter((t) => t === "BULLISH").length;
+    const ltfBear = coreTrends.filter((t) => t === "BEARISH").length;
+    const ltfDir = ltfBull > ltfBear ? "BULLISH" : ltfBear > ltfBull ? "BEARISH" : null;
+    if (ltfDir) {
+      for (const r of rows) {
+        if (r.role === "HTF_CONFIRMATION" && (r.trend === "BULLISH" || r.trend === "BEARISH") && r.trend !== ltfDir) {
+          r.htf_conflict_with_ltf = true;
+        }
+      }
+    }
+    return rows;
   }
 
   private computeChartOverlaysForBars(
@@ -3133,7 +3302,29 @@ class MemoryStore {
       }
     }
 
+    const overlayLiquidity = evaluateLiquidityLevels(
+      bars,
+      cfg.equal_level_tolerance || 0.0005,
+      assetClass === "SPOT" ? "SPOT" : "FUTURES"
+    ).map((l) => ({
+      ...l,
+      asset_class: assetClass,
+      source_event_id: l.level_id,
+      source_candle_ids: [`${instrument}:${l.source_bar_time}`],
+      ruleset_version: CODE_VERSION,
+      config_version: cfg.version,
+    }));
+
+    const findMatchedLiq = (dir: "BULLISH" | "BEARISH", lvl: number) => {
+      const allowed = dir === "BULLISH" ? new Set(["SSL", "EQL", "PDL"]) : new Set(["BSL", "EQH", "PDH"]);
+      return overlayLiquidity
+        .filter((lv) => allowed.has(lv.liquidity_type) && Math.abs(lv.price - lvl) <= Math.max(lvl * 0.004, 1))
+        .sort((a, b) => Math.abs(a.price - lvl) - Math.abs(b.price - lvl))[0] || null;
+    };
+
+    const lifecycleSweeps = evaluateSweepLifecycle(bars, Math.max(6, lb * 2), 4, overlayLiquidity);
     const sweeps: Array<Record<string, unknown>> = [];
+    const seenSweepIds = new Set<string>();
     for (let i = lb * 2; i < bars.length; i++) {
       const b = bars[i];
       const hi = b.high ?? b.close;
@@ -3141,36 +3332,75 @@ class MemoryStore {
       const pL = swingLows.filter((s) => s.idx < i - 1).slice(-1)[0];
       const pH = swingHighs.filter((s) => s.idx < i - 1).slice(-1)[0];
       if (pL && lo < pL.price && b.close > pL.price) {
+        const refLvl = round2(pL.price);
+        const liq = findMatchedLiq("BULLISH", refLvl);
+        const lc = lifecycleSweeps.find((s) => s.breach_time === b.timestamp && s.direction === "BULLISH");
+        const swpId = lc?.sweep_id || `SWP_SSL_${b.timestamp}_${Math.round(refLvl * 100)}`;
+        seenSweepIds.add(swpId);
         sweeps.push({
+          sweep_id: swpId,
+          liquidity_id: liq?.level_id ?? lc?.liquidity_id ?? `SSL_SWING_${pL.time}`,
           event: "SSL_SWEEP",
           direction: "BULLISH",
           time: b.timestamp,
-          level: round2(pL.price),
+          breach_time: b.timestamp,
+          level: refLvl,
+          reference_level: refLvl,
+          reference_price: refLvl,
           extreme: round2(lo),
+          touches: liq ? Math.max(1, liq.touches) : 1,
+          lifecycle_state: lc?.lifecycle_state ?? "RECLAIM_OR_REJECTION",
           idx: i,
-          source_event_id: `SWP_SSL_${b.timestamp}`,
+          source_event_id: swpId,
+          source_candles: [`${instrument}:${pL.time}`, `${instrument}:${b.timestamp}`],
           source_candle_ids: [`${instrument}:${pL.time}`, `${instrument}:${b.timestamp}`],
           ruleset_version: CODE_VERSION,
           config_version: cfg.version,
           evidence_class: "DERIVED",
+          detail: lc?.detail ?? `SSL breach below ${refLvl} & reclaim`,
         });
       }
       if (pH && hi > pH.price && b.close < pH.price) {
+        const refLvl = round2(pH.price);
+        const liq = findMatchedLiq("BEARISH", refLvl);
+        const lc = lifecycleSweeps.find((s) => s.breach_time === b.timestamp && s.direction === "BEARISH");
+        const swpId = lc?.sweep_id || `SWP_BSL_${b.timestamp}_${Math.round(refLvl * 100)}`;
+        seenSweepIds.add(swpId);
         sweeps.push({
+          sweep_id: swpId,
+          liquidity_id: liq?.level_id ?? lc?.liquidity_id ?? `BSL_SWING_${pH.time}`,
           event: "BSL_SWEEP",
           direction: "BEARISH",
           time: b.timestamp,
-          level: round2(pH.price),
+          breach_time: b.timestamp,
+          level: refLvl,
+          reference_level: refLvl,
+          reference_price: refLvl,
           extreme: round2(hi),
+          touches: liq ? Math.max(1, liq.touches) : 1,
+          lifecycle_state: lc?.lifecycle_state ?? "RECLAIM_OR_REJECTION",
           idx: i,
-          source_event_id: `SWP_BSL_${b.timestamp}`,
+          source_event_id: swpId,
+          source_candles: [`${instrument}:${pH.time}`, `${instrument}:${b.timestamp}`],
           source_candle_ids: [`${instrument}:${pH.time}`, `${instrument}:${b.timestamp}`],
           ruleset_version: CODE_VERSION,
           config_version: cfg.version,
           evidence_class: "DERIVED",
+          detail: lc?.detail ?? `BSL breach above ${refLvl} & rejection`,
         });
       }
     }
+    for (const lc of lifecycleSweeps) {
+      if (seenSweepIds.has(lc.sweep_id)) continue;
+      sweeps.push({
+        ...lc,
+        source_event_id: lc.sweep_id,
+        source_candle_ids: lc.source_candles.map((t) => `${instrument}:${t}`),
+        ruleset_version: CODE_VERSION,
+        config_version: cfg.version,
+      });
+    }
+    sweeps.sort((a, b) => Date.parse(String(a.time || "")) - Date.parse(String(b.time || "")));
 
     const structRes = evaluateStructureWithProtectedSwings(bars, lb);
     const breaks = structRes.breaks.map((b) => ({
@@ -3197,6 +3427,7 @@ class MemoryStore {
       origin_time: z.origin_time,
       status: z.lifecycle_state,
       lifecycle_state: z.lifecycle_state,
+      zone_freshness: z.zone_freshness,
       touches: z.touches,
       first_tested_time: z.first_tested_time,
       invalidated_time: z.invalidated_time,
@@ -3207,6 +3438,7 @@ class MemoryStore {
       config_version: cfg.version,
       evidence_class: z.evidence_class,
     }));
+    const overlappingOpposingZones = detectOverlappingOpposingZones(zones);
     const separatedZones = splitSeparatedZones(zones);
 
     const rangeBars = bars.slice(-60);
@@ -3360,18 +3592,7 @@ class MemoryStore {
           evidence_class: "UNKNOWN" as const,
         };
 
-    const overlayLiquidity = evaluateLiquidityLevels(
-      bars,
-      cfg.equal_level_tolerance || 0.0005,
-      assetClass === "SPOT" ? "SPOT" : "FUTURES"
-    ).map((l) => ({
-      ...l,
-      asset_class: assetClass,
-      source_event_id: l.level_id,
-      source_candle_ids: [`${instrument}:${l.source_bar_time}`],
-      ruleset_version: CODE_VERSION,
-      config_version: cfg.version,
-    }));
+    // (overlayLiquidity computed above to enrich sweeps cleanly)
 
     const dispWindow = bars.slice(-140);
     const atrSlice = dispWindow.slice(-15);
@@ -3463,6 +3684,7 @@ class MemoryStore {
       zones: zones.slice(-18),
       fvg_zones: separatedZones.fvg_zones.slice(-12),
       ob_zones: separatedZones.ob_zones.slice(-12),
+      overlapping_opposing_zones: overlappingOpposingZones,
       liquidity_levels: overlayLiquidity.slice(-24),
       displacement_bars: displacementBars.slice(-20),
       pdh_pdl: pdhPdl,
@@ -3558,7 +3780,20 @@ class MemoryStore {
       }
     }
 
+    const analyticsLiquidity = evaluateLiquidityLevels(
+      bars,
+      cfg.equal_level_tolerance || 0.0005,
+      primaryAsset
+    );
+    const matchAnalyticsLiq = (dir: "BULLISH" | "BEARISH", lvl: number) => {
+      const allowed = dir === "BULLISH" ? new Set(["SSL", "EQL", "PDL"]) : new Set(["BSL", "EQH", "PDH"]);
+      return analyticsLiquidity
+        .filter((lv) => allowed.has(lv.liquidity_type) && Math.abs(lv.price - lvl) <= Math.max(lvl * 0.004, 1))
+        .sort((a, b) => Math.abs(a.price - lvl) - Math.abs(b.price - lvl))[0] || null;
+    };
+    const analyticsLifecycleSweeps = evaluateSweepLifecycle(bars, Math.max(6, lb * 2), 4, analyticsLiquidity);
     const sweeps: Array<Record<string, unknown>> = [];
+    const seenAnalyticsSweepIds = new Set<string>();
     for (let i = lb * 2; i < bars.length; i++) {
       const b = bars[i];
       const hi = b.high ?? b.close;
@@ -3566,12 +3801,62 @@ class MemoryStore {
       const pL = swingLows.filter((s) => s.idx < i - 1).slice(-1)[0];
       const pH = swingHighs.filter((s) => s.idx < i - 1).slice(-1)[0];
       if (pL && lo < pL.price && b.close > pL.price) {
-        sweeps.push({ event: "SSL_SWEEP", direction: "BULLISH", time: b.timestamp, level: round2(pL.price), extreme: round2(lo), idx: i });
+        const refLvl = round2(pL.price);
+        const liq = matchAnalyticsLiq("BULLISH", refLvl);
+        const lc = analyticsLifecycleSweeps.find((s) => s.breach_time === b.timestamp && s.direction === "BULLISH");
+        const swpId = lc?.sweep_id || `SWP_SSL_${b.timestamp}_${Math.round(refLvl * 100)}`;
+        seenAnalyticsSweepIds.add(swpId);
+        sweeps.push({
+          sweep_id: swpId,
+          liquidity_id: liq?.level_id ?? lc?.liquidity_id ?? `SSL_SWING_${pL.time}`,
+          event: "SSL_SWEEP",
+          direction: "BULLISH",
+          time: b.timestamp,
+          breach_time: b.timestamp,
+          level: refLvl,
+          reference_level: refLvl,
+          reference_price: refLvl,
+          extreme: round2(lo),
+          touches: liq ? Math.max(1, liq.touches) : 1,
+          lifecycle_state: lc?.lifecycle_state ?? "RECLAIM_OR_REJECTION",
+          source_candles: [pL.time, b.timestamp],
+          idx: i,
+          evidence_class: "DERIVED",
+          detail: lc?.detail ?? `SSL breach below ${refLvl} & reclaim`,
+        });
       }
       if (pH && hi > pH.price && b.close < pH.price) {
-        sweeps.push({ event: "BSL_SWEEP", direction: "BEARISH", time: b.timestamp, level: round2(pH.price), extreme: round2(hi), idx: i });
+        const refLvl = round2(pH.price);
+        const liq = matchAnalyticsLiq("BEARISH", refLvl);
+        const lc = analyticsLifecycleSweeps.find((s) => s.breach_time === b.timestamp && s.direction === "BEARISH");
+        const swpId = lc?.sweep_id || `SWP_BSL_${b.timestamp}_${Math.round(refLvl * 100)}`;
+        seenAnalyticsSweepIds.add(swpId);
+        sweeps.push({
+          sweep_id: swpId,
+          liquidity_id: liq?.level_id ?? lc?.liquidity_id ?? `BSL_SWING_${pH.time}`,
+          event: "BSL_SWEEP",
+          direction: "BEARISH",
+          time: b.timestamp,
+          breach_time: b.timestamp,
+          level: refLvl,
+          reference_level: refLvl,
+          reference_price: refLvl,
+          extreme: round2(hi),
+          touches: liq ? Math.max(1, liq.touches) : 1,
+          lifecycle_state: lc?.lifecycle_state ?? "RECLAIM_OR_REJECTION",
+          source_candles: [pH.time, b.timestamp],
+          idx: i,
+          evidence_class: "DERIVED",
+          detail: lc?.detail ?? `BSL breach above ${refLvl} & rejection`,
+        });
       }
     }
+    for (const lc of analyticsLifecycleSweeps) {
+      if (seenAnalyticsSweepIds.has(lc.sweep_id)) continue;
+      sweeps.push({ ...lc });
+    }
+    sweeps.sort((a, b) => Date.parse(String(a.time || "")) - Date.parse(String(b.time || "")));
+
     const structRes = evaluateStructureWithProtectedSwings(bars, lb);
     const breaks: Array<Record<string, unknown>> = structRes.breaks.map((b) => ({ ...b }));
 
@@ -3589,6 +3874,7 @@ class MemoryStore {
       origin_time: z.origin_time,
       status: z.lifecycle_state,
       lifecycle_state: z.lifecycle_state,
+      zone_freshness: z.zone_freshness,
       touches: z.touches,
       first_tested_time: z.first_tested_time,
       invalidated_time: z.invalidated_time,
@@ -3596,6 +3882,9 @@ class MemoryStore {
       source_candle_ids: z.source_candle_ids,
       evidence_class: z.evidence_class,
     }));
+    const analyticsOverlappingZones = detectOverlappingOpposingZones(
+      zones as Array<{ zone_id: string; zone_type: string; lower: number; upper: number; lifecycle_state?: string }>
+    );
 
     // Dealing range & Premium/Discount
     const rangeBars = bars.slice(-60);
@@ -4138,6 +4427,22 @@ class MemoryStore {
 
     const oiPcr = totalCeOi != null && totalPeOi != null && totalCeOi > 0 ? round2(totalPeOi / totalCeOi) : null;
     const volPcr = totalCeVol != null && totalPeVol != null && totalCeVol > 0 ? round2(totalPeVol / totalCeVol) : null;
+    let maxPainStrike: number | null = null;
+    const oiRows = optionChain.filter((r) => (r.ce_oi ?? 0) > 0 || (r.pe_oi ?? 0) > 0);
+    if (oiRows.length >= 2) {
+      let minPainVal = Number.POSITIVE_INFINITY;
+      for (const cand of oiRows) {
+        let totalPayoff = 0;
+        for (const r of oiRows) {
+          if (cand.strike > r.strike && r.ce_oi) totalPayoff += (cand.strike - r.strike) * r.ce_oi;
+          if (cand.strike < r.strike && r.pe_oi) totalPayoff += (r.strike - cand.strike) * r.pe_oi;
+        }
+        if (totalPayoff < minPainVal) {
+          minPainVal = totalPayoff;
+          maxPainStrike = cand.strike;
+        }
+      }
+    }
 
     // Volatility, Expansion/Compression & Realized Volatility & Expected Move
     const barRanges = bars.slice(-20).map((b) => (b.high ?? b.close) - (b.low ?? b.close));
@@ -4875,9 +5180,11 @@ class MemoryStore {
         latest_protected_low: structRes.latest_protected_low,
         sweeps: sweeps.slice(-12),
         breaks: breaks.slice(-12),
+        liquidity_levels: analyticsLiquidity.slice(-24),
         zones: zones.slice(-16),
         fvg_zones: separatedAnalyticsZones.fvg_zones.slice(-10),
         ob_zones: separatedAnalyticsZones.ob_zones.slice(-10),
+        overlapping_opposing_zones: analyticsOverlappingZones,
         deal_high: round2(dealHigh),
         deal_low: round2(dealLow),
         equilibrium: round2((dealHigh + dealLow) / 2),
@@ -4945,6 +5252,7 @@ class MemoryStore {
         total_pe_vol: totalPeVol,
         oi_pcr: oiPcr,
         vol_pcr: volPcr,
+        max_pain_strike: maxPainStrike,
         max_ce_oi_strike: maxCeStrikeVal,
         max_pe_oi_strike: maxPeStrikeVal,
         rho_status: "UNKNOWN — not supplied by Angel One Greeks API",
@@ -5097,6 +5405,15 @@ class MemoryStore {
         indiaVix: vixVal,
         oiRegime: primaryAsset === "FUTURES" ? oiRegime : null,
       }),
+      snapshot_meta: {
+        snapshot_version: `${CODE_VERSION}@${cfg.version}#v${this.dataMutationVersion}`,
+        snapshot_generated_at: new Date().toISOString(),
+        underlying,
+        timeframe: tf,
+        last_bar_time: bars.length ? bars[bars.length - 1].timestamp : null,
+        engine_version: CODE_VERSION,
+        config_version: cfg.version,
+      },
     };
   }
 
@@ -5183,9 +5500,59 @@ class MemoryStore {
     return round2(slip * 2 + feePts);
   }
 
+  private computeSignalInrAccounting(
+    sig: SignalRecord,
+    grossPoints: number,
+    estCostPoints: number
+  ): {
+    lot_size: number | null;
+    quantity: number | null;
+    gross_pnl_inr: number | null;
+    estimated_cost_inr: number | null;
+    net_pnl_inr: number | null;
+  } {
+    const meta =
+      this.instrumentMap[sig.instrument] ||
+      Object.values(this.instrumentMap).find((m) => m.instrument === sig.instrument);
+    const assetClass = this.inferSignalAssetClass(sig);
+    const resolvedLot =
+      sig.lot_size != null && sig.lot_size > 0
+        ? sig.lot_size
+        : meta?.lot_size && meta.lot_size > 0
+        ? meta.lot_size
+        : assetClass === "EQUITY"
+        ? 1
+        : null;
+    const resolvedQty =
+      sig.quantity != null && sig.quantity > 0
+        ? sig.quantity
+        : resolvedLot != null && resolvedLot > 0
+        ? resolvedLot
+        : null;
+    if (resolvedQty == null || resolvedQty <= 0) {
+      return {
+        lot_size: resolvedLot,
+        quantity: resolvedQty,
+        gross_pnl_inr: null,
+        estimated_cost_inr: null,
+        net_pnl_inr: null,
+      };
+    }
+    const netPoints = round2(grossPoints - estCostPoints);
+    return {
+      lot_size: resolvedLot,
+      quantity: resolvedQty,
+      gross_pnl_inr: round2(grossPoints * resolvedQty),
+      estimated_cost_inr: round2(estCostPoints * resolvedQty),
+      net_pnl_inr: round2(netPoints * resolvedQty),
+    };
+  }
+
   expireActiveSignal(signalId: string, reason = "SESSION_OR_TIME_EXPIRY"): SignalRecord | null {
     const sig = (this.activeSignals as unknown as SignalRecord[]).find((s) => s.signal_id === signalId);
     if (!sig || this.isSignalClosed(sig)) return null;
+    const processed = Array.isArray(sig.processed_lifecycle_events) ? sig.processed_lifecycle_events : [];
+    if (processed.includes("EXPIRED")) return { ...sig };
     const nowIso = new Date().toISOString();
     const latestQ = this.liveLatest.find((q) => q.instrument === sig.instrument);
     const exitPrice =
@@ -5196,16 +5563,32 @@ class MemoryStore {
     const grossPnl = round2(isBull ? exitPrice - sig.entry : sig.entry - exitPrice);
     const estCost = this.estimateSignalCostPoints(sig);
     const netPnl = round2(grossPnl - estCost);
+    const inr = this.computeSignalInrAccounting(sig, grossPnl, estCost);
+    sig.research_reference_price = sig.research_reference_price ?? sig.entry;
+    sig.simulated_fill_price = sig.simulated_fill_price ?? sig.entry;
     sig.initial_stop_loss = sig.initial_stop_loss ?? sig.stop_loss;
     sig.stop_transitions = Array.isArray(sig.stop_transitions) ? sig.stop_transitions : [];
+    sig.processed_lifecycle_events = [...processed, "EXPIRED"];
     sig.state = "EXPIRED";
     sig.outcome = "EXPIRED";
     sig.exit_classification = "EXPIRED";
+    sig.exit_reason = reason;
     sig.exit_price = exitPrice;
     sig.exit_time = nowIso;
+    sig.exit_quote_time =
+      (typeof latestQ?.receive_time === "string" && latestQ.receive_time) ||
+      (typeof latestQ?.timestamp === "string" && latestQ.timestamp) ||
+      nowIso;
+    sig.exit_quote_price = exitPrice;
+    sig.slippage_points = 0;
+    sig.lot_size = inr.lot_size;
+    sig.quantity = inr.quantity;
     sig.gross_pnl_points = grossPnl;
     sig.estimated_cost_points = estCost;
     sig.net_pnl_points = netPnl;
+    sig.gross_pnl_inr = inr.gross_pnl_inr;
+    sig.estimated_cost_inr = inr.estimated_cost_inr;
+    sig.net_pnl_inr = inr.net_pnl_inr;
     sig.pnl_points = grossPnl;
     sig.unrealized_pnl_points = 0;
     sig.rationale = `${sig.rationale ? sig.rationale + " " : ""}[EXPIRED: ${reason}]`;
@@ -5229,6 +5612,11 @@ class MemoryStore {
       if (!Array.isArray(sig.stop_transitions)) {
         sig.stop_transitions = [];
       }
+      if (!Array.isArray(sig.processed_lifecycle_events)) {
+        sig.processed_lifecycle_events = [];
+      }
+      sig.research_reference_price = sig.research_reference_price ?? sig.entry;
+      sig.simulated_fill_price = sig.simulated_fill_price ?? sig.entry;
 
       const targets = Array.isArray(sig.targets) ? sig.targets : [];
       const t1 = targets[0] ?? null;
@@ -5236,6 +5624,7 @@ class MemoryStore {
       const t3 = targets[2] ?? null;
       const isBull = sig.direction === "BULLISH";
       const nowIso = new Date().toISOString();
+      const quoteTime = String(latestQ?.receive_time || latestQ?.timestamp || nowIso);
       const estCost = this.estimateSignalCostPoints(sig);
       const simulatedExit = round2(price);
       const grossAtTick = round2(isBull ? simulatedExit - sig.entry : sig.entry - simulatedExit);
@@ -5250,16 +5639,32 @@ class MemoryStore {
         state: SignalRecord["state"],
         outcome: SignalRecord["outcome"],
         exitClass: NonNullable<SignalRecord["exit_classification"]>,
-        eventName: string
+        eventName: string,
+        exitReason: string,
+        expectedStop: number | null = null,
+        slippagePts = 0
       ) => {
+        if (sig.processed_lifecycle_events!.includes(eventName)) return;
+        sig.processed_lifecycle_events!.push(eventName);
+        const inr = this.computeSignalInrAccounting(sig, grossAtTick, estCost);
         sig.state = state;
         sig.outcome = outcome;
         sig.exit_classification = exitClass;
+        sig.exit_reason = exitReason;
+        sig.expected_stop_price = expectedStop;
         sig.exit_price = simulatedExit;
         sig.exit_time = nowIso;
+        sig.exit_quote_time = quoteTime;
+        sig.exit_quote_price = simulatedExit;
+        sig.slippage_points = round2(slippagePts);
+        sig.lot_size = inr.lot_size;
+        sig.quantity = inr.quantity;
         sig.gross_pnl_points = grossAtTick;
         sig.estimated_cost_points = estCost;
         sig.net_pnl_points = netAtTick;
+        sig.gross_pnl_inr = inr.gross_pnl_inr;
+        sig.estimated_cost_inr = inr.estimated_cost_inr;
+        sig.net_pnl_inr = inr.net_pnl_inr;
         sig.pnl_points = grossAtTick;
         sig.unrealized_pnl_points = 0;
         nextEvent = eventName;
@@ -5281,28 +5686,41 @@ class MemoryStore {
       if (isBull) {
         if (price <= sig.stop_loss) {
           const trailed = sig.state === "TARGET_1_HIT" || sig.state === "TARGET_2_HIT";
-          const overshoot = sig.stop_loss - price;
+          const expectedStop = round2(sig.stop_loss);
+          const overshoot = round2(Math.max(0, sig.stop_loss - price));
           const isGap = detectGapStop(trailed, overshoot);
+          const exitReason = isGap
+            ? "GAP_EXIT"
+            : overshoot > 0
+            ? "SL_SLIPPAGE_EXIT"
+            : trailed
+            ? "TRAILING_STOP_EXIT"
+            : "INITIAL_SL_EXIT";
           if (isGap) {
-            applyClose("GAP_EXIT", "GAP_EXIT", "GAP_EXIT", "GAP_EXIT");
+            applyClose("GAP_EXIT", "GAP_EXIT", "GAP_EXIT", "GAP_EXIT", exitReason, expectedStop, overshoot);
           } else if (trailed) {
-            if (grossAtTick > 0 && netAtTick > 0) {
-              applyClose("TRAILED_STOP_HIT", "TARGET_HIT", "TRAILED_STOP_HIT", "SL_TRAILED_PROFIT");
-            } else {
-              applyClose("TRAILED_STOP_HIT", "TRAILED_STOP_HIT", "TRAILED_STOP_HIT", "TRAILED_STOP_HIT");
-            }
+            applyClose("TRAILED_STOP_HIT", "TRAILED_STOP_HIT", "TRAILED_STOP_HIT", "TRAILED_STOP_HIT", exitReason, expectedStop, overshoot);
           } else {
-            applyClose("INITIAL_SL_HIT", "INITIAL_SL_HIT", "INITIAL_SL_HIT", "INITIAL_SL_HIT");
+            applyClose("INITIAL_SL_HIT", "INITIAL_SL_HIT", "INITIAL_SL_HIT", "INITIAL_SL_HIT", exitReason, expectedStop, overshoot);
           }
-        } else if (t3 && price >= t3) {
-          applyClose("TARGET_3_HIT", "TARGET_HIT", "TARGET_HIT", "TARGET_3_HIT");
-        } else if (t2 && price >= t2 && (sig.state === "ACTIVE" || sig.state === "TARGET_1_HIT")) {
+        } else if (t3 && price >= t3 && !sig.processed_lifecycle_events.includes("TARGET_3_HIT")) {
+          applyClose("TARGET_3_HIT", "TARGET_HIT", "TARGET_HIT", "TARGET_3_HIT", "TARGET_3_FILL", null, 0);
+        } else if (
+          t2 &&
+          price >= t2 &&
+          (sig.state === "ACTIVE" || sig.state === "TARGET_1_HIT") &&
+          !sig.processed_lifecycle_events.includes("TARGET_2_HIT")
+        ) {
           const prevSl = sig.stop_loss;
           const nextSl = round2(t1 ?? sig.entry);
           sig.state = "TARGET_2_HIT";
           sig.outcome = "PENDING";
           sig.stop_loss = nextSl;
           sig.trailing_stop_active = true;
+          sig.processed_lifecycle_events.push("TARGET_2_HIT");
+          if (!sig.processed_lifecycle_events.includes("TARGET_1_HIT")) {
+            sig.processed_lifecycle_events.push("TARGET_1_HIT");
+          }
           sig.stop_transitions.push({
             timestamp: nowIso,
             from_sl: prevSl,
@@ -5314,13 +5732,19 @@ class MemoryStore {
           sig.unrealized_pnl_points = netAtTick;
           sig.pnl_points = grossAtTick;
           nextEvent = "TARGET_2_HIT";
-        } else if (t1 && price >= t1 && sig.state === "ACTIVE") {
+        } else if (
+          t1 &&
+          price >= t1 &&
+          sig.state === "ACTIVE" &&
+          !sig.processed_lifecycle_events.includes("TARGET_1_HIT")
+        ) {
           const prevSl = sig.stop_loss;
           const nextSl = round2(sig.entry);
           sig.state = "TARGET_1_HIT";
           sig.outcome = "PENDING";
           sig.stop_loss = nextSl;
           sig.trailing_stop_active = true;
+          sig.processed_lifecycle_events.push("TARGET_1_HIT");
           sig.stop_transitions.push({
             timestamp: nowIso,
             from_sl: prevSl,
@@ -5339,28 +5763,41 @@ class MemoryStore {
       } else {
         if (price >= sig.stop_loss) {
           const trailed = sig.state === "TARGET_1_HIT" || sig.state === "TARGET_2_HIT";
-          const overshoot = price - sig.stop_loss;
+          const expectedStop = round2(sig.stop_loss);
+          const overshoot = round2(Math.max(0, price - sig.stop_loss));
           const isGap = detectGapStop(trailed, overshoot);
+          const exitReason = isGap
+            ? "GAP_EXIT"
+            : overshoot > 0
+            ? "SL_SLIPPAGE_EXIT"
+            : trailed
+            ? "TRAILING_STOP_EXIT"
+            : "INITIAL_SL_EXIT";
           if (isGap) {
-            applyClose("GAP_EXIT", "GAP_EXIT", "GAP_EXIT", "GAP_EXIT");
+            applyClose("GAP_EXIT", "GAP_EXIT", "GAP_EXIT", "GAP_EXIT", exitReason, expectedStop, overshoot);
           } else if (trailed) {
-            if (grossAtTick > 0 && netAtTick > 0) {
-              applyClose("TRAILED_STOP_HIT", "TARGET_HIT", "TRAILED_STOP_HIT", "SL_TRAILED_PROFIT");
-            } else {
-              applyClose("TRAILED_STOP_HIT", "TRAILED_STOP_HIT", "TRAILED_STOP_HIT", "TRAILED_STOP_HIT");
-            }
+            applyClose("TRAILED_STOP_HIT", "TRAILED_STOP_HIT", "TRAILED_STOP_HIT", "TRAILED_STOP_HIT", exitReason, expectedStop, overshoot);
           } else {
-            applyClose("INITIAL_SL_HIT", "INITIAL_SL_HIT", "INITIAL_SL_HIT", "INITIAL_SL_HIT");
+            applyClose("INITIAL_SL_HIT", "INITIAL_SL_HIT", "INITIAL_SL_HIT", "INITIAL_SL_HIT", exitReason, expectedStop, overshoot);
           }
-        } else if (t3 && price <= t3) {
-          applyClose("TARGET_3_HIT", "TARGET_HIT", "TARGET_HIT", "TARGET_3_HIT");
-        } else if (t2 && price <= t2 && (sig.state === "ACTIVE" || sig.state === "TARGET_1_HIT")) {
+        } else if (t3 && price <= t3 && !sig.processed_lifecycle_events.includes("TARGET_3_HIT")) {
+          applyClose("TARGET_3_HIT", "TARGET_HIT", "TARGET_HIT", "TARGET_3_HIT", "TARGET_3_FILL", null, 0);
+        } else if (
+          t2 &&
+          price <= t2 &&
+          (sig.state === "ACTIVE" || sig.state === "TARGET_1_HIT") &&
+          !sig.processed_lifecycle_events.includes("TARGET_2_HIT")
+        ) {
           const prevSl = sig.stop_loss;
           const nextSl = round2(t1 ?? sig.entry);
           sig.state = "TARGET_2_HIT";
           sig.outcome = "PENDING";
           sig.stop_loss = nextSl;
           sig.trailing_stop_active = true;
+          sig.processed_lifecycle_events.push("TARGET_2_HIT");
+          if (!sig.processed_lifecycle_events.includes("TARGET_1_HIT")) {
+            sig.processed_lifecycle_events.push("TARGET_1_HIT");
+          }
           sig.stop_transitions.push({
             timestamp: nowIso,
             from_sl: prevSl,
@@ -5372,13 +5809,19 @@ class MemoryStore {
           sig.unrealized_pnl_points = netAtTick;
           sig.pnl_points = grossAtTick;
           nextEvent = "TARGET_2_HIT";
-        } else if (t1 && price <= t1 && sig.state === "ACTIVE") {
+        } else if (
+          t1 &&
+          price <= t1 &&
+          sig.state === "ACTIVE" &&
+          !sig.processed_lifecycle_events.includes("TARGET_1_HIT")
+        ) {
           const prevSl = sig.stop_loss;
           const nextSl = round2(sig.entry);
           sig.state = "TARGET_1_HIT";
           sig.outcome = "PENDING";
           sig.stop_loss = nextSl;
           sig.trailing_stop_active = true;
+          sig.processed_lifecycle_events.push("TARGET_1_HIT");
           sig.stop_transitions.push({
             timestamp: nowIso,
             from_sl: prevSl,
@@ -5398,7 +5841,14 @@ class MemoryStore {
 
       if (nextEvent) {
         db.saveActiveSignal(sig as unknown as Record<string, unknown>);
-        events.push({ signal: { ...sig, stop_transitions: [...(sig.stop_transitions || [])] }, event: nextEvent });
+        events.push({
+          signal: {
+            ...sig,
+            stop_transitions: [...(sig.stop_transitions || [])],
+            processed_lifecycle_events: [...(sig.processed_lifecycle_events || [])],
+          },
+          event: nextEvent,
+        });
       }
     }
     return events;
@@ -5449,11 +5899,13 @@ class MemoryStore {
     const slHits = initialSlHits + gapExits;
     const activeList = signals.filter((s) => !this.isSignalClosed(s));
     const closedList = signals.filter((s) => this.isSignalClosed(s));
+    const closedWins = closedList.filter(
+      (s) =>
+        (s.outcome === "TARGET_HIT" || s.outcome === "TRAILED_STOP_HIT") &&
+        (s.net_pnl_points ?? s.pnl_points ?? 0) > 0
+    ).length;
     const active = activeList.length;
     const closed = closedList.length;
-    const closedWins = closedList.filter(
-      (s) => s.outcome === "TARGET_HIT" && (s.net_pnl_points ?? s.pnl_points ?? 0) > 0
-    ).length;
     const winRatePct = closed > 0 ? round2((closedWins / closed) * 100) : null;
     const realizedGrossPoints = round2(
       closedList.reduce((acc, s) => {
@@ -6120,74 +6572,177 @@ class MemoryStore {
       marketRegimeOverride: analytics5m.market_regime,
     });
 
+    const legacyDirection = direction;
+    const legacyVerdictBeforeReconcile = verdict;
+    const legacyConfidenceScore = confidenceScore;
+    const legacyRationale = rationale;
+
     const adaptiveReport: AdaptiveDecisionReport = adaptiveDecision;
     const adaptivePrimary = adaptiveReport.primary_signal;
-    const adaptiveDir = adaptivePrimary?.direction ?? null;
+    const adaptivePrimaryEval = adaptiveReport.ranked_scenarios.find(
+      (s) => s.scenario_id === adaptivePrimary?.scenario_id
+    );
+    const adaptiveDir: "BULLISH" | "BEARISH" | null =
+      adaptivePrimary && (adaptivePrimary.direction === "BULLISH" || adaptivePrimary.direction === "BEARISH")
+        ? adaptivePrimary.direction
+        : null;
     const conflictNotes: string[] = [];
-    const legacyVerdictBeforeReconcile = verdict;
 
     let reconciliationState: NonNullable<CompiledDecision["decision_reconciliation"]>["reconciliation_state"] = "BOTH_WAIT";
     const pipelineExtraReasons: string[] = [];
 
+    // Canonical Adaptive Authority: only Adaptive Multi-Scenario Decision Engine governs primary verdict & direction.
+    const adaptiveIsActionable =
+      adaptiveReport.overall_status !== "BLOCKED" &&
+      adaptiveReport.overall_status !== "CONFLICTED" &&
+      adaptiveReport.overall_status !== "NO_VALID_SIGNAL" &&
+      adaptiveReport.overall_status !== "WATCH" &&
+      adaptivePrimary != null &&
+      adaptiveDir != null &&
+      (adaptivePrimary.status === "CONFIRMED_AS_RESEARCH" || adaptivePrimary.status === "CANDIDATE") &&
+      (adaptivePrimaryEval?.policy_result ? adaptivePrimaryEval.policy_result.passed : true);
+
+    let canonicalDirection: "BULLISH" | "BEARISH" | null = null;
+    let canonicalVerdict: CompiledDecision["verdict"] = "WAIT";
+    let canonicalVerdictLabel = "WAIT / NO CONFIRMED SCENARIO";
+
     if (adaptiveReport.overall_status === "BLOCKED") {
       reconciliationState = "ADAPTIVE_WAIT_OR_BLOCKED";
-      if (verdict === "BUY" || verdict === "SELL") {
-        conflictNotes.push(`Adaptive engine BLOCKED (${adaptiveReport.explanation}); legacy ${verdict} downgraded to WAIT.`);
-        verdict = "WAIT";
-        verdictLabel = "WAIT / DATA INTEGRITY BLOCKED";
-      }
+      canonicalVerdict = "WAIT";
+      canonicalVerdictLabel = "WAIT / DATA INTEGRITY BLOCKED";
       pipelineExtraReasons.push("ADAPTIVE_ENGINE_DATA_BLOCKED");
-    } else if (
-      direction !== null &&
-      adaptivePrimary &&
-      (adaptiveDir === "BULLISH" || adaptiveDir === "BEARISH") &&
-      adaptiveDir !== direction &&
-      (adaptivePrimary.status === "CONFIRMED_AS_RESEARCH" || adaptivePrimary.status === "CANDIDATE")
-    ) {
+      if (legacyVerdictBeforeReconcile === "BUY" || legacyVerdictBeforeReconcile === "SELL") {
+        conflictNotes.push(
+          `Adaptive engine BLOCKED (${adaptiveReport.explanation}); legacy ${legacyVerdictBeforeReconcile} isolated and suppressed.`
+        );
+      }
+    } else if (adaptiveReport.overall_status === "CONFLICTED") {
       reconciliationState = "CONFLICTING_DIRECTION";
-      const note = `Legacy 6-pillar ${direction} conflicts with Adaptive ${adaptivePrimary.scenario_id} (${adaptiveDir}, status=${adaptivePrimary.status}).`;
-      conflictNotes.push(note);
-      gateAdjustment = "CONFLICT_WARNING";
-      pipelineExtraReasons.push("DECISION_PIPELINE_DIRECTION_CONFLICT");
-    } else if (direction !== null && adaptiveDir === direction) {
-      reconciliationState = "ALIGNED";
-    } else if (
-      direction === null &&
-      adaptivePrimary &&
-      (adaptiveDir === "BULLISH" || adaptiveDir === "BEARISH") &&
-      (adaptivePrimary.status === "CONFIRMED_AS_RESEARCH" || adaptivePrimary.status === "CANDIDATE")
-    ) {
-      reconciliationState = "LEGACY_WAIT_ADAPTIVE_ACTIVE";
-      conflictNotes.push(
-        `Legacy 6-pillar at WAIT (${confirmedCount}/6 confirmed) while Adaptive ${adaptivePrimary.scenario_id} (${adaptivePrimary.scenario_name}, ${adaptiveDir}) is ${adaptivePrimary.status}.`
-      );
-    } else if (direction !== null && (!adaptivePrimary || adaptiveReport.overall_status === "NO_VALID_SIGNAL" || adaptiveReport.overall_status === "WATCH")) {
-      reconciliationState = "ADAPTIVE_WAIT_OR_BLOCKED";
-      conflictNotes.push(
-        `Legacy 6-pillar favors ${direction} while Adaptive overall_status=${adaptiveReport.overall_status}.`
-      );
+      canonicalVerdict = "WAIT";
+      canonicalVerdictLabel = "WAIT / CONFLICTING SCENARIOS";
+      pipelineExtraReasons.push("ADAPTIVE_COMPETING_SCENARIOS_CONFLICT");
+      conflictNotes.push(adaptiveReport.explanation);
+    } else if (adaptiveIsActionable && adaptiveDir) {
+      canonicalDirection = adaptiveDir;
+      canonicalVerdict = adaptiveDir === "BULLISH" ? "BUY" : "SELL";
+      canonicalVerdictLabel =
+        activeMode === "LIVE_FUTURES_CONFIRMED"
+          ? `${canonicalVerdict} ${underlying} (LIVE)`
+          : `${canonicalVerdict} BIAS (${underlying})`;
+      if (legacyDirection !== null && legacyDirection !== adaptiveDir) {
+        reconciliationState = "CONFLICTING_DIRECTION";
+        conflictNotes.push(
+          `Canonical Adaptive ${adaptivePrimary!.scenario_id} (${adaptiveDir}) overrides conflicting legacy 6-pillar (${legacyDirection}).`
+        );
+      } else if (legacyDirection === null) {
+        reconciliationState = "LEGACY_WAIT_ADAPTIVE_ACTIVE";
+        conflictNotes.push(
+          `Adaptive ${adaptivePrimary!.scenario_id} (${adaptivePrimary!.scenario_name}, ${adaptiveDir}) active while legacy 6-pillar was ${confirmedCount}/6.`
+        );
+      } else {
+        reconciliationState = "ALIGNED";
+      }
+    } else {
+      canonicalVerdict = "WAIT";
+      canonicalVerdictLabel =
+        adaptiveReport.overall_status === "WATCH"
+          ? "WAIT / WATCHING SCENARIO DEVELOP"
+          : "WAIT / NO CONFIRMED SCENARIO";
+      if (legacyVerdictBeforeReconcile === "BUY" || legacyVerdictBeforeReconcile === "SELL") {
+        reconciliationState = "ADAPTIVE_WAIT_OR_BLOCKED";
+        conflictNotes.push(
+          `Legacy 6-pillar (${legacyVerdictBeforeReconcile}) suppressed because canonical Adaptive overall_status=${adaptiveReport.overall_status}.`
+        );
+      }
     }
+
+    // Build canonical trade plan aligned strictly with canonicalDirection (never mix opposite legacy trade plan)
+    let canEntry: number | null = null;
+    let canStopLoss: number | null = null;
+    let canT1: number | null = null;
+    let canT2: number | null = null;
+    let canT3: number | null = null;
+    let canRiskPoints: number | null = null;
+    let canRewardRatio: number | null = null;
+
+    if (canonicalDirection === "BULLISH") {
+      canEntry = round2(lastPrice);
+      const recentIntradayLow = intradayWindow.length
+        ? Math.min(...intradayWindow.map((b) => b.low ?? b.close))
+        : (lastBar.low ?? lastPrice - atrBuffer * 2);
+      const candidateSl = round2(roundToTick(Math.min(recentIntradayLow, lastPrice - atrBuffer) - atrBuffer * 0.35));
+      const rawRisk = round2(canEntry - candidateSl);
+      canRiskPoints = round2(
+        Math.min(maxIntradayRisk, Math.max(minIntradayRisk, Number.isFinite(rawRisk) && rawRisk > 0 ? rawRisk : minIntradayRisk))
+      );
+      canStopLoss = round2(roundToTick(canEntry - canRiskPoints));
+      if (canRiskPoints > 0) {
+        canT1 = round2(roundToTick(canEntry + canRiskPoints * 1.5));
+        canT2 = round2(roundToTick(canEntry + canRiskPoints * 2.0));
+        canT3 = round2(roundToTick(canEntry + canRiskPoints * 2.5));
+        canRewardRatio = round2((canT1 - canEntry) / canRiskPoints);
+      }
+    } else if (canonicalDirection === "BEARISH") {
+      canEntry = round2(lastPrice);
+      const recentIntradayHigh = intradayWindow.length
+        ? Math.max(...intradayWindow.map((b) => b.high ?? b.close))
+        : (lastBar.high ?? lastPrice + atrBuffer * 2);
+      const candidateSl = round2(roundToTick(Math.max(recentIntradayHigh, lastPrice + atrBuffer) + atrBuffer * 0.35));
+      const rawRisk = round2(candidateSl - canEntry);
+      canRiskPoints = round2(
+        Math.min(maxIntradayRisk, Math.max(minIntradayRisk, Number.isFinite(rawRisk) && rawRisk > 0 ? rawRisk : minIntradayRisk))
+      );
+      canStopLoss = round2(roundToTick(canEntry + canRiskPoints));
+      if (canRiskPoints > 0) {
+        canT1 = round2(roundToTick(canEntry - canRiskPoints * 1.5));
+        canT2 = round2(roundToTick(canEntry - canRiskPoints * 2.0));
+        canT3 = round2(roundToTick(canEntry - canRiskPoints * 2.5));
+        canRewardRatio = round2((canEntry - canT1) / canRiskPoints);
+      }
+    }
+
+    const canSizing =
+      canEntry && canStopLoss
+        ? calculateRiskSizing({
+            settings: this.riskSettings,
+            assetClass: "FUTURES",
+            entry: canEntry,
+            stopLoss: canStopLoss,
+            lotSize: futLotSize,
+            instrumentMetadataAvailable: Boolean(futMeta && futLotSize != null),
+          })
+        : calculateRiskSizing({
+            settings: this.riskSettings,
+            assetClass: "FUTURES",
+            entry: NaN,
+            stopLoss: NaN,
+            lotSize: futLotSize,
+            instrumentMetadataAvailable: Boolean(futMeta && futLotSize != null),
+          });
 
     const decisionReconciliation: NonNullable<CompiledDecision["decision_reconciliation"]> = {
       legacy_verdict: legacyVerdictBeforeReconcile,
-      legacy_direction: direction,
+      legacy_direction: legacyDirection,
       adaptive_status: adaptiveReport.overall_status,
       adaptive_primary_scenario: adaptivePrimary?.scenario_id ?? null,
-      adaptive_primary_direction: adaptiveDir,
+      adaptive_primary_direction: adaptivePrimary?.direction ?? null,
       adaptive_threshold_profile_id:
         adaptivePrimary?.threshold_profile_id || adaptiveReport.threshold_profile.profile_id,
       reconciliation_state: reconciliationState,
       aligned: reconciliationState === "ALIGNED" || reconciliationState === "BOTH_WAIT",
-      reconciled_verdict:
-        reconciliationState === "CONFLICTING_DIRECTION" || adaptiveReport.overall_status === "BLOCKED"
-          ? "WAIT"
-          : verdict,
+      reconciled_verdict: canonicalVerdict,
       conflict_notes: conflictNotes,
     };
 
-    const reconciledRationale = conflictNotes.length
-      ? `${rationale} [Reconciliation: ${conflictNotes.join(" ")}]`
-      : rationale;
+    const canonicalRationale =
+      adaptiveIsActionable && adaptivePrimary
+        ? `${underlying} ${adaptivePrimary.scenario_id} (${adaptivePrimary.scenario_name}, ${canonicalDirection}) [${adaptivePrimary.status}] under regime ${adaptiveReport.market_regime.primary_regime}: ${adaptivePrimary.explanation}${adaptivePrimaryEval?.policy_result ? ` Policy: ${adaptivePrimaryEval.policy_result.summary}.` : ""}`
+        : `${underlying} WAIT (${adaptiveReport.overall_status}): ${adaptiveReport.explanation}`;
+
+    const canonicalConfidence =
+      adaptiveIsActionable && adaptivePrimary
+        ? Math.min(100, Math.max(0, Math.round(adaptivePrimary.evidence_score)))
+        : Math.min(55, Math.max(0, Math.round(adaptivePrimary?.evidence_score ?? 0)));
 
     const futFreshness: PerInstrumentFreshnessState =
       activeMode === "LIVE_FUTURES_CONFIRMED"
@@ -6198,29 +6753,30 @@ class MemoryStore {
         ? "HISTORICAL_RESEARCH"
         : "UNAVAILABLE";
     const futEligibility = evaluateSignalEligibility({
-      hasSetup: verdict === "BUY" || verdict === "SELL",
-      direction,
-      entry,
-      stopLoss,
-      target1: t1,
+      hasSetup: canonicalVerdict === "BUY" || canonicalVerdict === "SELL",
+      direction: canonicalDirection,
+      entry: canEntry,
+      stopLoss: canStopLoss,
+      target1: canT1,
       freshness: futFreshness,
       marketOpenOrStreamConfirmed: activeMode === "LIVE_FUTURES_CONFIRMED",
       instrumentMetadataValid: Boolean(futMeta && futLotSize != null && futLotSize > 0),
-      sizing,
+      sizing: canSizing,
       extraReasons: pipelineExtraReasons,
     });
 
+    const compiledGeneratedAt = new Date().toISOString();
     const compiledOut: CompiledDecision = {
-      generated_at: new Date().toISOString(),
+      generated_at: compiledGeneratedAt,
       underlying,
-      verdict,
-      verdict_label: verdictLabel,
+      verdict: canonicalVerdict,
+      verdict_label: canonicalVerdictLabel,
       execution_mode: activeMode,
       instrument: activeInstrument,
       source_label: useHistory
         ? `Angel One Historical · ${underlying} Spot`
         : `Angel One Live · ${underlying} Futures`,
-      confidence_score: confidenceScore,
+      confidence_score: canonicalConfidence,
       confirmed_pillars: confirmedCount,
       total_pillars: 6,
       consensus,
@@ -6228,25 +6784,30 @@ class MemoryStore {
       entry_timeframe: "5m / 3m",
       multi_timeframe: mtfRows,
       trade_plan: {
-        direction,
-        entry,
-        stop_loss: stopLoss,
-        target_1: t1,
-        target_2: t2,
-        target_3: t3,
-        risk_points: riskPoints,
-        reward_ratio: rewardRatio,
+        direction: canonicalDirection,
+        entry: canEntry,
+        stop_loss: canStopLoss,
+        target_1: canT1,
+        target_2: canT2,
+        target_3: canT3,
+        risk_points: canRiskPoints,
+        reward_ratio: canRewardRatio,
         atr_buffer: atrBuffer,
         quantity_status:
-          entry && stopLoss
-            ? sizing.status === "SIZED"
-              ? `${sizing.lots} lot(s)`
-              : sizing.status
+          canEntry && canStopLoss
+            ? canSizing.status === "SIZED"
+              ? `${canSizing.lots} lot(s)`
+              : canSizing.status
             : "NO_ACTIVE_PLAN",
-        lots: entry && stopLoss ? sizing.lots : null,
-        gross_risk_amount: entry && stopLoss ? sizing.gross_risk_amount : null,
-        estimated_cost_amount: entry && stopLoss ? sizing.estimated_cost_amount : null,
-        estimated_net_risk_amount: entry && stopLoss ? sizing.estimated_net_risk_amount : null,
+        lots: canEntry && canStopLoss ? canSizing.lots : null,
+        lot_size: futLotSize ?? null,
+        quantity:
+          canEntry && canStopLoss && canSizing.lots != null && futLotSize != null
+            ? canSizing.lots * futLotSize
+            : null,
+        gross_risk_amount: canEntry && canStopLoss ? canSizing.gross_risk_amount : null,
+        estimated_cost_amount: canEntry && canStopLoss ? canSizing.estimated_cost_amount : null,
+        estimated_net_risk_amount: canEntry && canStopLoss ? canSizing.estimated_net_risk_amount : null,
       },
       pillars,
       scenario_context: {
@@ -6259,14 +6820,43 @@ class MemoryStore {
       },
       signal_eligibility: futEligibility.status,
       eligibility_reasons: futEligibility.reasons,
-      rationale: reconciledRationale,
+      rationale: canonicalRationale,
       telegram_eligible:
-        (verdict === "BUY" || verdict === "SELL") &&
-        decisionReconciliation.reconciled_verdict === verdict &&
+        (canonicalVerdict === "BUY" || canonicalVerdict === "SELL") &&
+        decisionReconciliation.reconciled_verdict === canonicalVerdict &&
         futEligibility.status === "PAPER_SIMULATION_ELIGIBLE" &&
         this.telegramConfigured(),
       adaptive_decision: adaptiveReport,
       decision_reconciliation: decisionReconciliation,
+      legacy_decision: {
+        verdict: legacyVerdictBeforeReconcile,
+        direction: legacyDirection,
+        confirmed_pillars: confirmedCount,
+        confidence_score: legacyConfidenceScore,
+        rationale: legacyRationale,
+      },
+      canonical_source: "ADAPTIVE_MULTI_SCENARIO_ENGINE",
+      active_scenario: adaptivePrimary
+        ? {
+            scenario_id: adaptivePrimary.scenario_id,
+            name: adaptivePrimary.scenario_name,
+            direction: adaptivePrimary.direction,
+            status: adaptivePrimary.status,
+            evidence_score: adaptivePrimary.evidence_score,
+            policy_summary: adaptivePrimaryEval?.policy_result?.summary ?? null,
+          }
+        : null,
+      snapshot_meta: {
+        snapshot_version: `${CODE_VERSION}@${cfg.version}#v${this.dataMutationVersion}`,
+        snapshot_generated_at: compiledGeneratedAt,
+        canonical_verdict: canonicalVerdict,
+        canonical_direction: canonicalDirection,
+        canonical_status: adaptiveReport.overall_status,
+        canonical_scenario_id: adaptivePrimary?.scenario_id ?? null,
+        last_bar_time: lastBar?.timestamp ?? null,
+        mode_tag: useHistory ? "HISTORICAL" : "LIVE",
+        freshness: futFreshness,
+      },
     };
     this.decisionCache.set(underlying, {
       key: decCacheKey,
@@ -6602,6 +7192,8 @@ class MemoryStore {
       risk_points: actualRisk,
       reward_ratio: 1.5,
       lots: sizing.lots,
+      lot_size: optLotSize ?? null,
+      quantity: sizing.lots != null && optLotSize != null ? sizing.lots * optLotSize : null,
       quantity_status: sizing.status === "SIZED" ? `${sizing.lots} lot(s)` : sizing.status,
       gross_risk_amount: sizing.gross_risk_amount,
       estimated_cost_amount: sizing.estimated_cost_amount,
@@ -6733,11 +7325,13 @@ class MemoryStore {
     );
 
     // E06 Sweep & E08 Zone 7-stage Lifecycles
-    const sweepLifecycles = evaluateSweepLifecycle(bars.slice(-140), 12, cfg.sweep_followup_bars);
+    const liquidityLevels = evaluateLiquidityLevels(bars.slice(-140), cfg.equal_level_tolerance, an.primary_asset);
+    const sweepLifecycles = evaluateSweepLifecycle(bars.slice(-140), 12, cfg.sweep_followup_bars, liquidityLevels);
     const zoneLifecycles = evaluateZoneLifecycles(bars.slice(-140), 60, {
       fvgMinGap: cfg.fvg_min_gap,
       obMinimumBody: cfg.ob_minimum_body,
     });
+    const overlappingOpposingZones = detectOverlappingOpposingZones(zoneLifecycles);
 
     // E21 4 Independent Research Families
     const lastSweep = an.structure.sweeps[an.structure.sweeps.length - 1] as Record<string, unknown> | undefined;
@@ -6822,10 +7416,9 @@ class MemoryStore {
       this.lastRegimeSnapshot[underlying] = curRegime;
     }
 
-    // Precompute Liquidity Levels, Depth Resiliency & No-Lookahead Audit
+    // Precompute Depth Resiliency & No-Lookahead Audit (liquidityLevels already built above)
     const spotBars = this.getBarsForTimeframe(underlying, "SPOT", tf);
     const futBars = this.getBarsForTimeframe(underlying, "FUTURES", tf);
-    const liquidityLevels = evaluateLiquidityLevels(bars.slice(-140), cfg.equal_level_tolerance, an.primary_asset);
     const depthResiliency = evaluateDepthResiliency(this.depthEvents.slice(-50));
     const dbTransitions = this.lifecycleTransitions.length
       ? this.lifecycleTransitions
@@ -7135,9 +7728,52 @@ class MemoryStore {
       validateProvisionalPattern(p, rawRelEvents.slice(-20), rawRelEvents)
     );
     const separatedZoneLifecycles = splitSeparatedZones(zoneLifecycles);
+    const unknownReasons: string[] = [
+      ...(an.cross_market.unknown_feeds || []),
+      ...(!hasGreeks ? ["OPTION_GREEKS"] : []),
+      ...(an.futures_flow.depth === null ? ["FUTURES_MODE3_DEPTH"] : []),
+      ...(an.options.iv_percentile == null ? ["IV_PERCENTILE_HISTORY"] : []),
+      ...(!extFeeds.event_calendar.available ? ["EVENT_CALENDAR"] : []),
+      ...(matched.calibrations.some((c) => c.probability_status === "UNKNOWN")
+        ? ["UNSPECIFIED_OR_SMALL_SAMPLE_SCENARIO_PROBS"]
+        : []),
+    ];
+    const evidenceSummary = {
+      observed:
+        (an.spot_ltp != null ? 1 : 0) +
+        (an.futures_ltp != null ? 1 : 0) +
+        (an.futures_flow.oi != null ? 1 : 0) +
+        (an.futures_flow.depth !== null ? 1 : 0) +
+        an.options.chain.length +
+        extFeeds.observed_count +
+        obsConstituents,
+      derived:
+        an.structure.swings.length +
+        an.structure.breaks.length +
+        an.structure.sweeps.length +
+        zoneLifecycles.length +
+        liquidityLevels.length +
+        (an.futures_flow.vwap != null ? 1 : 0) +
+        (an.volatility.atr != null ? 1 : 0),
+      proxy:
+        (an.futures_flow.trade_side_method === "PROXY" ? 1 : 0) +
+        (an.futures_flow.footprint_proxy.length > 0 ? 1 : 0) +
+        (an.futures_flow.volume_profile.total_volume > 0 ? 1 : 0),
+      hypothesis:
+        matched.competing_hypotheses.length +
+        fourFamilies.filter((f) => f.state !== "UNRESOLVED").length,
+      unknown: unknownReasons.length,
+      unknown_reasons: unknownReasons,
+    };
 
     const intelPayload = {
       generated_at: new Date().toISOString(),
+      snapshot_meta: dec.snapshot_meta || {
+        snapshot_version: `${CODE_VERSION}@${cfg.version}#v${this.dataMutationVersion}`,
+        snapshot_generated_at: new Date().toISOString(),
+        underlying,
+        timeframe: tf,
+      },
       underlying,
       timeframe: tf,
       scoped_contracts: an.scoped_contracts,
@@ -7187,6 +7823,7 @@ class MemoryStore {
       zone_lifecycles: zoneLifecycles.slice(-12),
       fvg_lifecycles: separatedZoneLifecycles.fvg_zones.slice(-8),
       ob_lifecycles: separatedZoneLifecycles.ob_zones.slice(-8),
+      overlapping_opposing_zones: overlappingOpposingZones,
       scenario_catalogue_count: SCENARIO_CATALOGUE.length,
       scenario_catalogue: SCENARIO_CATALOGUE,
       visual_reconciliations: evaluateVisualObservationReconciliations(matched.candidates, this.regimeTransitions.length),
@@ -7210,6 +7847,7 @@ class MemoryStore {
       audit_logs: db.loadAuditLogs(30),
       open_decisions: openDecisions,
       engine_contracts: ALL_ENGINE_CONTRACTS,
+      evidence_summary: evidenceSummary,
       evidence_taxonomy: {
         OBSERVED: "Direct source field (Spot LTP, Futures Price/OI, Mode 3 Depth, Angel Greeks, Observed External Feeds)",
         DERIVED: "Deterministic mathematical output (Swings, CHoCH, ATR, RV, Basis, Outcomes)",
@@ -7324,6 +7962,14 @@ class MemoryStore {
       timeframe: tf,
       config_version: cfg.version,
       config_hash: cfg.config_hash,
+      audit_status:
+        replay.bars_replayed === 0
+          ? "INCOMPLETE"
+          : replay.audit_status === "PASS" && audit.passed
+          ? "PASS"
+          : "FAILED",
+      bars_replayed: replay.bars_replayed,
+      data_range: replay.data_range,
       replay,
       version_comparison: versionComparison,
       no_lookahead_audit: audit,
@@ -7954,109 +8600,165 @@ class MemoryStore {
       const riskPts = round2(roundToTick(Math.min(maxEqRisk, Math.max(minEqRisk, rawRisk))));
 
       if (bullConfirm && !bearConfirm) {
-        signalVerdict = "BUY";
-        qualifyingEvidence.push(...bullEvidenceItems);
-        const primaryEv = bullEvidenceItems[0];
-        const evTs = primaryEv?.time || lastBar5.timestamp;
-        const sl = round2(roundToTick(lastPrice - riskPts));
-        const t1 = round2(roundToTick(lastPrice + riskPts * 1.5));
-        const sizing = calculateRiskSizing({
-          settings: this.riskSettings,
-          assetClass: "EQUITY",
-          entry: lastPrice,
-          stopLoss: sl,
-          lotSize: 1,
-          instrumentMetadataAvailable: true,
-        });
-        const eqMetaKnown = Boolean(
-          this.instrumentMap[cfg.instrument] ||
-            Object.values(this.instrumentMap).find((m) => m.instrument === cfg.instrument) ||
-            liveQ
+        const alignedBullSc = sc.candidates.find(
+          (c) =>
+            (c.direction === "BULLISH" || c.direction === "NEUTRAL") &&
+            (c.lifecycle_state === "CONFIRMED-AS-RESEARCH" || c.lifecycle_state === "CANDIDATE")
         );
-        const elig = evaluateSignalEligibility({
-          hasSetup: true,
-          direction: "BULLISH",
-          entry: lastPrice,
-          stopLoss: sl,
-          target1: t1,
-          freshness: quoteFreshness,
-          marketOpenOrStreamConfirmed: this.streamStatus.state === "CONNECTED" && quoteFreshness === "LIVE_FRESH",
-          instrumentMetadataValid: eqMetaKnown,
-          sizing,
-        });
-        signalEligibility = elig.status;
-        eligibilityReasons = elig.reasons;
-        const evLabel = bullEvidenceItems.map((e) => `${e.type.replace(/_/g, " ")} [${e.timeframe} @ ${e.time}]`).join(" + ");
-        signalPlan = {
-          direction: "BULLISH",
-          entry: lastPrice,
-          stop_loss: sl,
-          target_1: t1,
-          target_2: round2(roundToTick(lastPrice + riskPts * 2.0)),
-          target_3: round2(roundToTick(lastPrice + riskPts * 2.5)),
-          risk_points: riskPts,
-          reward_ratio: 1.5,
-          shares: sizing.quantity ?? 0,
-          quantity_status: sizing.status,
-          gross_risk_amount: sizing.gross_risk_amount,
-          estimated_cost_amount: sizing.estimated_cost_amount,
-          estimated_net_risk_amount: sizing.estimated_net_risk_amount,
-          evidence_timestamp: evTs,
-          evidence_timeframe: "5m",
-          rationale: `${cfg.instrument} Cash Bullish (${evLabel}, Day ${dayChangePct != null ? `${dayChangePct >= 0 ? "+" : ""}${dayChangePct}%` : "--"}).`,
-        };
+        const opposingBearSc = sc.candidates.find(
+          (c) =>
+            c.direction === "BEARISH" &&
+            c.lifecycle_state === "CONFIRMED-AS-RESEARCH" &&
+            !alignedBullSc
+        );
+        if (opposingBearSc) {
+          contradictoryEvidence.push({
+            type: opposingBearSc.scenario_id,
+            direction: "BEARISH",
+            timeframe: "5m",
+            time: lastBar5.timestamp,
+            reason: `Opposing ${opposingBearSc.scenario_id} (${opposingBearSc.name}) active against BUY setup`,
+          });
+          signalVerdict = "WATCH";
+          signalEligibility = "NOT_ELIGIBLE";
+          eligibilityReasons = ["OPPOSING_SCENARIO_CONFLICT"];
+        } else {
+          if (alignedBullSc) {
+            activeScenario = `${alignedBullSc.scenario_id} · ${alignedBullSc.name}`;
+            scenarioState = alignedBullSc.lifecycle_state;
+          }
+          signalVerdict = "BUY";
+          qualifyingEvidence.push(...bullEvidenceItems);
+          const primaryEv = bullEvidenceItems[0];
+          const evTs = primaryEv?.time || lastBar5.timestamp;
+          const sl = round2(roundToTick(lastPrice - riskPts));
+          const t1 = round2(roundToTick(lastPrice + riskPts * 1.5));
+          const sizing = calculateRiskSizing({
+            settings: this.riskSettings,
+            assetClass: "EQUITY",
+            entry: lastPrice,
+            stopLoss: sl,
+            lotSize: 1,
+            instrumentMetadataAvailable: true,
+          });
+          const eqMetaKnown = Boolean(
+            this.instrumentMap[cfg.instrument] ||
+              Object.values(this.instrumentMap).find((m) => m.instrument === cfg.instrument) ||
+              liveQ
+          );
+          const elig = evaluateSignalEligibility({
+            hasSetup: true,
+            direction: "BULLISH",
+            entry: lastPrice,
+            stopLoss: sl,
+            target1: t1,
+            freshness: quoteFreshness,
+            marketOpenOrStreamConfirmed: this.streamStatus.state === "CONNECTED" && quoteFreshness === "LIVE_FRESH",
+            instrumentMetadataValid: eqMetaKnown,
+            sizing,
+          });
+          signalEligibility = elig.status;
+          eligibilityReasons = elig.reasons;
+          const evLabel = bullEvidenceItems.map((e) => `${e.type.replace(/_/g, " ")} [${e.timeframe} @ ${e.time}]`).join(" + ");
+          signalPlan = {
+            direction: "BULLISH",
+            entry: lastPrice,
+            stop_loss: sl,
+            target_1: t1,
+            target_2: round2(roundToTick(lastPrice + riskPts * 2.0)),
+            target_3: round2(roundToTick(lastPrice + riskPts * 2.5)),
+            risk_points: riskPts,
+            reward_ratio: 1.5,
+            shares: sizing.quantity ?? 0,
+            quantity_status: sizing.status,
+            gross_risk_amount: sizing.gross_risk_amount,
+            estimated_cost_amount: sizing.estimated_cost_amount,
+            estimated_net_risk_amount: sizing.estimated_net_risk_amount,
+            evidence_timestamp: evTs,
+            evidence_timeframe: "5m",
+            rationale: `${cfg.instrument} Cash Bullish (${evLabel}${activeScenario ? ` · ${activeScenario}` : ""}, Day ${dayChangePct != null ? `${dayChangePct >= 0 ? "+" : ""}${dayChangePct}%` : "--"}).`,
+          };
+        }
       } else if (bearConfirm && !bullConfirm) {
-        signalVerdict = "SELL";
-        qualifyingEvidence.push(...bearEvidenceItems);
-        const primaryEv = bearEvidenceItems[0];
-        const evTs = primaryEv?.time || lastBar5.timestamp;
-        const sl = round2(roundToTick(lastPrice + riskPts));
-        const t1 = round2(roundToTick(lastPrice - riskPts * 1.5));
-        const sizing = calculateRiskSizing({
-          settings: this.riskSettings,
-          assetClass: "EQUITY",
-          entry: lastPrice,
-          stopLoss: sl,
-          lotSize: 1,
-          instrumentMetadataAvailable: true,
-        });
-        const eqMetaKnown = Boolean(
-          this.instrumentMap[cfg.instrument] ||
-            Object.values(this.instrumentMap).find((m) => m.instrument === cfg.instrument) ||
-            liveQ
+        const alignedBearSc = sc.candidates.find(
+          (c) =>
+            (c.direction === "BEARISH" || c.direction === "NEUTRAL") &&
+            (c.lifecycle_state === "CONFIRMED-AS-RESEARCH" || c.lifecycle_state === "CANDIDATE")
         );
-        const elig = evaluateSignalEligibility({
-          hasSetup: true,
-          direction: "BEARISH",
-          entry: lastPrice,
-          stopLoss: sl,
-          target1: t1,
-          freshness: quoteFreshness,
-          marketOpenOrStreamConfirmed: this.streamStatus.state === "CONNECTED" && quoteFreshness === "LIVE_FRESH",
-          instrumentMetadataValid: eqMetaKnown,
-          sizing,
-        });
-        signalEligibility = elig.status;
-        eligibilityReasons = elig.reasons;
-        const evLabel = bearEvidenceItems.map((e) => `${e.type.replace(/_/g, " ")} [${e.timeframe} @ ${e.time}]`).join(" + ");
-        signalPlan = {
-          direction: "BEARISH",
-          entry: lastPrice,
-          stop_loss: sl,
-          target_1: t1,
-          target_2: round2(roundToTick(lastPrice - riskPts * 2.0)),
-          target_3: round2(roundToTick(lastPrice - riskPts * 2.5)),
-          risk_points: riskPts,
-          reward_ratio: 1.5,
-          shares: sizing.quantity ?? 0,
-          quantity_status: sizing.status,
-          gross_risk_amount: sizing.gross_risk_amount,
-          estimated_cost_amount: sizing.estimated_cost_amount,
-          estimated_net_risk_amount: sizing.estimated_net_risk_amount,
-          evidence_timestamp: evTs,
-          evidence_timeframe: "5m",
-          rationale: `${cfg.instrument} Cash Bearish (${evLabel}, Day ${dayChangePct != null ? `${dayChangePct >= 0 ? "+" : ""}${dayChangePct}%` : "--"}).`,
-        };
+        const opposingBullSc = sc.candidates.find(
+          (c) =>
+            c.direction === "BULLISH" &&
+            c.lifecycle_state === "CONFIRMED-AS-RESEARCH" &&
+            !alignedBearSc
+        );
+        if (opposingBullSc) {
+          contradictoryEvidence.push({
+            type: opposingBullSc.scenario_id,
+            direction: "BULLISH",
+            timeframe: "5m",
+            time: lastBar5.timestamp,
+            reason: `Opposing ${opposingBullSc.scenario_id} (${opposingBullSc.name}) active against SELL setup`,
+          });
+          signalVerdict = "WATCH";
+          signalEligibility = "NOT_ELIGIBLE";
+          eligibilityReasons = ["OPPOSING_SCENARIO_CONFLICT"];
+        } else {
+          if (alignedBearSc) {
+            activeScenario = `${alignedBearSc.scenario_id} · ${alignedBearSc.name}`;
+            scenarioState = alignedBearSc.lifecycle_state;
+          }
+          signalVerdict = "SELL";
+          qualifyingEvidence.push(...bearEvidenceItems);
+          const primaryEv = bearEvidenceItems[0];
+          const evTs = primaryEv?.time || lastBar5.timestamp;
+          const sl = round2(roundToTick(lastPrice + riskPts));
+          const t1 = round2(roundToTick(lastPrice - riskPts * 1.5));
+          const sizing = calculateRiskSizing({
+            settings: this.riskSettings,
+            assetClass: "EQUITY",
+            entry: lastPrice,
+            stopLoss: sl,
+            lotSize: 1,
+            instrumentMetadataAvailable: true,
+          });
+          const eqMetaKnown = Boolean(
+            this.instrumentMap[cfg.instrument] ||
+              Object.values(this.instrumentMap).find((m) => m.instrument === cfg.instrument) ||
+              liveQ
+          );
+          const elig = evaluateSignalEligibility({
+            hasSetup: true,
+            direction: "BEARISH",
+            entry: lastPrice,
+            stopLoss: sl,
+            target1: t1,
+            freshness: quoteFreshness,
+            marketOpenOrStreamConfirmed: this.streamStatus.state === "CONNECTED" && quoteFreshness === "LIVE_FRESH",
+            instrumentMetadataValid: eqMetaKnown,
+            sizing,
+          });
+          signalEligibility = elig.status;
+          eligibilityReasons = elig.reasons;
+          const evLabel = bearEvidenceItems.map((e) => `${e.type.replace(/_/g, " ")} [${e.timeframe} @ ${e.time}]`).join(" + ");
+          signalPlan = {
+            direction: "BEARISH",
+            entry: lastPrice,
+            stop_loss: sl,
+            target_1: t1,
+            target_2: round2(roundToTick(lastPrice - riskPts * 2.0)),
+            target_3: round2(roundToTick(lastPrice - riskPts * 2.5)),
+            risk_points: riskPts,
+            reward_ratio: 1.5,
+            shares: sizing.quantity ?? 0,
+            quantity_status: sizing.status,
+            gross_risk_amount: sizing.gross_risk_amount,
+            estimated_cost_amount: sizing.estimated_cost_amount,
+            estimated_net_risk_amount: sizing.estimated_net_risk_amount,
+            evidence_timestamp: evTs,
+            evidence_timeframe: "5m",
+            rationale: `${cfg.instrument} Cash Bearish (${evLabel}${activeScenario ? ` · ${activeScenario}` : ""}, Day ${dayChangePct != null ? `${dayChangePct >= 0 ? "+" : ""}${dayChangePct}%` : "--"}).`,
+          };
+        }
       } else {
         signalEligibility = "NOT_ELIGIBLE";
         eligibilityReasons = contradictoryEvidence.length

@@ -337,7 +337,31 @@ app.post("/alerts/send-summary", async (req, res) => {
     );
   }
   lines.push(`Note: ${decision.rationale}`, `⚠️ Read-only research terminal; zero broker order placed.`);
-  const delivery = await sendTelegramAlert(lines.join("\n"));
+  const delivery = await sendTelegramAlert(lines.join("\n"), "MANUAL", {
+    alert_category: "SYSTEM_HEALTH",
+    validation: {
+      alert_category: "SYSTEM_HEALTH",
+      verdict: decision.verdict,
+      direction: decision.trade_plan.direction ?? null,
+      asset_class: decision.instrument?.includes("-FUT") ? "FUTURES" : "SPOT",
+      instrument: decision.instrument || `${sym}-SPOT`,
+      require_sizing: false,
+      rationale: decision.rationale,
+      scenario_id: adSig?.scenario_id ?? null,
+      scenario_name: adSig?.scenario_name ?? null,
+      primary_score: adSig?.evidence_score ?? null,
+      competing_scenarios: (ad?.ranked_scenarios || [])
+        .filter((r) => r.scenario_id !== adSig?.scenario_id)
+        .slice(0, 3)
+        .map((r) => ({ scenario_id: r.scenario_id, score: r.evidence_score, status: r.status, direction: r.direction })),
+    },
+  });
+  if (delivery.status === "BLOCKED_VALIDATOR") {
+    return res.status(422).json({
+      detail: delivery.error || "Pre-send Telegram validator blocked summary.",
+      blocked_reasons: delivery.blocked_reasons || [],
+    });
+  }
   if (delivery.status === "PAUSED") {
     return res.status(409).json({ detail: delivery.error || "Telegram alerts are paused by operator." });
   }

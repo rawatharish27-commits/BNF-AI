@@ -1,0 +1,917 @@
+अब आपके नए attachments भी पढ़ लिए हैं। इस बार Telegram की actual messages और 12 dashboard screenshots से specific defects निकाले हैं—सिर्फ सामान्य testing points नहीं जोड़े।
+
+**सबसे महत्वपूर्ण नई findings:**
+
+- एक ही Equity और Adaptive Research signals बार-बार भेजे गए हैं।
+- कुछ signals की direction और उनके अपने evidence में विरोध है—उदाहरण के लिए RELIANCE SELL के साथ `BULLISH CHOCH`, और INDUSINDBK SELL के साथ `BULLISH BOS`।
+- NIFTY bullish signal में `Bearish 5m expansion` और competing bearish scenario मौजूद है, फिर भी bullish label जारी है।
+- Options signal में `0 lot(s)` होने के बावजूद signal और tracker record बन रहा है।
+- Tracker में कुछ exits displayed stop से आगे हैं; इन्हें slippage/gap या execution-model explanation के बिना साधारण SL HIT कहना पर्याप्त नहीं है।
+- Dashboard में live connection दिखता है, लेकिन उसी समय Market Monitor में live quote rows नहीं हैं।
+- Evidence panel में `UNKNOWN 0` दिखता है, जबकि Options Greeks और macro feeds unavailable हैं।
+- Replay panel `DETERMINISTIC PASS (undefined bars)` दिखा रहा है—यह स्वीकार्य validation output नहीं है।
+
+इनको अब final plan में अलग-अलग acceptance tests और correction requirements के रूप में शामिल कर रहा हूँ।
+
+# **BNF-AI — Final Master Development & Correction Plan**
+
+
+
+37 engines · 15 scenarios
+
+Implementation not yet performed
+
+
+
+यह plan तीनों sources को मिलाकर बनाया गया है:
+
+1. आपकी uploaded `BNF-AI-main` repository और उसका architecture।
+2. अभी भेजे गए 12 dashboard screenshots।
+3. `Pasted text(7).txt` में मौजूद Telegram signals और tracker messages।&#x20;
+
+   Pasted text(7).txt
+
+
+
+इसमें पुरानी requirements भी शामिल हैं: `compileTradeDecision()`, Adaptive Multi-Scenario Engine, P1–P6, 3-of-5 evidence policy, Angel One read-only integration, paper simulation, Telegram, database और Termux deployment।
+
+# BNF-AI MASTER DEVELOPMENT & CORRECTION SPECIFICATION
+
+**Baseline:** Uploaded BNF-AI-main repository\
+**Architecture:** Existing Node.js + TypeScript + Express + SQLite\
+**Engine scope:** E00–E36 (37 engines)\
+**Scenario scope:** S01–S15\
+**Primary scope:** Market research, event intelligence, historical replay and paper evaluation\
+**Execution:** Read-only research; no broker order placement.
+
+## PHASE 0 — Repository Preservation
+
+1. Preserve the original repository and all existing modules.
+2. Create an isolated development branch or recoverable copy.
+3. Do not replace the existing architecture with a new application.
+4. Preserve existing configuration and database records.
+5. Audit all existing API routes and dashboard screens.
+6. Record every existing feature and its actual execution path.
+7. Maintain a file-level change register.
+8. Add regression tests before changing critical logic.
+9. Never mark a feature complete because a source file exists.
+
+Deliverable: Repository baseline, file inventory, dependency graph and implementation status register.
+
+## PHASE 1 — All 37 Engine Architecture
+
+Preserve E00–E36.
+
+- E00–E26: 27 core engines.
+- E27–E36: 10 adaptive extensions.
+
+Reconcile the engine registry with:
+
+- `src/engines_core.ts`
+- `docs/ENGINE_MATRIX.md`
+- Actual engine execution paths
+- Tests and output records
+
+Correct the `PROPOSED_E27_E36` metadata inconsistency after verifying implementation.
+
+Every engine must report:
+
+- Registration state
+- Execution state
+- Input availability
+- Input freshness
+- Dependencies
+- Output availability
+- Error or blocker
+- Last successful execution
+- Source and configuration version
+
+Use these states:
+
+`IMPLEMENTED`, `PARTIAL`, `BLOCKED`, `UNKNOWN`, `NOT_CONFIGURED`.
+
+Engine registration must not be treated as proof of operational readiness.
+
+## PHASE 2 — Permanent Adaptive Multi-Scenario Decision Engine
+
+Files:
+
+- `src/decision_engine.ts`
+- `src/scenario_engine.ts`
+- `src/scenario_evaluators.ts`
+- `src/decision_governance.ts`
+- `src/store.ts`
+
+1. Preserve all 15 scenario evaluators.
+2. Evaluate eligible scenarios independently.
+3. Preserve bullish and bearish competing hypotheses.
+4. Separate reversal and continuation evidence.
+5. Use scenario-specific prerequisites.
+6. Do not make FVG, OB or liquidity sweep universally mandatory.
+7. Preserve scenario invalidation and expiry.
+8. Keep UNKNOWN separate from zero.
+9. Preserve contradictions instead of hiding them.
+10. Do not force a directional classification when evidence conflicts.
+
+### Canonical decision correction
+
+Audit the complete `compileTradeDecision()` implementation.
+
+The current legacy six-pillar path must not silently override the adaptive engine.
+
+Separate:
+
+- Legacy decision output
+- Adaptive scenario output
+- Evidence governance
+- Final research classification
+
+Make the adaptive research result canonical only after regression equivalence and acceptance tests pass.
+
+### Minimum 3-of-5 requirement
+
+Implement the requested 3-of-5 rule as a configurable, scenario-specific evidence policy.
+
+First define:
+
+- The five evidence groups
+- Scenario applicability
+- Mandatory versus optional evidence
+- Contradiction handling
+- Missing-data handling
+
+Do not make it a universal blocker for every scenario.
+
+## PHASE 3 — P1–P6 Evidence Framework
+
+Preserve the existing reusable modules:
+
+- P1: Structure and Liquidity
+- P2: Displacement and Momentum
+- P3: FVG, OB and Zone Reaction
+- P4: Higher-Timeframe Context
+- P5: Derivatives and Market Microstructure
+- P6: Data Integrity and Session Context
+
+Every module must expose:
+
+- Status
+- Direction
+- Score and confidence
+- Source
+- Instrument
+- Timeframe
+- Calculation methodology
+- Event timestamp
+- Freshness
+- Missing dependencies
+- Contradictory evidence
+
+Evidence labels:
+
+`OBSERVED`, `DERIVED`, `PROXY`, `HYPOTHESIS`, `UNKNOWN`.
+
+Do not describe inferred participant activity as verified institutional activity.
+
+## PHASE 4 — Data Integrity and Instrument Isolation
+
+Files:
+
+- `src/store.ts`
+- `src/data_contract.ts`
+- `src/types.ts`
+- `src/smartapi.ts`
+
+Correct global freshness dependencies.
+
+Freshness must be independent for:
+
+- NIFTY Spot
+- BANKNIFTY Spot
+- Individual Futures contracts
+- Individual Options contracts
+- Individual Equity symbols
+- Each timeframe
+- Quotes
+- Depth
+
+Correct these cases:
+
+1. Fresh Spot must not validate stale Futures.
+2. Fresh Futures must not validate stale Options.
+3. One Options contract must not validate another contract.
+4. Depth freshness must not be inferred from quote freshness.
+5. Missing values must remain UNKNOWN.
+6. Zero must only represent an actual observed or calculated zero.
+
+Preserve event time, receive time, detection time, recording time and confirmation time.
+
+## PHASE 5 — Screenshot Regression Suite
+
+Create permanent chart regression fixtures from the previously shared historical screenshots.
+
+### Required historical cases
+
+**11 December**
+
+- Bearish transition and subsequent bullish recovery.
+- EQL/SSL interaction.
+- LL, CHoCH Up, BOS Up.
+- HL/HH progression.
+- Bullish OB lifecycle.
+- Later BSL interaction.
+
+**3 December**
+
+- HH/HL progression.
+- CHoCH Down and BOS Down.
+- SSL sweep.
+- Subsequent bearish continuation.
+
+**1 December**
+
+- Bullish progression and BOS Up.
+- BSL sweep.
+- CHoCH Down and subsequent bearish structure.
+
+**26 November**
+
+- Multiple structure and regime transitions in one session.
+- Multiple liquidity references and repeated interactions.
+
+### Expected correction
+
+- Do not rewrite earlier bearish structure because later bullish structure appears.
+- Do not treat every sweep as reversal.
+- Preserve the entire event sequence.
+- Distinguish breach, reclaim, rejection, failed sweep and acceptance.
+- Preserve fresh, tested, mitigated and invalidated zones.
+- Prevent duplicate structure events.
+- Confirm swings only when their required confirming bars are available.
+- Prevent future candles from changing earlier decisions.
+
+Each test must compare expected and actual event sequences.
+
+Do not invent OHLC values or timestamps that are not available from the source screenshots or historical data.
+
+## PHASE 6 — Market Structure and Liquidity
+
+Validate:
+
+- BOS
+- CHoCH
+- HH / HL / LH / LL
+- Protected swings
+- EQH / EQL
+- BSL / SSL
+- PDH / PDL
+- Opening range
+- Initial balance
+- FVG lifecycle
+- Order Block lifecycle
+- Displacement
+- Acceptance and rejection
+- Sweep lifecycle
+
+### Specific corrections from dashboard screenshots
+
+1. Every sweep must link to its actual liquidity reference ID and price.
+2. A sweep row must not display `Level --` when the source level is known.
+3. `CONSUMED`, `INTERACTED`, `BREACH_OBSERVED`, `RECLAIMED`, `FAILED` and `UNRESOLVED` must have distinct definitions.
+4. Count touches separately from consumption.
+5. Do not combine multiple BSL/SSL levels into one event.
+6. Do not overwrite older liquidity events.
+7. Validate FVG and OB bounds against their source candles.
+8. Do not display a zone as fresh after a qualifying interaction.
+9. Prevent overlapping bullish and bearish zones from being represented as one confirmed directional zone without conflict disclosure.
+
+## PHASE 7 — Exact Telegram Signal Defect Corrections
+
+Use the uploaded Telegram message collection as a regression dataset.
+
+### T01 — Duplicate research signals
+
+The uploaded messages contain repeated identical or near-identical:
+
+- INDUSINDBK signals
+- KOTAKBANK signals
+- RELIANCE signals
+- LT signals
+- NIFTY adaptive signals
+- BANKNIFTY adaptive signals
+- Options signals
+
+Correction:
+
+- Create stable event and scenario IDs.
+- Deduplicate by instrument, scenario, event identity and configuration version.
+- Allow a genuinely new event or state transition to generate a new notification.
+- Do not resend the same notification on every evaluation cycle.
+
+### T02 — Direction contradicts evidence
+
+Examples in the uploaded messages:
+
+- RELIANCE SELL with `BULLISH CHOCH`.
+- RELIANCE SELL with `BULLISH BOS`.
+- INDUSINDBK SELL with `BULLISH BOS`.
+- NIFTY bullish classification with `Bearish 5m expansion`.
+
+Correction:
+
+- Validate directional evidence before rendering a directional label.
+- Store evidence direction separately from signal direction.
+- Detect contradictions.
+- Block an unsupported directional classification.
+- Preserve a `CONFLICTED` research state where appropriate.
+- Never silently reverse or discard contradictory evidence.
+
+### T03 — Reversal and continuation classification mismatch
+
+Example:
+
+- BANKNIFTY S01 is labelled `BULLISH_REVERSAL`, but its explanation describes a continuation near a bullish CHoCH.
+
+Correction:
+
+- Validate scenario ID, scenario family, regime and reason text together.
+- S01 reversal evidence must not be described as continuation evidence unless an explicit transition is recorded.
+- Reject inconsistent scenario-to-message mappings.
+
+### T04 — Regime and evidence mismatch
+
+Examples:
+
+- S10 `VOLATILITY_EXPANSION` with conflicting directional expansion evidence.
+- S11 `VOLATILITY_COMPRESSION` while the reason describes strong bullish expansion.
+- A bullish continuation scenario with neutral or conflicting supporting evidence.
+
+Correction:
+
+- Separate volatility regime from direction.
+- Validate expansion/compression using the relevant volatility methodology.
+- Do not infer direction from volatility expansion alone.
+- Require the scenario explanation to match its evidence.
+
+### T05 — Competing bearish scenario not properly handled
+
+Example:
+
+- NIFTY bullish research notification includes competing bearish D06 with UNKNOWN probability.
+
+Correction:
+
+- Preserve both hypotheses.
+- Show the competing scenario's state and evidence.
+- Do not convert UNKNOWN probability into a numeric confidence.
+- Do not claim a resolved directional state when governance says CONFLICTED.
+- Define the conditions for resolving or expiring competing hypotheses.
+
+### T06 — Calibration claims
+
+Examples:
+
+- `prob=CALIBRATED` with sample sizes of 12, 78 and 79.
+- Other scenario cards show `Prob UNKNOWN (n=0)`.
+
+Correction:
+
+- Separate calibrated probability, empirical frequency and uncalibrated score.
+- Record the independent out-of-sample sample count.
+- Record calibration method and model version.
+- Include confidence and sample sufficiency information.
+- Keep probability UNKNOWN when validation is insufficient.
+- Do not infer calibration from the presence of a sample count alone.
+
+### T07 — Zero-lot signal generation
+
+Examples:
+
+- NIFTY Options signal reports `0 lot(s)` but is still published.
+- Tracker subsequently creates an Options record for the same zero-sized signal.
+
+Correction:
+
+- Validate the paper-evaluation eligibility state before publishing a paper evaluation record.
+- Zero quantity must not be represented as a valid sized paper position.
+- Preserve the research observation separately from paper position eligibility.
+- Record the exact reason for a blocked or unavailable paper evaluation.
+
+### T08 — Risk calculation provenance
+
+The messages use 0.5% cap sizing and quantity fields.
+
+Correction:
+
+- Preserve capital, risk-budget and contract-metadata provenance.
+- Separate configured assumptions from observed market data.
+- Never substitute an undocumented default.
+- Validate quantity and contract multiplier consistency.
+- Keep zero or unavailable inputs explicit.
+- Do not report sizing as validated without the required configuration and inputs.
+
+### T09 — Options validation
+
+Validate:
+
+- Underlying instrument
+- Option symbol
+- Strike
+- CE/PE
+- Expiry
+- Contract lot metadata
+- Underlying price timestamp
+- Option premium freshness
+- Bid/ask and spread
+- OI and volume
+- IV and Greeks provenance
+
+Correction:
+
+- No stale or mismatched underlying price.
+- No missing IV or Greeks presented as observed.
+- No unsupported delta or option premium calculations.
+- Keep unsupported inputs UNKNOWN.
+- Preserve an explicit blocker when a required field is unavailable.
+
+### T10 — Reason-text validation
+
+Every Telegram message must be generated from the same structured evidence object that produced the research classification.
+
+Reject:
+
+- Bullish label with bearish-only qualifying evidence.
+- Bearish label with bullish-only qualifying evidence.
+- Reversal label with continuation-only explanation.
+- Missing zone presented as a known zone.
+- Stale data presented as fresh.
+- Proxy evidence described as observed exchange activity.
+- UNKNOWN probabilities presented as numeric probabilities.
+
+## PHASE 8 — Trade Tracker and Paper Lifecycle Corrections
+
+Files:
+
+- `src/paper_sim.ts`
+- `src/store.ts`
+- `src/db.ts`
+- `src/types.ts`
+
+The uploaded tracker messages expose several validation cases.
+
+### T11 — Exit beyond displayed stop
+
+Examples include:
+
+- INDUSINDBK exit beyond its displayed stop.
+- LT short exit beyond its displayed stop.
+- BANKNIFTY Options exit below its displayed stop.
+
+Correction:
+
+- Separate stop trigger price from simulated fill price.
+- Model gap and slippage explicitly.
+- Record quote or candle evidence used for the exit.
+- Preserve expected stop price and actual simulated exit price separately.
+- Classify gap exits independently.
+- Never silently report a worse exit as an ordinary exact-stop fill.
+
+### T12 — Duplicate target and tracker events
+
+Correction:
+
+- Give every paper position a unique ID.
+- Give every lifecycle event a unique ID.
+- Make target events idempotent.
+- Prevent repeated target notifications from generating repeated realized outcomes.
+- Maintain one authoritative final position state.
+
+### T13 — Trailing stop lifecycle
+
+Preserve distinct events:
+
+- Initial stop
+- Target 1
+- Stop trailed to cost
+- Target 2
+- Stop trailed to T1
+- Trailing stop hit
+- Target 3
+- Gap exit
+- Timeout
+- Unresolved
+
+Do not label a trailing stop exit as a target hit.
+
+### T14 — PnL and costs
+
+Separate:
+
+- Gross PnL
+- Fees
+- Estimated costs
+- Slippage
+- Net PnL
+- Point movement
+- Currency amount
+
+Never mix points with currency amounts.
+
+Every result must retain its calculation methodology and source prices.
+
+### T15 — Paper data separation
+
+Separate:
+
+- Research observation
+- Research reference price
+- Simulated entry
+- Simulated fill
+- Simulated exit
+- Final outcome
+
+No paper outcome must be represented as a real broker fill.
+
+## PHASE 9 — Dashboard Corrections from the Uploaded Screenshots
+
+Files:
+
+- `src/dashboard.html`
+- `server.ts`
+- `src/store.ts`
+
+### A. System Overview
+
+Correct:
+
+- Research bias and scenario state consistency.
+- Active scenario count.
+- Competing hypothesis visibility.
+- Evidence counts.
+- Unknown-data counts.
+- Engine readiness.
+- Last successful update.
+
+If the dashboard says `WAIT` or `CONFLICTED`, other panels must not imply a resolved directional result.
+
+### B. Live Market Monitor
+
+The screenshots show a live WebSocket source and tick counter, but also show no active live quote rows.
+
+Correction:
+
+- Separate connection health from instrument quote availability.
+- Separate tick reception from successful quote normalization.
+- Separate quote freshness from depth freshness.
+- Show missing symbol rows and their reason.
+- Reconcile dashboard and API snapshots.
+- Do not label the market feed fully healthy because a WebSocket is connected.
+
+### C. Spot, Futures and Options isolation
+
+- Never mix Spot and Futures prices or liquidity references.
+- Keep instrument identifiers visible.
+- Keep expiry and contract identity visible.
+- Validate each stream independently.
+- Display unavailable NIFTY Spot data as UNKNOWN even if another screen contains a cached NIFTY value.
+
+### D. Evidence taxonomy count mismatch
+
+The screenshots show UNKNOWN count zero while other panels show unavailable Greeks and external macro feeds.
+
+Correction:
+
+- Define whether counts represent events, fields or dependencies.
+- Count UNKNOWN dependencies separately.
+- Show missing data even when there are zero UNKNOWN event records.
+- Do not suppress UNKNOWN because an engine emitted a DERIVED result.
+- Show stale and blocked evidence distinctly.
+
+### E. Multi-timeframe structure
+
+The screenshots show different biases across 1m, 3m, 5m, 15m, 30m, 1h, 4h, daily and weekly timeframes.
+
+Correction:
+
+- Preserve the independent structure of each timeframe.
+- Use completed bars for confirmation.
+- Display the last completed candle timestamp.
+- Show data age for every timeframe.
+- Do not treat mixed HTF context as unanimous confirmation.
+- Preserve higher-timeframe conflict.
+
+### F. Dashboard consistency
+
+Every screen must consume a common versioned research snapshot.
+
+The following must agree:
+
+- System Overview
+- Market Monitor
+- Market Structure
+- Liquidity Map
+- Scenario Intelligence
+- Evidence Ledger
+- Paper Simulation
+- Replay
+- Engine Monitor
+- Telegram alert history
+
+## PHASE 10 — Order Flow and Derivatives
+
+Preserve:
+
+- Futures OI
+- OI change
+- Basis
+- Bid/ask
+- Market depth
+- Delta
+- CVD
+- Options PCR
+- IV and Greeks
+- Volume profile
+
+Corrections:
+
+1. Label CVD Proxy as PROXY.
+2. Label derived aggressor-side classification as DERIVED.
+3. Never call displayed depth executed order flow.
+4. Show depth age separately.
+5. Block depth-dependent conclusions when depth is stale or disabled.
+6. Preserve missing OI and Greeks as UNKNOWN.
+7. Validate contract expiry and option metadata.
+8. Keep Spot and Futures order flow isolated.
+
+## PHASE 11 — Adaptive Thresholds and Calibration
+
+Files:
+
+- `src/threshold_profiles.ts`
+- `src/regime_engine.ts`
+- `src/scenario_engine.ts`
+
+1. Maintain scenario-specific thresholds.
+2. Maintain regime-specific thresholds.
+3. Maintain instrument and timeframe profiles.
+4. Preserve configuration version and hash.
+5. Separate default from calibrated values.
+6. Use chronological train, validation and test datasets.
+7. Keep insufficient out-of-sample samples UNKNOWN.
+8. Prevent future information from changing previous classifications.
+9. Separate empirical frequency from calibrated probability.
+10. Preserve independent calibration reports.
+
+## PHASE 12 — Replay and No-Lookahead Audit
+
+Files:
+
+- `src/replay_harness.ts`
+- `src/store.ts`
+- `tests/phase_f_replay.test.ts`
+- `tests/phase_g_replay_sim.test.ts`
+
+Correct the replay dashboard's `undefined bars` status.
+
+Every replay result must report:
+
+- Expected bars
+- Processed bars
+- Skipped bars
+- Invalid bars
+- Data range
+- Configuration version
+- Replay hash
+- Lookahead checks
+- Future HTF filtering
+- Outcome leakage
+- Final audit status
+
+Never show PASS if required validation inputs are undefined.
+
+Preserve:
+
+- Chronological bar order
+- Pivot confirmation delay
+- Lifecycle no-backdating
+- No-repaint prefix invariance
+- Future-candle isolation
+- HTF as-of filtering
+- Paper outcome leakage checks
+
+Reproduce results deterministically.
+
+## PHASE 13 — Telegram Alert Architecture
+
+Files:
+
+- `server.ts`
+- `src/smartapi.ts`
+- `docs/TELEGRAM_HEALTH.md`
+- `tests/phase_f_alerts.test.ts`
+
+Separate:
+
+1. Operational health notifications.
+2. Research event notifications.
+3. Scenario state changes.
+4. Paper lifecycle notifications.
+
+Maintain:
+
+- Stable IDs
+- Duplicate prevention
+- Cooldowns
+- Retry safety
+- Delivery ledger
+- Restart recovery
+- Failure reasons
+- Message version
+- Scenario version
+
+Test network failures, duplicate events, concurrent delivery, restarts, stale data and conflicting scenarios.
+
+A notification must never become a substitute for the underlying evidence record.
+
+## PHASE 14 — Angel One Read-Only Integration
+
+Files:
+
+- `src/smartapi.ts`
+- `server.ts`
+
+1. Preserve REST and WebSocket data access.
+2. Validate login and token refresh independently.
+3. Validate subscriptions.
+4. Validate reconnect behaviour.
+5. Validate individual symbol and contract mapping.
+6. Validate tick normalization.
+7. Validate quote freshness.
+8. Validate depth freshness.
+9. Keep broker connectivity read-only.
+10. Do not claim live connectivity until verified on the actual device.
+
+No broker order placement or automated execution is part of this specification.
+
+## PHASE 15 — Database and External Feeds
+
+Preserve:
+
+- `config/research.json`
+- Existing SQLite implementation
+- Existing research history
+- Alert history
+- Paper evaluation history
+- Replay history
+
+Resolve the database path against `src/db.ts`.
+
+Do not create a second database merely to satisfy an old filename.
+
+Keep GIFT_NIFTY, USDINR, DXY, US10Y, CRUDE, FII_DII and EVENT_CALENDAR UNKNOWN until real inputs exist.
+
+Keep append-only audit records and reproducible source references.
+
+## PHASE 16 — Final Dashboard Structure
+
+Preserve the existing dashboard and correct its panels.
+
+Required modules:
+
+1. System Overview
+2. Market Overview
+3. Market Monitor
+4. Market Structure
+5. Liquidity Map
+6. Futures & OI
+7. Options Chain
+8. Greeks & IV
+9. Order Flow
+10. Auction Profile
+11. Scenario Intelligence
+12. Evidence Ledger
+13. Replay & Backtest
+14. Paper Simulation
+15. System Health
+16. Settings
+
+Every panel must display its own data freshness and evidence state.
+
+Do not create duplicate dashboard modules that show conflicting values.
+
+## PHASE 17 — Termux and Windows Deployment
+
+Preserve the existing Node.js application.
+
+1. Use the actual repository root.
+2. Preserve existing project paths.
+3. Keep one-click startup.
+4. Initialize the correct database automatically.
+5. Validate configuration.
+6. Start all required services.
+7. Provide health checks.
+8. Support graceful restart.
+9. Support backup and restore.
+10. Monitor storage and resource consumption.
+11. Test on the actual Android device.
+12. Verify Windows independently.
+
+Do not assume the old Python `bnf_agent` directory exists.
+
+Do not claim 4 GB RAM compatibility without measurement.
+
+## PHASE 18 — Final Regression and Acceptance
+
+Required tests:
+
+- All 37 engine registration and readiness tests
+- All 15 scenario tests
+- Adaptive versus legacy decision comparison
+- 3-of-5 evidence policy tests
+- Screenshot chronological regression
+- Market structure and liquidity tests
+- Telegram exact-message regression tests
+- Duplicate and concurrent alert tests
+- Contradiction tests
+- Zero-lot eligibility tests
+- Paper tracker lifecycle tests
+- Gap and slippage tests
+- PnL reconciliation
+- Instrument freshness tests
+- Options contract validation
+- Replay determinism
+- No-lookahead tests
+- Database integrity
+- Dashboard/API consistency
+- Restart and recovery
+- Termux resource tests
+- Windows deployment tests
+
+Every test result must include:
+
+- Test ID
+- Expected result
+- Actual result
+- PASS / FAIL / BLOCKED
+- Evidence
+- Relevant source file
+- Regression status
+
+# FINAL ACCEPTANCE RULE
+
+The project is complete only when all 37 engines, 15 scenarios, dashboard outputs, Telegram messages, historical screenshots, replay results and paper records agree with the same underlying research state.
+
+A source file, UI label, registered engine or successful connection alone is not proof of correctness.
+
+No unsupported probabilities, fabricated market data, hidden contradictions or false PASS statuses are permitted.
+
+Preserve the original repository and make every change recoverable.
+
+## **7. सबसे महत्वपूर्ण defects — priority order**
+
+| Priority | Defect                                    | Required correction                |
+| -------- | ----------------------------------------- | ---------------------------------- |
+| P0       | Legacy decision still affects main output | Adaptive canonical decision        |
+| P0       | Direction contradicts evidence            | Direction/evidence governance      |
+| P0       | Duplicate Telegram signals                | Stable IDs and idempotency         |
+| P0       | Stale/global data freshness               | Per-instrument freshness           |
+| P0       | 0-lot signal still published              | Eligibility validation             |
+| P0       | Incorrect paper lifecycle                 | Exit and outcome reconciliation    |
+| P1       | Sweep level missing                       | Liquidity event linkage            |
+| P1       | UNKNOWN count incorrect                   | Evidence taxonomy reconciliation   |
+| P1       | Replay PASS with undefined bars           | Audit validity guard               |
+| P1       | HTF and LTF conflict                      | Chronological MTF governance       |
+| P1       | Options metadata / Greeks                 | Contract and provenance validation |
+| P2       | Dashboard inconsistency                   | Common versioned research snapshot |
+| P2       | Termux and Windows                        | Actual device testing              |
+
+## **8. Final development sequence**
+
+1. **First: Decision engine**
+
+   `compileTradeDecision()` और Adaptive Engine का integration ठीक करना।
+2. **Second: Telegram correctness**
+
+   Duplicate, contradictory evidence, scenario mismatch और zero-lot defects ठीक करना।
+3. **Third: Paper tracker**
+
+   SL, target, trailing SL, gap, slippage और PnL reconciliation।
+4. **Fourth: Screenshot regression**
+
+   Historical structure, liquidity, CHoCH/BOS, FVG और OB के सभी cases।
+5. **Fifth: Data integrity**
+
+   Instrument isolation, freshness, UNKNOWN और options validation।
+6. **Sixth: Dashboard and engines**
+
+   37-engine readiness, 15 scenarios, common state and evidence consistency।
+7. **Seventh: Replay and calibration**
+
+   No-lookahead, deterministic replay और independent calibration।
+8. **Eighth: Deployment**
+
+   Angel One read-only feed, Telegram transport, Termux और Windows validation।
+
+**मेरी अंतिम स्थिति:** यह repository और उपलब्ध screenshots/Telegram messages पर आधारित consolidated development specification है। अभी इसमें कोई code modification नहीं किया गया है और न ही सभी tests के PASS होने का दावा है। पुराने Telegram messages में दिखे defects अब specific regression cases के रूप में शामिल हैं।
+
+एक महत्वपूर्ण बात: screenshot में दिखाई देने वाले historical market values को आज के market data या verified trading performance का प्रमाण नहीं माना जाएगा। यह project correctness testing का input है, performance guarantee नहीं।

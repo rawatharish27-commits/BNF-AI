@@ -1940,14 +1940,14 @@
           <div class="grid-2 section-gap">
             <div class="panel">
               <div class="panel-head">
-                <h2 class="panel-title">Engine Catalogue Matrix (E00–E26 Core + E27–E36 Proposed Extensions)</h2>
+                <h2 class="panel-title">Engine Catalogue Matrix (27 Core E00–E26 + 10 Implemented Extensions E27–E36)</h2>
                 <span class="panel-meta" id="ops-quality-state">Quality Gate: --</span>
               </div>
               <div id="ops-engines-summary" class="metric-strip"></div>
               <div id="ops-engines-breakdown" class="divider-list" style="margin-bottom:10px;"></div>
               <div class="table-wrap" style="max-height:260px; overflow-y:auto;">
                 <table>
-                  <thead><tr><th>ID</th><th>Engine</th><th>Group</th><th>Status</th><th>Detail</th></tr></thead>
+                  <thead><tr><th>ID</th><th>Engine</th><th>Group</th><th>Readiness / Exec</th><th>Freshness</th><th>Detail / Blocker</th></tr></thead>
                   <tbody id="health-engines-body"></tbody>
                 </table>
               </div>
@@ -2187,9 +2187,9 @@
 
       function biasClass(val) {
         const s = String(val || "").toUpperCase();
-        if (s.includes("BULL") || s === "BUY" || s === "CONFIRMED" || s === "CONFIRMED_AS_RESEARCH" || s === "AVAILABLE" || s === "HEALTHY" || s === "ACTIVE" || s === "CALIBRATED" || s === "WALK_FORWARD_VALIDATED" || s === "REVIEWED_APPROVED" || s === "CONNECTED" || s === "TARGET" || s === "PASS" || s === "BOOSTED") return "tag-bull";
-        if (s.includes("BEAR") || s === "SELL" || s === "INVALID" || s === "INVALIDATED" || s === "EXPIRED" || s === "FAILED" || s === "BLOCKED" || s === "DATA_INTEGRITY_BLOCK" || s === "REJECTED_NOISE" || s === "SL" || s.includes("CONFLICT_BLOCKED")) return "tag-bear";
-        if (s.includes("WARN") || s.includes("DEGRADED") || s === "CONFLICTED" || s === "STALE" || s === "MIXED" || s === "PROVISIONAL" || s === "WATCH" || s === "PROXY" || s === "CANDIDATE" || s === "TESTED" || s === "PENDING" || s === "HISTORICAL") return "tag-warn";
+        if (s.includes("BULL") || s === "BUY" || s === "CONFIRMED" || s === "CONFIRMED_AS_RESEARCH" || s === "CONFIRMED-AS-RESEARCH" || s === "AVAILABLE" || s === "HEALTHY" || s === "ACTIVE" || s === "CALIBRATED" || s === "WALK_FORWARD_VALIDATED" || s === "REVIEWED_APPROVED" || s === "CONNECTED" || s.includes("TARGET") || s === "PASS" || s === "BOOSTED" || s === "SENT" || s === "FRESH" || s === "LIVE_FRESH" || s === "TRAILED_STOP_HIT") return "tag-bull";
+        if (s.includes("BEAR") || s === "SELL" || s === "INVALID" || s === "INVALIDATED" || s === "EXPIRED" || s === "FAILED" || s.includes("BLOCKED") || s === "DATA_INTEGRITY_BLOCK" || s === "REJECTED_NOISE" || s === "SL_HIT" || s === "INITIAL_SL_HIT" || s === "GAP_EXIT" || s === "UNAVAILABLE" || s.includes("CONFLICT_BLOCKED")) return "tag-bear";
+        if (s.includes("WARN") || s.includes("DEGRADED") || s === "CONFLICTED" || s.includes("STALE") || s === "MIXED" || s === "PROVISIONAL" || s === "WATCH" || s === "PROXY" || s === "CANDIDATE" || s === "TESTED" || s === "PARTIAL_MITIGATION" || s === "PARTIAL" || s === "PENDING" || s.includes("HISTORICAL") || s === "INCOMPLETE" || s === "SUPPRESSED_DUPLICATE") return "tag-warn";
         if (s.includes("DERIVED") || s.includes("OBSERVED") || s === "OK" || s === "LIVE") return "tag-info";
         return "tag-muted";
       }
@@ -2568,9 +2568,9 @@
         const sa = sigRes.analytics || {};
         $("sig-analytics-strip").innerHTML = `
           <div class="metric-cell"><span class="metric-label">Research Signals</span><span class="metric-val">${fmtInt(sa.total_signals || 0)}</span><span class="metric-sub">Active: ${fmtInt(sa.active || 0)}</span></div>
-          <div class="metric-cell"><span class="metric-label">T1 / T2 / T3 Hits</span><span class="metric-val tag-bull">${fmtInt(sa.t1_hits || 0)} / ${fmtInt(sa.t2_hits || 0)} / ${fmtInt(sa.t3_hits || 0)}</span><span class="metric-sub">Invalidated: ${fmtInt(sa.sl_hits || 0)}</span></div>
+          <div class="metric-cell"><span class="metric-label">T1 / T2 / T3 Hits</span><span class="metric-val tag-bull">${fmtInt(sa.t1_hits || 0)} / ${fmtInt(sa.t2_hits || 0)} / ${fmtInt(sa.t3_hits || 0)}</span><span class="metric-sub">SL/Trail: ${fmtInt(sa.sl_hits || 0)} (${fmtInt(sa.trailed_stop_hits || 0)} trailed)</span></div>
           <div class="metric-cell"><span class="metric-label">Resolved Hit Rate</span><span class="metric-val">${sa.win_rate_pct != null ? `${sa.win_rate_pct}%` : "UNKNOWN"}</span><span class="metric-sub">Historical tracker</span></div>
-          <div class="metric-cell"><span class="metric-label">Simulated Net Pts</span><span class="metric-val ${(sa.total_pnl_points || 0) >= 0 ? "tag-bull" : "tag-bear"}">${sa.total_pnl_points != null ? `${sa.total_pnl_points >= 0 ? "+" : ""}${fmtNum(sa.total_pnl_points)} pts` : "--"}</span><span class="ev-tag ev-DERIVED">DERIVED</span></div>
+          <div class="metric-cell"><span class="metric-label">Simulated Net PnL</span><span class="metric-val ${(sa.total_pnl_points || 0) >= 0 ? "tag-bull" : "tag-bear"}">${sa.total_pnl_points != null ? `${sa.total_pnl_points >= 0 ? "+" : ""}${fmtNum(sa.total_pnl_points)} pts` : "--"}</span><span class="metric-sub">${sa.total_net_pnl_inr != null ? `Net ₹${fmtNum(sa.total_net_pnl_inr)}` : "Costs modeled"}</span></div>
         `;
 
         const opt = state.decisionsAll?.OPTIONS?.[state.underlying];
@@ -2602,7 +2602,10 @@
         $("cmd-signals-body").innerHTML = rows.map((s) => {
           const ac = s.asset_class || (String(s.instrument || "").endsWith("-EQ") ? "EQUITY" : (String(s.instrument || "").endsWith("CE") || String(s.instrument || "").endsWith("PE")) ? "OPTIONS" : "FUTURES");
           const tStr = Array.isArray(s.targets) ? s.targets.map((v) => fmtNum(v, 1)).join(" / ") : "--";
-          const pnlStr = s.pnl_points != null ? `${s.pnl_points >= 0 ? "+" : ""}${fmtNum(s.pnl_points)}` : "--";
+          const pnlVal = s.net_pnl_points ?? s.pnl_points;
+          const pnlStr = pnlVal != null ? `${pnlVal >= 0 ? "+" : ""}${fmtNum(pnlVal)} pts` : "--";
+          const inrStr = s.net_pnl_inr != null ? ` · ₹${fmtNum(s.net_pnl_inr)}` : "";
+          const reasonSub = s.exit_reason ? `<div style="font-size:10px; color:var(--text-muted);">${esc(s.exit_reason)}${s.slippage_points ? ` (slip ${fmtNum(s.slippage_points)})` : ""}</div>` : "";
           return `<tr class="tr-click sig-focus-row" data-inst="${esc(s.instrument)}" data-asset="${esc(ac)}" data-sym="${esc(s.underlying)}">
             <td class="mono"><strong>${esc(s.instrument)}</strong></td>
             <td class="tag-muted">${esc(ac)}</td>
@@ -2610,8 +2613,8 @@
             <td class="num-cell">${fmtNum(s.entry)}</td>
             <td class="num-cell">${fmtNum(s.stop_loss)}</td>
             <td class="num-cell" style="font-size:11px;">${tStr}</td>
-            <td class="${biasClass(s.state)}">${esc(s.state)}</td>
-            <td class="num-cell ${s.pnl_points > 0 ? "tag-bull" : s.pnl_points < 0 ? "tag-bear" : "tag-muted"}">${s.exit_price != null ? `${fmtNum(s.exit_price)} (${pnlStr})` : pnlStr}</td>
+            <td class="${biasClass(s.state)}">${esc(s.state)}${reasonSub}</td>
+            <td class="num-cell ${pnlVal > 0 ? "tag-bull" : pnlVal < 0 ? "tag-bear" : "tag-muted"}">${s.exit_price != null ? `${fmtNum(s.exit_price)} (${pnlStr}${inrStr})` : pnlStr}</td>
             <td class="mono" style="font-size:11px;">${esc(fmtTime(s.signal_time))}</td>
           </tr>`;
         }).join("") || '<tr><td colspan="9" class="tag-muted">No persisted signals match current filter.</td></tr>';
@@ -3281,8 +3284,8 @@
         $("so-fut-title").textContent = futMeta;
         const futLtp = an.futures_ltp;
         const futChgPts = an.basis_context?.basis;
-        const futOi = an.futures_flow?.latest_oi;
-        const futDeltaOi = an.futures_flow?.delta_oi;
+        const futOi = an.futures_flow?.oi ?? an.futures_flow?.latest_oi;
+        const futDeltaOi = an.futures_flow?.oi_delta ?? an.futures_flow?.delta_oi;
         $("so-fut-ltp").textContent = fmtNum(futLtp);
         $("so-fut-chg").textContent = `${an.futures_flow?.oi_regime || "NEUTRAL"} · ${isLiveNow ? "LIVE STREAM" : "HISTORICAL"}`;
         $("so-fut-chg").className = `mono ${biasClass(an.futures_flow?.oi_regime)}`;
@@ -3433,6 +3436,7 @@
           : `<div class="tag-muted" style="font-size:11.5px; padding:14px 0;">Awaiting options chain stream.</div>`;
 
         const atmRow = chainRows.find((r) => r.strike === an.options?.atm_strike) || chainRows[0];
+        const rvVal = an.volatility?.realized_vol_pct ?? an.volatility?.rv;
         $("so-card-greeks").innerHTML = [
           ["ATM Strike", an.options?.atm_strike != null ? fmtInt(an.options.atm_strike) : "--"],
           ["Delta (CE/PE)", atmRow?.ce_delta != null ? `${atmRow.ce_delta} / ${atmRow.pe_delta ?? "--"}` : "UNKNOWN"],
@@ -3440,18 +3444,22 @@
           ["Theta", atmRow?.ce_theta ?? "UNKNOWN"],
           ["Vega", atmRow?.ce_vega ?? "UNKNOWN"],
           ["IV (ATM)", atmRow?.ce_iv != null ? `${atmRow.ce_iv}%` : "UNKNOWN"],
-          ["RV (10D Proxy)", an.volatility?.rv != null ? `${an.volatility.rv}%` : "--"],
+          ["RV (Annualized)", rvVal != null ? `${rvVal}%` : "--"],
         ].map(([k, v]) => `<div class="kv-row"><span style="color:var(--text-secondary);">${k}</span><strong class="mono">${esc(v)}</strong></div>`).join("");
 
         const of = an.futures_flow || {};
+        const cvdVal = of.derived_cvd ?? of.cvd ?? of.cvd_proxy;
+        const bidQtySum = (of.depth?.bids || []).reduce((acc, b) => acc + (Number(b.quantity) || 0), 0);
+        const askQtySum = (of.depth?.asks || []).reduce((acc, a) => acc + (Number(a.quantity) || 0), 0);
+        const hasOfDepth = of.depth != null && ((of.depth.bids?.length || 0) > 0 || (of.depth.asks?.length || 0) > 0);
         $("so-card-orderflow").innerHTML = [
-          ["CVD Proxy", of.cvd_proxy != null ? fmtInt(of.cvd_proxy) : "--"],
+          ["CVD", cvdVal != null ? fmtInt(cvdVal) : "--"],
           ["Side Method", of.trade_side_method || "PROXY"],
-          ["Depth Ratio", of.depth_ratio ?? "DISABLED"],
-          ["Bid / Ask Qty", `${fmtInt(of.bid_qty)} / ${fmtInt(of.ask_qty)}`],
-          ["Stacked Imb.", of.stacked_imbalance?.state || "NONE"],
+          ["Depth Imbalance", hasOfDepth && of.depth_imbalance != null ? `${Math.round(of.depth_imbalance * 100)}%` : "DISABLED"],
+          ["Bid / Ask Qty", hasOfDepth ? `${fmtInt(bidQtySum)} / ${fmtInt(askQtySum)}` : "-- / --"],
+          ["Stacked Imb.", of.stacked_imbalance?.state || "DISABLED_MISSING_DEPTH"],
           ["OF Divergence", of.order_flow_divergence?.state || "NONE"],
-        ].map(([k, v]) => `<div class="kv-row"><span style="color:var(--text-secondary);">${k}</span><strong class="mono">${esc(v)}</strong></div>`).join("") + '<div style="font-size:10px; color:var(--warn); margin-top:4px;">*PROXY: Not direct exchange aggressor tape</div>';
+        ].map(([k, v]) => `<div class="kv-row"><span style="color:var(--text-secondary);">${k}</span><strong class="mono">${esc(v)}</strong></div>`).join("") + `<div style="font-size:10px; color:var(--warn); margin-top:4px;">*${esc(of.trade_side_method || "PROXY")}: ${of.trade_side_method === "DERIVED" ? "Lee-Ready tick derived" : "Not direct exchange aggressor tape"}</div>`;
 
         const vp = an.futures_flow?.volume_profile || {};
         const vpBins = vp.bins || [];
@@ -3486,9 +3494,9 @@
         $("so-mtf-body").innerHTML = mtfList.filter((m) => ["1D", "4h", "1h", "15m", "5m", "1m"].includes(m.timeframe)).map((m) => `
           <tr>
             <td class="mono"><strong>${esc(m.timeframe)}</strong></td>
-            <td style="font-size:11px;">${esc(m.last_break || m.role || "--")}</td>
+            <td style="font-size:11px;">${esc(m.last_break || m.structure || m.role || "--")}${m.htf_conflict_with_ltf ? ' <span class="tag-warn">(HTF Conflict)</span>' : ""}</td>
             <td class="${biasClass(m.trend)}">${esc(m.trend)}</td>
-            <td style="font-size:11px; color:var(--text-secondary);">Close ${fmtNum(m.last_close)} (${m.bar_count} bars)</td>
+            <td style="font-size:11px; color:var(--text-secondary);">Close ${fmtNum(m.last_close)} (${fmtInt(m.bars_count ?? m.bar_count ?? 0)} bars${m.freshness ? ` · ${esc(m.freshness)}` : ""})</td>
           </tr>
         `).join("") || '<tr><td colspan="4" class="tag-muted">MTF bars loading...</td></tr>';
 
@@ -3577,19 +3585,23 @@
           <div class="metric-cell"><span class="metric-label">NIFTY Spot</span><span class="metric-val">${fmtNum(ntySpot?.last_price)}</span><span class="ev-tag ev-OBSERVED">OBSERVED</span></div>
           <div class="metric-cell"><span class="metric-label">NIFTY Futures</span><span class="metric-val">${fmtNum(ntyFut?.last_price)}</span><span class="metric-sub">${esc(ntyFut?.instrument || "--")}</span></div>
         `;
-        $("mon-streams-body").innerHTML = quotes.map((q) => `
-          <tr>
+        $("mon-streams-body").innerHTML = quotes.map((q) => {
+          const freshLbl = q.freshness_status || (md.is_stale ? "LIVE_STALE" : "LIVE_FRESH");
+          const freshCls = freshLbl === "LIVE_FRESH" ? "tag-bull" : freshLbl === "UNAVAILABLE" ? "tag-bear" : "tag-warn";
+          const volDisp = q.volume_display || (q.asset_class === "SPOT" ? "N/A (Spot Index)" : fmtInt(q.volume));
+          const oiDisp = q.oi_display || (q.asset_class === "SPOT" ? "N/A" : fmtInt(q.oi));
+          return `<tr>
             <td class="tag-info">${esc(q.asset_class)}</td>
             <td class="mono"><strong>${esc(q.instrument)}</strong></td>
-            <td class="num-cell">${fmtNum(q.last_price)}</td>
-            <td class="num-cell">${q.asset_class === "SPOT" ? "N/A (SPOT)" : fmtInt(q.volume)}</td>
-            <td class="num-cell">${q.asset_class === "SPOT" ? "N/A" : fmtInt(q.oi)}</td>
+            <td class="num-cell">${q.last_price != null ? fmtNum(q.last_price) : "UNAVAILABLE"}</td>
+            <td class="num-cell">${esc(String(volDisp))}</td>
+            <td class="num-cell">${esc(String(oiDisp))}</td>
             <td class="mono" style="font-size:11px;">${esc(q.source || "--")}</td>
-            <td><span class="ev-tag ev-${esc(q.evidence === "BROKER_OBSERVED" ? "OBSERVED" : "DERIVED")}">${esc(q.evidence || "OBSERVED")}</span></td>
-            <td class="${md.is_stale ? "tag-warn" : "tag-bull"}">${md.is_stale ? "STALE" : "FRESH"}</td>
+            <td><span class="ev-tag ev-${esc(q.evidence === "BROKER_OBSERVED" ? "OBSERVED" : q.evidence === "UNKNOWN" ? "UNKNOWN" : "DERIVED")}">${esc(q.evidence || "OBSERVED")}</span></td>
+            <td class="${freshCls}">${esc(freshLbl)}${q.quote_age_seconds != null ? ` (${q.quote_age_seconds}s)` : ""}</td>
             <td class="mono" style="font-size:11px;">${esc(fmtTime(q.timestamp))}</td>
-          </tr>
-        `).join("") || '<tr><td colspan="9" class="tag-muted">No live quote rows currently active. Historical streams remain selectable on the Overview chart.</td></tr>';
+          </tr>`;
+        }).join("") || '<tr><td colspan="9" class="tag-muted">No live quote rows currently active. Historical streams remain selectable on the Overview chart.</td></tr>';
 
         if (rep) {
           $("stk-summary-strip").innerHTML = `
@@ -3670,13 +3682,14 @@
         const sc = state.scenarios;
         if (!an) return;
         const gap = an.structure?.gap_classification;
-        $("spot-gap-summary").textContent = gap ? `Gap: ${gap.gap_type} (${gap.gap_pts ?? "--"} pts / ${gap.gap_pct ?? "--"}%)` : "Gap unavailable";
+        const overlapZones = an.structure?.overlapping_opposing_zones || sc?.overlapping_opposing_zones || [];
+        $("spot-gap-summary").textContent = `${gap ? `Gap: ${gap.gap_type} (${gap.gap_pts ?? "--"} pts / ${gap.gap_pct ?? "--"}%)` : "Gap unavailable"}${overlapZones.length ? ` · WARN: ${overlapZones.length} opposing zone overlap(s)` : ""}`;
         $("spot-mtf-body").innerHTML = (an.multi_timeframe || []).map((r) => `
           <tr>
             <td class="mono"><strong>${esc(r.timeframe)}</strong></td>
-            <td class="tag-muted">${esc(r.role)}</td>
-            <td class="${biasClass(r.trend)}">${esc(r.trend)}</td>
-            <td>${esc(r.structure)}</td>
+            <td class="tag-muted">${esc(r.role)}${r.freshness ? ` · ${esc(r.freshness)}` : ""}</td>
+            <td class="${biasClass(r.trend)}">${esc(r.trend)}${r.htf_conflict_with_ltf ? ' <span class="tag-warn">CONFLICT</span>' : ""}</td>
+            <td>${esc(r.last_break || r.structure)}</td>
             <td class="num-cell">${fmtNum(r.last_close)}</td>
             <td class="num-cell ${r.change_pct > 0 ? "tag-bull" : r.change_pct < 0 ? "tag-bear" : "tag-muted"}">${r.change_pct != null ? `${r.change_pct > 0 ? "+" : ""}${r.change_pct}%` : "--"}</td>
             <td class="num-cell">${esc(r.support_zone || "--")}</td>
@@ -3687,18 +3700,23 @@
 
         const fvgs = (sc?.fvg_lifecycles && sc.fvg_lifecycles.length) ? sc.fvg_lifecycles : (an.structure?.fvg_zones || []);
         $("spot-fvg-body").innerHTML = fvgs.map((z) => `
-          <tr><td class="${biasClass(z.zone_type)}">${esc(z.zone_type)}</td><td class="num-cell">${fmtNum(z.lower)}</td><td class="num-cell">${fmtNum(z.upper)}</td><td class="${biasClass(z.lifecycle_state || z.status)}">${esc(z.lifecycle_state || z.status)}</td><td class="num-cell">${fmtInt(z.touches ?? 0)}</td><td class="mono">${esc(fmtTime(z.origin_time || z.time))}</td></tr>
+          <tr><td class="${biasClass(z.zone_type)}">${esc(z.zone_type)}</td><td class="num-cell">${fmtNum(z.lower)}</td><td class="num-cell">${fmtNum(z.upper)}</td><td class="${biasClass(z.zone_freshness || z.lifecycle_state || z.status)}">${esc(z.zone_freshness || z.lifecycle_state || z.status)}</td><td class="num-cell">${fmtInt(z.touches ?? 0)}</td><td class="mono">${esc(fmtTime(z.origin_time || z.time))}</td></tr>
         `).join("") || '<tr><td colspan="6" class="tag-muted">No FVG zones observed.</td></tr>';
 
         const obs = (sc?.ob_lifecycles && sc.ob_lifecycles.length) ? sc.ob_lifecycles : (an.structure?.ob_zones || []);
         $("spot-ob-body").innerHTML = obs.map((z) => `
-          <tr><td class="${biasClass(z.zone_type)}">${esc(z.zone_type)}</td><td class="num-cell">${fmtNum(z.lower)}</td><td class="num-cell">${fmtNum(z.upper)}</td><td class="${biasClass(z.lifecycle_state || z.status)}">${esc(z.lifecycle_state || z.status)}</td><td class="num-cell">${fmtInt(z.touches ?? 0)}</td><td class="mono">${esc(fmtTime(z.origin_time || z.time))}</td></tr>
+          <tr><td class="${biasClass(z.zone_type)}">${esc(z.zone_type)}</td><td class="num-cell">${fmtNum(z.lower)}</td><td class="num-cell">${fmtNum(z.upper)}</td><td class="${biasClass(z.zone_freshness || z.lifecycle_state || z.status)}">${esc(z.zone_freshness || z.lifecycle_state || z.status)}</td><td class="num-cell">${fmtInt(z.touches ?? 0)}</td><td class="mono">${esc(fmtTime(z.origin_time || z.time))}</td></tr>
         `).join("") || '<tr><td colspan="6" class="tag-muted">No Order Block zones observed.</td></tr>';
 
         const prot = an.structure?.protected_swings || [];
-        $("spot-protected-list").innerHTML = prot.slice(-8).map((p) => `
-          <div style="display:flex; justify-content:space-between;"><span><strong>${esc(p.kind)}</strong> · ${esc(p.confirmed_by_event)}</span><span class="mono">${fmtNum(p.price)} · <span class="${biasClass(p.status)}">${esc(p.status)}</span></span></div>
-        `).join("") || '<div class="tag-muted">No active protected swing references yet.</div>';
+        $("spot-protected-list").innerHTML = [
+          ...overlapZones.slice(-3).map((oz) => `
+            <div class="tag-warn" style="display:flex; justify-content:space-between;"><span><strong>${esc(oz.warning_code)}</strong> · ${esc(oz.bullish_zone_id)} vs ${esc(oz.bearish_zone_id)}</span><span class="mono">${fmtNum(oz.overlap_low)}–${fmtNum(oz.overlap_high)}</span></div>
+          `),
+          ...prot.slice(-8).map((p) => `
+            <div style="display:flex; justify-content:space-between;"><span><strong>${esc(p.kind)}</strong> · ${esc(p.confirmed_by_event)}</span><span class="mono">${fmtNum(p.price)} · <span class="${biasClass(p.status)}">${esc(p.status)}</span></span></div>
+          `),
+        ].join("") || '<div class="tag-muted">No active protected swing references yet.</div>';
       }
 
       // Page 04: Liquidity Map
@@ -3722,9 +3740,9 @@
           <tr><td><strong>${esc(l.liquidity_type)}</strong></td><td class="num-cell">${fmtNum(l.price)}</td><td class="${biasClass(l.state)}">${esc(l.state)}</td><td class="num-cell">${fmtInt(l.touches)}</td><td class="mono">${esc(fmtTime(l.source_bar_time))}</td></tr>
         `).join("") || '<tr><td colspan="5" class="tag-muted">No liquidity references in current window.</td></tr>';
 
-        const swps = sc?.sweep_lifecycles || an.structure?.sweeps || [];
+        const swps = (an.structure?.sweeps && an.structure.sweeps.length) ? an.structure.sweeps : (sc?.sweep_lifecycles || []);
         $("liq-sweeps-body").innerHTML = swps.slice(-12).map((s) => `
-          <tr><td class="${biasClass(s.direction)}">${esc(s.event || s.sweep_type || "SWEEP")}</td><td class="num-cell">${fmtNum(s.level ?? s.reference_price)}</td><td class="${biasClass(s.lifecycle_state || s.state)}">${esc(s.lifecycle_state || s.state || "OBSERVED")}</td><td class="mono">${esc(fmtTime(s.time || s.breach_time))}</td></tr>
+          <tr><td class="${biasClass(s.direction)}">${esc(s.event || s.sweep_type || "SWEEP")}${s.liquidity_id ? ` <span class="tag-muted">(${esc(s.liquidity_id)})</span>` : ""}</td><td class="num-cell">${fmtNum(s.level ?? s.reference_level ?? s.reference_price)}</td><td class="${biasClass(s.lifecycle_state || s.state)}">${esc(s.lifecycle_state || s.state || "OBSERVED")}${s.touches ? ` (${s.touches}t)` : ""}</td><td class="mono">${esc(fmtTime(s.time || s.breach_time))}</td></tr>
         `).join("") || '<tr><td colspan="4" class="tag-muted">No sweeps recorded in current window.</td></tr>';
 
         $("liq-depth-conc").innerHTML = `
@@ -4100,7 +4118,7 @@
         `).join("") || '<div class="tag-bull">No active Data Quality Gate errors.</div>';
 
         $("ev-alerts-list").innerHTML = (ledger.records || []).slice(0, 15).map((a) => `
-          <div style="display:flex; justify-content:space-between; font-size:11px;"><span><strong>${esc(a.signal_id)}</strong> · ${esc(a.detail)}</span><span class="${biasClass(a.state)}">${esc(a.state)}</span></div>
+          <div style="display:flex; justify-content:space-between; gap:8px; font-size:11px;"><span><strong>${esc(a.signal_id)}</strong>${a.alert_category ? ` <span class="tag-muted">[${esc(a.alert_category)}]</span>` : ""} · ${esc(a.detail)}</span><span class="${biasClass(a.state)}">${esc(a.state)}</span></div>
         `).join("") || '<div class="tag-muted">No alert delivery records yet.</div>';
 
         const ad = sc.adaptive_decision || state.decision?.adaptive_decision || null;
@@ -4140,9 +4158,13 @@
           const rp = replayRes.replay || {};
           const vc = replayRes.version_comparison || {};
           const ar = replayRes.adaptive_replay || null;
+          const replayedBars = rp.bars_replayed ?? rp.bars_count ?? 0;
+          const rpStatus = rp.audit_status || (replayedBars === 0 ? "INCOMPLETE" : rp.deterministic ? "PASS" : "FAILED");
+          const rpCls = rpStatus === "PASS" ? "tag-bull" : rpStatus === "INCOMPLETE" ? "tag-warn" : "tag-bear";
+          const rpText = rpStatus === "PASS" ? "DETERMINISTIC PASS" : rpStatus === "INCOMPLETE" ? "INCOMPLETE" : "DRIFT DETECTED";
           $("strat-audit-list").innerHTML = `
-            <div style="display:flex; justify-content:space-between;"><span>Deterministic Replay (E25)</span><strong class="${rp.deterministic ? "tag-bull" : "tag-bear"}">${rp.deterministic ? "DETERMINISTIC PASS" : "DRIFT DETECTED"} (${rp.bars_replayed} bars)</strong></div>
-            <div style="display:flex; justify-content:space-between;"><span>No-Lookahead Auditor (E35)</span><strong class="${au.passed ? "tag-bull" : "tag-bear"}">${au.passed ? "ZERO LEAKAGE" : `${(au.violations || []).length} VIOLATIONS`}</strong></div>
+            <div style="display:flex; justify-content:space-between;"><span>Deterministic Replay (E25)</span><strong class="${rpCls}">${rpText} (${fmtInt(replayedBars)} bars${rp.skipped_bars ? `, ${rp.skipped_bars} skipped` : ""})</strong></div>
+            <div style="display:flex; justify-content:space-between;"><span>No-Lookahead Auditor (E35)</span><strong class="${au.passed && replayedBars > 0 ? "tag-bull" : replayedBars === 0 ? "tag-warn" : "tag-bear"}">${replayedBars === 0 ? "INCOMPLETE (0 BARS)" : au.passed ? "ZERO LEAKAGE" : `${(au.violations || []).length} VIOLATIONS`}</strong></div>
             <div style="display:flex; justify-content:space-between;"><span>Config Version Comparison</span><strong class="mono">${esc(vc.version_a)} (${vc.zones_a} zones) vs ${esc(vc.version_b)} (${vc.zones_b} zones)</strong></div>
             ${ar ? `<div style="display:flex; justify-content:space-between;"><span>Causal Adaptive Replay SHA-256</span><strong class="${ar.deterministic && ar.lookahead_violations === 0 ? "tag-bull" : "tag-bear"}">${ar.deterministic ? "IDENTICAL PASSES" : "DRIFT"} · ${ar.bars_evaluated} bars · Lookahead violations: ${ar.lookahead_violations}</strong></div>` : ""}
             ${(au.checks || []).map((c) => `<div style="display:flex; justify-content:space-between; font-size:11.5px;"><span>${esc(c.check)}</span><span class="${c.passed ? "tag-bull" : "tag-bear"}">${esc(c.detail)}</span></div>`).join("")}
@@ -4295,11 +4317,11 @@
           <div class="metric-cell"><span class="metric-label">INACTIVE</span><span class="metric-val tag-muted">${nCount}</span></div>
         `;
         $("ops-engines-breakdown").innerHTML = `
-          <div style="display:flex; justify-content:space-between; font-size:12px;"><strong>Core Engines (E00–E26)</strong><span class="mono">${coreEng.filter((e) => e.status === "PASS").length}/${coreEng.length} PASS</span></div>
-          <div style="display:flex; justify-content:space-between; font-size:12px;"><strong>Proposed Extensions (E27–E36)</strong><span class="mono">${propEng.filter((e) => e.status === "PASS").length}/${propEng.length} PASS</span></div>
+          <div style="display:flex; justify-content:space-between; font-size:12px;"><strong>Core Engines (E00–E26)</strong><span class="mono">${coreEng.filter((e) => e.status === "PASS").length}/${coreEng.length} IMPLEMENTED</span></div>
+          <div style="display:flex; justify-content:space-between; font-size:12px;"><strong>Implemented Extensions (E27–E36)</strong><span class="mono">${propEng.filter((e) => e.status === "PASS").length}/${propEng.length} IMPLEMENTED</span></div>
         `;
         $("health-engines-body").innerHTML = allEngines.map((e) => `
-          <tr><td class="mono"><strong>${esc(e.id)}</strong></td><td>${esc(e.engine)}</td><td class="tag-muted">${e.id < "E27" ? "CORE" : "EXTENSION"}</td><td class="${biasClass(e.status)}">${esc(e.status)}</td><td style="font-size:11px; color:var(--text-secondary);">${esc(e.detail)}</td></tr>
+          <tr><td class="mono"><strong>${esc(e.id)}</strong></td><td>${esc(e.engine)}</td><td class="tag-muted">${e.id < "E27" ? "CORE" : "EXTENSION"}</td><td class="${biasClass(e.status)}">${esc(e.execution_state || e.status)}</td><td class="mono" style="font-size:10.5px;">${esc(e.input_freshness || "--")}</td><td style="font-size:11px; color:var(--text-secondary);">${esc(e.error_or_blocker || e.detail)}</td></tr>
         `).join("");
         $("ops-logs-list").innerHTML = (logs.logs || []).slice(-35).reverse().map((l) => `
           <div style="padding:4px 0; border-bottom:1px solid var(--border);">[${esc(fmtTime(l.timestamp))}] ${esc(l.level)} ${esc(l.component)}: ${esc(l.message)}</div>

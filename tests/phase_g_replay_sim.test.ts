@@ -45,11 +45,17 @@ function makeTrendReplaySeries(count = 110): RawRow[] {
   const rows: RawRow[] = [];
   let px = 52000;
   for (let i = 0; i < count; i++) {
-    const open = px;
-    const step = i % 9 === 5 || i % 9 === 6 ? -22 : 34;
+    const phase = i % 12;
+    const open = Math.round((px + (phase === 0 ? 4 : -2)) * 100) / 100;
+    let step = 28;
+    if (phase === 5) step = -32;
+    else if (phase === 6) step = -36;
+    else if (phase === 7) step = -24;
+    else if (phase === 8) step = 45;
+    else if (phase === 9) step = 65;
     const close = Math.round((open + step) * 100) / 100;
-    const high = Math.round((Math.max(open, close) + (i % 9 === 7 ? 48 : 18)) * 100) / 100;
-    const low = Math.round((Math.min(open, close) - 18) * 100) / 100;
+    const high = Math.round((Math.max(open, close) + (phase === 4 ? 24 : 8)) * 100) / 100;
+    const low = Math.round((Math.min(open, close) - (phase === 7 ? 24 : 8)) * 100) / 100;
     px = close;
     rows.push({
       instrument: "BANKNIFTY-FUT-I",
@@ -59,7 +65,7 @@ function makeTrendReplaySeries(count = 110): RawRow[] {
       high,
       low,
       close,
-      volume: 4200 + (i % 5) * 400,
+      volume: 4000 + (phase >= 8 ? 3500 : (i % 4) * 300),
     });
   }
   return rows;

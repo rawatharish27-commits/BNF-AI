@@ -196,6 +196,7 @@ class ResearchDatabase {
           alert_id TEXT PRIMARY KEY,
           signal_id TEXT NOT NULL,
           channel TEXT NOT NULL,
+          alert_category TEXT,
           state TEXT NOT NULL,
           created_at TEXT NOT NULL,
           detail TEXT NOT NULL
@@ -353,6 +354,20 @@ class ResearchDatabase {
     safeAlter("ALTER TABLE active_signals ADD COLUMN exit_classification TEXT");
     safeAlter("ALTER TABLE active_signals ADD COLUMN eligibility_status TEXT");
     safeAlter("ALTER TABLE active_signals ADD COLUMN eligibility_reasons_json TEXT");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN research_reference_price REAL");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN simulated_fill_price REAL");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN expected_stop_price REAL");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN slippage_points REAL");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN exit_reason TEXT");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN exit_quote_time TEXT");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN exit_quote_price REAL");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN lot_size REAL");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN quantity REAL");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN gross_pnl_inr REAL");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN estimated_cost_inr REAL");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN net_pnl_inr REAL");
+    safeAlter("ALTER TABLE active_signals ADD COLUMN processed_lifecycle_events_json TEXT");
+    safeAlter("ALTER TABLE alert_ledger ADD COLUMN alert_category TEXT");
   }
 
   ping(): {
@@ -849,11 +864,14 @@ class ResearchDatabase {
         .prepare(
           `INSERT OR REPLACE INTO active_signals (
             signal_id, underlying, asset_class, instrument, expiry, direction, timeframe, signal_time,
-            entry, stop_loss, initial_stop_loss, stop_transitions_json, targets_json, risk_points, reward_ratio,
-            zone, depth_status, state, outcome, exit_classification, exit_price, exit_time,
-            pnl_points, gross_pnl_points, estimated_cost_points, net_pnl_points, unrealized_pnl_points,
+            entry, research_reference_price, simulated_fill_price, stop_loss, initial_stop_loss, expected_stop_price,
+            stop_transitions_json, processed_lifecycle_events_json, targets_json, risk_points, reward_ratio,
+            zone, depth_status, lot_size, quantity, state, outcome, exit_classification, exit_reason,
+            exit_price, exit_time, exit_quote_time, exit_quote_price, slippage_points,
+            pnl_points, gross_pnl_points, estimated_cost_points, net_pnl_points,
+            gross_pnl_inr, estimated_cost_inr, net_pnl_inr, unrealized_pnl_points,
             eligibility_status, eligibility_reasons_json, telegram_status, rationale
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           String(sig.signal_id),
@@ -865,23 +883,36 @@ class ResearchDatabase {
           String(sig.timeframe || "5m"),
           String(sig.signal_time || new Date().toISOString()),
           Number(sig.entry || 0),
+          sig.research_reference_price != null ? Number(sig.research_reference_price) : null,
+          sig.simulated_fill_price != null ? Number(sig.simulated_fill_price) : null,
           Number(sig.stop_loss || 0),
           sig.initial_stop_loss != null ? Number(sig.initial_stop_loss) : Number(sig.stop_loss || 0),
+          sig.expected_stop_price != null ? Number(sig.expected_stop_price) : null,
           JSON.stringify(Array.isArray(sig.stop_transitions) ? sig.stop_transitions : []),
+          JSON.stringify(Array.isArray(sig.processed_lifecycle_events) ? sig.processed_lifecycle_events : []),
           JSON.stringify(sig.targets || []),
           sig.risk_points != null ? Number(sig.risk_points) : null,
           sig.reward_ratio != null ? Number(sig.reward_ratio) : null,
           sig.zone ? String(sig.zone) : null,
           sig.depth_status ? String(sig.depth_status) : null,
+          sig.lot_size != null ? Number(sig.lot_size) : null,
+          sig.quantity != null ? Number(sig.quantity) : null,
           String(sig.state || "ACTIVE"),
           String(sig.outcome || "PENDING"),
           sig.exit_classification ? String(sig.exit_classification) : null,
+          sig.exit_reason ? String(sig.exit_reason) : null,
           sig.exit_price != null ? Number(sig.exit_price) : null,
           sig.exit_time ? String(sig.exit_time) : null,
+          sig.exit_quote_time ? String(sig.exit_quote_time) : null,
+          sig.exit_quote_price != null ? Number(sig.exit_quote_price) : null,
+          sig.slippage_points != null ? Number(sig.slippage_points) : null,
           sig.pnl_points != null ? Number(sig.pnl_points) : null,
           sig.gross_pnl_points != null ? Number(sig.gross_pnl_points) : null,
           sig.estimated_cost_points != null ? Number(sig.estimated_cost_points) : null,
           sig.net_pnl_points != null ? Number(sig.net_pnl_points) : null,
+          sig.gross_pnl_inr != null ? Number(sig.gross_pnl_inr) : null,
+          sig.estimated_cost_inr != null ? Number(sig.estimated_cost_inr) : null,
+          sig.net_pnl_inr != null ? Number(sig.net_pnl_inr) : null,
           sig.unrealized_pnl_points != null ? Number(sig.unrealized_pnl_points) : null,
           sig.signal_eligibility ? String(sig.signal_eligibility) : null,
           JSON.stringify(Array.isArray(sig.eligibility_reasons) ? sig.eligibility_reasons : []),
@@ -927,23 +958,36 @@ class ResearchDatabase {
           timeframe: r.timeframe || "5m",
           signal_time: r.signal_time,
           entry: Number(r.entry),
+          research_reference_price: r.research_reference_price != null ? Number(r.research_reference_price) : null,
+          simulated_fill_price: r.simulated_fill_price != null ? Number(r.simulated_fill_price) : null,
           stop_loss: Number(r.stop_loss),
           initial_stop_loss: r.initial_stop_loss != null ? Number(r.initial_stop_loss) : Number(r.stop_loss),
+          expected_stop_price: r.expected_stop_price != null ? Number(r.expected_stop_price) : null,
           stop_transitions: r.stop_transitions_json ? JSON.parse(String(r.stop_transitions_json)) : [],
+          processed_lifecycle_events: r.processed_lifecycle_events_json ? JSON.parse(String(r.processed_lifecycle_events_json)) : [],
           targets: JSON.parse(String(r.targets_json || "[]")),
           risk_points: r.risk_points != null ? Number(r.risk_points) : null,
           reward_ratio: r.reward_ratio != null ? Number(r.reward_ratio) : null,
           zone: r.zone,
           depth_status: r.depth_status,
+          lot_size: r.lot_size != null ? Number(r.lot_size) : null,
+          quantity: r.quantity != null ? Number(r.quantity) : null,
           state: r.state,
           outcome: r.outcome || "PENDING",
           exit_classification: r.exit_classification ?? null,
+          exit_reason: r.exit_reason ?? null,
           exit_price: r.exit_price != null ? Number(r.exit_price) : null,
           exit_time: r.exit_time ?? null,
+          exit_quote_time: r.exit_quote_time ?? null,
+          exit_quote_price: r.exit_quote_price != null ? Number(r.exit_quote_price) : null,
+          slippage_points: r.slippage_points != null ? Number(r.slippage_points) : null,
           pnl_points: r.pnl_points != null ? Number(r.pnl_points) : null,
           gross_pnl_points: r.gross_pnl_points != null ? Number(r.gross_pnl_points) : null,
           estimated_cost_points: r.estimated_cost_points != null ? Number(r.estimated_cost_points) : null,
           net_pnl_points: r.net_pnl_points != null ? Number(r.net_pnl_points) : null,
+          gross_pnl_inr: r.gross_pnl_inr != null ? Number(r.gross_pnl_inr) : null,
+          estimated_cost_inr: r.estimated_cost_inr != null ? Number(r.estimated_cost_inr) : null,
+          net_pnl_inr: r.net_pnl_inr != null ? Number(r.net_pnl_inr) : null,
           unrealized_pnl_points: r.unrealized_pnl_points != null ? Number(r.unrealized_pnl_points) : null,
           signal_eligibility: r.eligibility_status ?? undefined,
           eligibility_reasons: r.eligibility_reasons_json ? JSON.parse(String(r.eligibility_reasons_json)) : undefined,
@@ -1416,9 +1460,17 @@ class ResearchDatabase {
     try {
       this.db
         .prepare(
-          "INSERT OR REPLACE INTO alert_ledger (alert_id, signal_id, channel, state, created_at, detail) VALUES (?, ?, ?, ?, ?, ?)"
+          "INSERT OR REPLACE INTO alert_ledger (alert_id, signal_id, channel, alert_category, state, created_at, detail) VALUES (?, ?, ?, ?, ?, ?, ?)"
         )
-        .run(record.alert_id, record.signal_id, record.channel, record.state, record.created_at, record.detail);
+        .run(
+          record.alert_id,
+          record.signal_id,
+          record.channel,
+          record.alert_category || "RESEARCH_EVENT",
+          record.state,
+          record.created_at,
+          record.detail
+        );
       if (record.signal_id && record.signal_id !== "MANUAL") {
         if (record.state === "SENT" || record.state === "PENDING" || record.state === "RETRYING") {
           this.db
@@ -1463,7 +1515,8 @@ class ResearchDatabase {
     channel: "TELEGRAM",
     alertId: string,
     nowIso: string,
-    detail: string
+    detail: string,
+    alertCategory: AlertDeliveryRecord["alert_category"] = "RESEARCH_EVENT"
   ): { reserved: boolean; existing_state?: string } {
     if (!this.db || !signalId || signalId === "MANUAL") {
       if (this.db) {
@@ -1471,6 +1524,7 @@ class ResearchDatabase {
           alert_id: alertId,
           signal_id: signalId,
           channel,
+          alert_category: alertCategory,
           state: "PENDING",
           created_at: nowIso,
           detail,
@@ -1500,9 +1554,9 @@ class ResearchDatabase {
           .run(signalId, channel, alertId, nowIso);
         this.db
           .prepare(
-            "INSERT OR REPLACE INTO alert_ledger (alert_id, signal_id, channel, state, created_at, detail) VALUES (?, ?, ?, 'PENDING', ?, ?)"
+            "INSERT OR REPLACE INTO alert_ledger (alert_id, signal_id, channel, alert_category, state, created_at, detail) VALUES (?, ?, ?, ?, 'PENDING', ?, ?)"
           )
-          .run(alertId, signalId, channel, nowIso, detail);
+          .run(alertId, signalId, channel, alertCategory, nowIso, detail);
         this.db.exec("COMMIT");
         return { reserved: true };
       } catch (err) {
@@ -1521,15 +1575,17 @@ class ResearchDatabase {
   finalizeAlertReservation(
     signalId: string,
     channel: "TELEGRAM",
-    state: "SENT" | "FAILED" | "RETRYING" | "SUPPRESSED_DUPLICATE",
+    state: "SENT" | "FAILED" | "RETRYING" | "SUPPRESSED_DUPLICATE" | "BLOCKED_VALIDATOR",
     alertId: string,
     nowIso: string,
-    detail: string
+    detail: string,
+    alertCategory: AlertDeliveryRecord["alert_category"] = "RESEARCH_EVENT"
   ): void {
     this.recordAlertAttempt({
       alert_id: alertId,
       signal_id: signalId,
       channel,
+      alert_category: alertCategory,
       state,
       created_at: nowIso,
       detail,
@@ -1562,6 +1618,7 @@ class ResearchDatabase {
         alert_id: String(r.alert_id),
         signal_id: String(r.signal_id),
         channel: String(r.channel) as "TELEGRAM",
+        alert_category: r.alert_category ? (String(r.alert_category) as AlertDeliveryRecord["alert_category"]) : "RESEARCH_EVENT",
         state: String(r.state) as AlertDeliveryRecord["state"],
         created_at: String(r.created_at),
         detail: String(r.detail),

@@ -311,8 +311,9 @@ export function runAdaptiveDecisionEngine(input: AdaptiveDecisionCompileInput): 
   const blockedScenarios = ranked.filter((s) => s.status === "BLOCKED");
   const invalidatedScenarios = ranked.filter((s) => s.status === "INVALIDATED" || s.status === "EXPIRED");
 
-  const bullTop = ranked.find((s) => s.direction === "BULLISH" && eligibleStatuses.has(s.status));
-  const bearTop = ranked.find((s) => s.direction === "BEARISH" && eligibleStatuses.has(s.status));
+  const directionalOrStructureEligible = ranked.filter((s) => !s.regime_only && eligibleStatuses.has(s.status));
+  const bullTop = directionalOrStructureEligible.find((s) => s.direction === "BULLISH");
+  const bearTop = directionalOrStructureEligible.find((s) => s.direction === "BEARISH");
 
   const conflicts: AdaptiveDecisionReport["conflicts"] = [];
   if (bullTop && bearTop) {
@@ -350,7 +351,17 @@ export function runAdaptiveDecisionEngine(input: AdaptiveDecisionCompileInput): 
     s.blockers.some((b) => b.blocker_type === "DATA_INTEGRITY_BLOCK")
   );
 
-  const qualifiedDirectionalOrRange = ranked.filter((s) => eligibleStatuses.has(s.status));
+  const statusTier = (st: AdaptiveDecisionStatus): number =>
+    st === "CONFIRMED_AS_RESEARCH" ? 3 : st === "CANDIDATE" ? 2 : st === "DATA_WARNING" ? 1 : 0;
+  const sortedDirectional = [...directionalOrStructureEligible].sort(
+    (a, b) =>
+      statusTier(b.status) - statusTier(a.status) ||
+      b.ranking_score - a.ranking_score ||
+      b.evidence_score - a.evidence_score
+  );
+  const qualifiedDirectionalOrRange = sortedDirectional.length
+    ? sortedDirectional
+    : ranked.filter((s) => eligibleStatuses.has(s.status));
   const topQualified = qualifiedDirectionalOrRange[0] ?? null;
   const s15 = scenarios.find((s) => s.scenario_id === "S15")!;
 

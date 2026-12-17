@@ -2,6 +2,7 @@
 
 Runtime: Node.js + TypeScript modular monolith (`server.ts`, `src/*.ts`, `src/dashboard.html`, `node:sqlite` WAL).
 Execution Boundary: Read-only market research, event intelligence, deterministic replay, and paper simulation only. Zero broker order placement or trade execution routes exist.
+Readiness Contract (v2.7.2): All 37 engines (`CORE_E00_E26` + `IMPLEMENTED_EXTENSION_E27_E36`) emit standardized 9-field readiness telemetry (`registration_state`, `execution_state`, `input_availability`, `input_freshness`, `dependencies`, `output_availability`, `error_or_blocker`, `last_successful_execution`, `source_and_config_version`) plus `execution_counts`.
 
 ## Core Engines (E00–E26)
 

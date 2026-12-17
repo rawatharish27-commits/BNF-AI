@@ -52,4 +52,9 @@ Source-of-truth baseline:
 - **Sweep**: `CANDIDATE / BREACH_OBSERVED / RECLAIM_OR_REJECTION / RESOLVED / FAILED / EXPIRED / UNRESOLVED`
 - **Zone (FVG/OB)**: `CREATED / ACTIVE / TESTED / PARTIAL_MITIGATION / FULL_MITIGATION / INVALIDATED / EXPIRED`
 - **Research Case**: `WATCH / OBSERVED / CONFIRMED-AS-RESEARCH / INVALIDATED / EXPIRED / DATA_WARNING`
-- **Alert**: `PENDING / SENT / FAILED / RETRYING / SUPPRESSED_DUPLICATE`
+- **Alert**: `PENDING / SENT / FAILED / RETRYING / SUPPRESSED_DUPLICATE / BLOCKED_VALIDATOR` (categorized as `RESEARCH_EVENT`, `PAPER_LIFECYCLE`, or `SYSTEM_HEALTH`)
+
+## Canonical Engine & Validator Policies (v2.7.2)
+- `src/evidence_policy.ts`: Explicit 3-of-5 evidence rules per `S01–S15` (`SPOT` exempt from missing `E5` order flow/depth).
+- `src/telegram_validator.ts`: Pre-send guard blocking zero-lot/unsized signals, directional contradictions (`BUY` vs bearish structure / `SELL` vs bullish structure), unacknowledged competing scenario conflicts, missing option expiry/token/spread checks, invalidated zone claims, and `UNKNOWN%` / false `LIVE` leakage.
+- `tests/master_spec_regression.test.ts`: Automated verification of Phases 1–18 including T01–T15 regression scenarios.

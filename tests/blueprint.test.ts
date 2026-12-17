@@ -124,7 +124,7 @@ const SAMPLE_INSTRUMENT_MAP: Record<string, InstrumentMeta> = {
 test("Layer 1/4: E00-E36 engine contracts complete & E00 rejects contaminated or expired contracts", () => {
   assert.equal(ALL_ENGINE_CONTRACTS.length, 37);
   assert.equal(ALL_ENGINE_CONTRACTS.filter((e) => e.category === "CORE_E00_E26").length, 27);
-  assert.equal(ALL_ENGINE_CONTRACTS.filter((e) => e.category === "PROPOSED_E27_E36").length, 10);
+  assert.equal(ALL_ENGINE_CONTRACTS.filter((e) => e.category === "IMPLEMENTED_EXTENSION_E27_E36").length, 10);
 
   const validSpot = validateInstrumentContract(
     {
@@ -1467,12 +1467,13 @@ test("Layer 13: Intraday SL/target bounds, active lot sizing, trailing SL tracki
     assert.equal(store.activeSignals[0].state, "TARGET_2_HIT");
     assert.equal(store.activeSignals[0].stop_loss, 52120);
 
-    // Tick pulls back to trailed SL (52115): must emit SL_TRAILED_PROFIT and close as TARGET_HIT (+115)
+    // Tick pulls back to trailed SL (52115): must classify strictly as TRAILED_STOP_HIT (never TARGET_HIT) while preserving positive PnL (+115)
     store.liveLatest[0].last_price = 52115;
     const trailClose = store.evaluateSignalsOnTick();
     assert.equal(trailClose.length, 1);
-    assert.equal(trailClose[0].event, "SL_TRAILED_PROFIT");
-    assert.equal(store.activeSignals[0].outcome, "TARGET_HIT");
+    assert.equal(trailClose[0].event, "TRAILED_STOP_HIT");
+    assert.equal(store.activeSignals[0].outcome, "TRAILED_STOP_HIT");
+    assert.equal(store.activeSignals[0].exit_classification, "TRAILED_STOP_HIT");
     assert.equal(store.activeSignals[0].pnl_points, 115);
     assert.equal(store.hasOpenSignal("BANKNIFTY-FUT-TEST", "BANKNIFTY", "FUTURES"), false);
     assert.equal(store.inSignalCooldown("BANKNIFTY-FUT-TEST", 15 * 60_000, "BANKNIFTY", "FUTURES"), true);

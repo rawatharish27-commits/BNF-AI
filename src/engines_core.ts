@@ -388,11 +388,11 @@ export const ALL_ENGINE_CONTRACTS: EngineContractSpec[] = [
     failure_behaviour: "Validate backup integrity before restore; preserve pre-restore copy.",
     evidence_class: "OBSERVED",
   },
-  // Proposed E27-E36 Scenario Intelligence Extensions
+  // Implemented E27-E36 Scenario Intelligence Extensions
   {
     id: "E27",
-    engine: "Scenario Registry*",
-    category: "PROPOSED_E27_E36",
+    engine: "Scenario Registry",
+    category: "IMPLEMENTED_EXTENSION_E27_E36",
     implementation_priority: "EXTENSION",
     purpose: "Canonical versioned definitions for 10 scenario families (A01-J12) + 6 screenshot observations.",
     inputs: ["ScenarioCatalogue"],
@@ -404,8 +404,8 @@ export const ALL_ENGINE_CONTRACTS: EngineContractSpec[] = [
   },
   {
     id: "E28",
-    engine: "Event Relationship Engine*",
-    category: "PROPOSED_E27_E36",
+    engine: "Event Relationship Engine",
+    category: "IMPLEMENTED_EXTENSION_E27_E36",
     implementation_priority: "EXTENSION",
     purpose: "Compute chronology, dt_seconds, bars_apart, price distance and timeframe relationships.",
     inputs: ["ResearchEvents", "QualityGate"],
@@ -417,8 +417,8 @@ export const ALL_ENGINE_CONTRACTS: EngineContractSpec[] = [
   },
   {
     id: "E29",
-    engine: "Scenario Matcher*",
-    category: "PROPOSED_E27_E36",
+    engine: "Scenario Matcher",
+    category: "IMPLEMENTED_EXTENSION_E27_E36",
     implementation_priority: "EXTENSION",
     purpose: "Deterministic matching to APPROVED scenario definitions with supporting/contradictory/missing lists.",
     inputs: ["E27", "E28", "AnalyticsState"],
@@ -430,8 +430,8 @@ export const ALL_ENGINE_CONTRACTS: EngineContractSpec[] = [
   },
   {
     id: "E30",
-    engine: "Scenario Discovery*",
-    category: "PROPOSED_E27_E36",
+    engine: "Scenario Discovery",
+    category: "IMPLEMENTED_EXTENSION_E27_E36",
     implementation_priority: "EXTENSION",
     purpose: "Collect->Relate->Compare->Detect recurring novel sequences strictly as PROVISIONAL.",
     inputs: ["QualityPassedEvents", "E27"],
@@ -443,8 +443,8 @@ export const ALL_ENGINE_CONTRACTS: EngineContractSpec[] = [
   },
   {
     id: "E31",
-    engine: "Scenario Competition*",
-    category: "PROPOSED_E27_E36",
+    engine: "Scenario Competition",
+    category: "IMPLEMENTED_EXTENSION_E27_E36",
     implementation_priority: "EXTENSION",
     purpose: "Preserve simultaneous competing hypotheses side-by-side without forcing a single winner.",
     inputs: ["ScenarioMatchCandidate[]"],
@@ -456,8 +456,8 @@ export const ALL_ENGINE_CONTRACTS: EngineContractSpec[] = [
   },
   {
     id: "E32",
-    engine: "Regime Transition*",
-    category: "PROPOSED_E27_E36",
+    engine: "Regime Transition",
+    category: "IMPLEMENTED_EXTENSION_E27_E36",
     implementation_priority: "EXTENSION",
     purpose: "Record chronological Trend, Range, Volatility, and Session state transitions.",
     inputs: ["AnalyticsSnapshots", "SessionState"],
@@ -469,8 +469,8 @@ export const ALL_ENGINE_CONTRACTS: EngineContractSpec[] = [
   },
   {
     id: "E33",
-    engine: "Outcome Attribution*",
-    category: "PROPOSED_E27_E36",
+    engine: "Outcome Attribution",
+    category: "IMPLEMENTED_EXTENSION_E27_E36",
     implementation_priority: "EXTENSION",
     purpose: "Attach post-window MFE/MAE/forward return outcomes without modifying original evidence.",
     inputs: ["ScenarioCases", "FutureConfirmedBars"],
@@ -482,8 +482,8 @@ export const ALL_ENGINE_CONTRACTS: EngineContractSpec[] = [
   },
   {
     id: "E34",
-    engine: "Probability Calibration*",
-    category: "PROPOSED_E27_E36",
+    engine: "Probability Calibration",
+    category: "IMPLEMENTED_EXTENSION_E27_E36",
     implementation_priority: "EXTENSION",
     purpose: "Compute empirical frequencies & 95% Wilson intervals; return UNKNOWN if sample < minimum.",
     inputs: ["OutcomeAttributionRecord[]"],
@@ -495,8 +495,8 @@ export const ALL_ENGINE_CONTRACTS: EngineContractSpec[] = [
   },
   {
     id: "E35",
-    engine: "No-Lookahead Auditor*",
-    category: "PROPOSED_E27_E36",
+    engine: "No-Lookahead Auditor",
+    category: "IMPLEMENTED_EXTENSION_E27_E36",
     implementation_priority: "EXTENSION",
     purpose: "Verify pivot delay, zero repainting, no future candle access, and no outcome leakage.",
     inputs: ["Bars", "Swings", "LifecycleTransitions", "PaperSim"],
@@ -508,8 +508,8 @@ export const ALL_ENGINE_CONTRACTS: EngineContractSpec[] = [
   },
   {
     id: "E36",
-    engine: "Scenario Dashboard*",
-    category: "PROPOSED_E27_E36",
+    engine: "Scenario Dashboard",
+    category: "IMPLEMENTED_EXTENSION_E27_E36",
     implementation_priority: "EXTENSION",
     purpose: "Read-only Scenario Intelligence, Competition, Calibration, No-Lookahead & Paper Eval views.",
     inputs: ["E27..E35"],
@@ -723,6 +723,14 @@ export function evaluateQualityGate(params: {
 }
 
 // E08 Full 7-Stage Zone Lifecycle Evaluation (no lookahead)
+export type ZoneFreshnessState =
+  | "FRESH"
+  | "TESTED"
+  | "PARTIAL_MITIGATION"
+  | "FULL_MITIGATION"
+  | "INVALIDATED"
+  | "EXPIRED";
+
 export interface ZoneLifecycleObject {
   zone_id: string;
   zone_type: "BULLISH_OB" | "BEARISH_OB" | "BULLISH_FVG" | "BEARISH_FVG";
@@ -732,11 +740,65 @@ export interface ZoneLifecycleObject {
   upper: number;
   midpoint: number;
   lifecycle_state: ZoneLifecycleState;
+  zone_freshness: ZoneFreshnessState;
   touches: number;
   first_tested_time: string | null;
   invalidated_time: string | null;
   transitions: Array<{ from: ZoneLifecycleState | null; to: ZoneLifecycleState; time: string; reason: string }>;
   evidence_class: EvidenceLabel;
+}
+
+export interface OverlappingOpposingZoneWarning {
+  warning_code: "CONFLICTING_OPPOSING_ZONE";
+  bull_zone_id: string;
+  bear_zone_id: string;
+  bull_zone_type: string;
+  bear_zone_type: string;
+  overlap_low: number;
+  overlap_high: number;
+  detail: string;
+}
+
+export function detectOverlappingOpposingZones(
+  zones: Array<{
+    zone_id: string;
+    zone_type: string;
+    lower: number;
+    upper: number;
+    lifecycle_state?: string;
+    status?: string;
+  }>
+): OverlappingOpposingZoneWarning[] {
+  const closed = new Set(["INVALIDATED", "EXPIRED", "FULL_MITIGATION"]);
+  const openZones = zones.filter((z) => {
+    const st = String(z.lifecycle_state || z.status || "ACTIVE").toUpperCase();
+    return Number.isFinite(z.lower) && Number.isFinite(z.upper) && z.upper > z.lower && z.lower > 0 && !closed.has(st);
+  });
+  const bulls = openZones.filter((z) => z.zone_type.startsWith("BULLISH"));
+  const bears = openZones.filter((z) => z.zone_type.startsWith("BEARISH"));
+  const warnings: OverlappingOpposingZoneWarning[] = [];
+
+  for (const bz of bulls) {
+    for (const sz of bears) {
+      const ovLow = Math.max(bz.lower, sz.lower);
+      const ovHigh = Math.min(bz.upper, sz.upper);
+      if (ovHigh > ovLow) {
+        const lowR = Math.round(ovLow * 100) / 100;
+        const highR = Math.round(ovHigh * 100) / 100;
+        warnings.push({
+          warning_code: "CONFLICTING_OPPOSING_ZONE",
+          bull_zone_id: bz.zone_id,
+          bear_zone_id: sz.zone_id,
+          bull_zone_type: bz.zone_type,
+          bear_zone_type: sz.zone_type,
+          overlap_low: lowR,
+          overlap_high: highR,
+          detail: `Overlapping opposing ${bz.zone_type} [${bz.lower}–${bz.upper}] & ${sz.zone_type} [${sz.lower}–${sz.upper}] (${lowR}–${highR})`,
+        });
+      }
+    }
+  }
+  return warnings;
 }
 
 export function evaluateZoneLifecycles(
@@ -771,6 +833,9 @@ export function evaluateZoneLifecycles(
     }
 
     for (const c of candidates) {
+      if (!Number.isFinite(c.lower) || !Number.isFinite(c.upper) || c.lower <= 0 || c.upper <= c.lower) {
+        continue;
+      }
       const mid = (c.lower + c.upper) / 2;
       const isBull = c.zone_type.startsWith("BULLISH");
       let state: ZoneLifecycleState = "ACTIVE";
@@ -831,6 +896,19 @@ export function evaluateZoneLifecycles(
         }
       }
 
+      const zoneFreshness: ZoneFreshnessState =
+        state === "INVALIDATED"
+          ? "INVALIDATED"
+          : state === "EXPIRED"
+          ? "EXPIRED"
+          : state === "FULL_MITIGATION"
+          ? "FULL_MITIGATION"
+          : state === "PARTIAL_MITIGATION"
+          ? "PARTIAL_MITIGATION"
+          : state === "TESTED" || touches > 0
+          ? "TESTED"
+          : "FRESH";
+
       zones.push({
         zone_id: `${c.zone_type}_${c.origin_time}_${Math.round(c.lower * 100)}`,
         zone_type: c.zone_type,
@@ -840,6 +918,7 @@ export function evaluateZoneLifecycles(
         upper: Math.round(c.upper * 100) / 100,
         midpoint: Math.round(mid * 100) / 100,
         lifecycle_state: state,
+        zone_freshness: zoneFreshness,
         touches,
         first_tested_time: firstTested,
         invalidated_time: invalidatedAt,
@@ -854,9 +933,17 @@ export function evaluateZoneLifecycles(
 // E06 Sweep 7-Stage Lifecycle Evaluator
 export interface SweepLifecycleObject {
   sweep_id: string;
+  liquidity_id: string | null;
+  event: "SSL_SWEEP" | "BSL_SWEEP";
   direction: "BULLISH" | "BEARISH";
   reference_level: number;
+  reference_price: number;
+  level: number;
+  extreme: number;
+  touches: number;
   breach_time: string;
+  time: string;
+  source_candles: string[];
   lifecycle_state: SweepLifecycleState;
   evidence_class: EvidenceLabel;
   detail: string;
@@ -865,14 +952,47 @@ export interface SweepLifecycleObject {
 export function evaluateSweepLifecycle(
   bars: RawRow[],
   lookback = 12,
-  followBars = 4
+  followBars = 4,
+  liqLevels?: LiquidityLevelObject[]
 ): SweepLifecycleObject[] {
   const out: SweepLifecycleObject[] = [];
   if (bars.length <= lookback + 1) return out;
+  const levels = liqLevels && liqLevels.length ? liqLevels : evaluateLiquidityLevels(bars);
+
+  const matchLiquidity = (side: "BULLISH" | "BEARISH", price: number): LiquidityLevelObject | null => {
+    const allowed = side === "BULLISH" ? new Set(["SSL", "EQL", "PDL"]) : new Set(["BSL", "EQH", "PDH"]);
+    let best: LiquidityLevelObject | null = null;
+    let bestDist = Infinity;
+    for (const lv of levels) {
+      if (!allowed.has(lv.liquidity_type)) continue;
+      const d = Math.abs(lv.price - price);
+      const tol = Math.max(price * 0.004, 1e-6);
+      if (d <= tol && d < bestDist) {
+        best = lv;
+        bestDist = d;
+      }
+    }
+    return best;
+  };
+
   for (let i = lookback; i < bars.length; i++) {
     const window = bars.slice(i - lookback, i);
-    const refHigh = Math.max(...window.map((x) => x.high ?? x.close));
-    const refLow = Math.min(...window.map((x) => x.low ?? x.close));
+    let refHigh = -Infinity;
+    let refHighTime = window[0]?.timestamp || "";
+    let refLow = Infinity;
+    let refLowTime = window[0]?.timestamp || "";
+    for (const x of window) {
+      const hi = x.high ?? x.close;
+      const lo = x.low ?? x.close;
+      if (hi > refHigh) {
+        refHigh = hi;
+        refHighTime = x.timestamp;
+      }
+      if (lo < refLow) {
+        refLow = lo;
+        refLowTime = x.timestamp;
+      }
+    }
     const cur = bars[i];
     const curHi = cur.high ?? cur.close;
     const curLo = cur.low ?? cur.close;
@@ -889,16 +1009,27 @@ export function evaluateSweepLifecycle(
       } else if (i >= bars.length - 1) {
         state = cur.close >= refLow ? "RECLAIM_OR_REJECTION" : "UNRESOLVED";
       }
+      const roundedRef = Math.round(refLow * 100) / 100;
+      const matchedLiq = matchLiquidity("BULLISH", roundedRef);
       out.push({
         sweep_id: `SSL_${cur.timestamp}_${Math.round(refLow * 100)}`,
+        liquidity_id: matchedLiq?.level_id ?? `SSL_WINDOW_${refLowTime}_${Math.round(refLow * 100)}`,
+        event: "SSL_SWEEP",
         direction: "BULLISH",
-        reference_level: Math.round(refLow * 100) / 100,
+        reference_level: roundedRef,
+        reference_price: roundedRef,
+        level: roundedRef,
+        extreme: Math.round(curLo * 100) / 100,
+        touches: matchedLiq ? Math.max(1, matchedLiq.touches) : 1,
         breach_time: cur.timestamp,
+        time: cur.timestamp,
+        source_candles: [refLowTime, cur.timestamp].filter(Boolean),
         lifecycle_state: state,
         evidence_class: "DERIVED",
         detail: `SSL breach below ${refLow.toFixed(2)} -> ${state}`,
       });
-    } else if (curHi > refHigh) {
+    }
+    if (curHi > refHigh) {
       let state: SweepLifecycleState = cur.close <= refHigh ? "RECLAIM_OR_REJECTION" : "BREACH_OBSERVED";
       const endIdx = Math.min(bars.length - 1, i + followBars);
       const after = bars.slice(i + 1, endIdx + 1);
@@ -910,11 +1041,21 @@ export function evaluateSweepLifecycle(
       } else if (i >= bars.length - 1) {
         state = cur.close <= refHigh ? "RECLAIM_OR_REJECTION" : "UNRESOLVED";
       }
+      const roundedRef = Math.round(refHigh * 100) / 100;
+      const matchedLiq = matchLiquidity("BEARISH", roundedRef);
       out.push({
         sweep_id: `BSL_${cur.timestamp}_${Math.round(refHigh * 100)}`,
+        liquidity_id: matchedLiq?.level_id ?? `BSL_WINDOW_${refHighTime}_${Math.round(refHigh * 100)}`,
+        event: "BSL_SWEEP",
         direction: "BEARISH",
-        reference_level: Math.round(refHigh * 100) / 100,
+        reference_level: roundedRef,
+        reference_price: roundedRef,
+        level: roundedRef,
+        extreme: Math.round(curHi * 100) / 100,
+        touches: matchedLiq ? Math.max(1, matchedLiq.touches) : 1,
         breach_time: cur.timestamp,
+        time: cur.timestamp,
+        source_candles: [refHighTime, cur.timestamp].filter(Boolean),
         lifecycle_state: state,
         evidence_class: "DERIVED",
         detail: `BSL breach above ${refHigh.toFixed(2)} -> ${state}`,
@@ -931,6 +1072,9 @@ export interface FourFamilyStatus {
   supporting: string[];
   contradictory: string[];
   missing: string[];
+  supporting_evidence?: string[];
+  contradictory_evidence?: string[];
+  missing_evidence?: string[];
   evidence_class: EvidenceLabel;
 }
 
@@ -948,15 +1092,24 @@ export function evaluateFourFamilies(params: {
   hasBearZoneRetest: boolean;
   qualityState: QualityState;
 }): FourFamilyStatus[] {
+  const withAliases = (item: FourFamilyStatus): FourFamilyStatus => ({
+    ...item,
+    supporting_evidence: item.supporting,
+    contradictory_evidence: item.contradictory,
+    missing_evidence: item.missing,
+  });
+
   if (params.qualityState === "INVALID") {
-    return (["BULLISH_REVERSAL", "BEARISH_REVERSAL", "BULLISH_CONTINUATION", "BEARISH_CONTINUATION"] as const).map((f) => ({
-      family: f,
-      state: "DATA_WARNING",
-      supporting: [],
-      contradictory: ["Data quality gate INVALID"],
-      missing: [],
-      evidence_class: "UNKNOWN",
-    }));
+    return (["BULLISH_REVERSAL", "BEARISH_REVERSAL", "BULLISH_CONTINUATION", "BEARISH_CONTINUATION"] as const).map((f) =>
+      withAliases({
+        family: f,
+        state: "DATA_WARNING",
+        supporting: [],
+        contradictory: ["Data quality gate INVALID"],
+        missing: [],
+        evidence_class: "UNKNOWN",
+      })
+    );
   }
 
   // Bullish Reversal: SSL breach followed by downward continuation MUST NOT become bullish reversal
@@ -1045,10 +1198,10 @@ export function evaluateFourFamilies(params: {
       : "UNRESOLVED";
 
   return [
-    { family: "BULLISH_REVERSAL", state: bullRevState, supporting: bullRevSup, contradictory: bullRevCon, missing: bullRevMis, evidence_class: "HYPOTHESIS" },
-    { family: "BEARISH_REVERSAL", state: bearRevState, supporting: bearRevSup, contradictory: bearRevCon, missing: bearRevMis, evidence_class: "HYPOTHESIS" },
-    { family: "BULLISH_CONTINUATION", state: bullContState, supporting: bullContSup, contradictory: bullContCon, missing: bullContMis, evidence_class: "HYPOTHESIS" },
-    { family: "BEARISH_CONTINUATION", state: bearContState, supporting: bearContSup, contradictory: bearContCon, missing: bearContMis, evidence_class: "HYPOTHESIS" },
+    withAliases({ family: "BULLISH_REVERSAL", state: bullRevState, supporting: bullRevSup, contradictory: bullRevCon, missing: bullRevMis, evidence_class: "HYPOTHESIS" }),
+    withAliases({ family: "BEARISH_REVERSAL", state: bearRevState, supporting: bearRevSup, contradictory: bearRevCon, missing: bearRevMis, evidence_class: "HYPOTHESIS" }),
+    withAliases({ family: "BULLISH_CONTINUATION", state: bullContState, supporting: bullContSup, contradictory: bullContCon, missing: bullContMis, evidence_class: "HYPOTHESIS" }),
+    withAliases({ family: "BEARISH_CONTINUATION", state: bearContState, supporting: bearContSup, contradictory: bearContCon, missing: bearContMis, evidence_class: "HYPOTHESIS" }),
   ];
 }
 
@@ -1058,16 +1211,37 @@ export function runDeterministicReplayCheck(
   config: ResearchConfig
 ): {
   deterministic: boolean;
+  audit_status: "PASS" | "INCOMPLETE" | "FAILED";
   run1_hash: string;
   run2_hash: string;
   bars_count: number;
+  bars_replayed: number;
+  expected_bars: number;
+  processed_bars: number;
+  skipped_bars: number;
+  invalid_bars: number;
+  data_range: { from: string | null; to: string | null };
   zones_count: number;
   sweeps_count: number;
 } {
+  let invalidBars = 0;
+  const validRows = rows.filter((r) => {
+    const tsOk = Number.isFinite(Date.parse(String(r?.timestamp || "")));
+    const closeOk = typeof r?.close === "number" && Number.isFinite(r.close) && r.close > 0;
+    if (!tsOk || !closeOk) {
+      invalidBars++;
+      return false;
+    }
+    return true;
+  });
+  const sorted = validRows.slice().sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+
   const executeOnce = () => {
-    const clean = rows.slice().sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
-    const zones = evaluateZoneLifecycles(clean, 60);
-    const sweeps = evaluateSweepLifecycle(clean, 12, config.sweep_followup_bars);
+    const zones = evaluateZoneLifecycles(sorted, 60, {
+      fvgMinGap: config.fvg_min_gap,
+      obMinimumBody: config.ob_minimum_body,
+    });
+    const sweeps = evaluateSweepLifecycle(sorted, 12, config.sweep_followup_bars);
     const payload = JSON.stringify({ config_hash: config.config_hash, zones, sweeps });
     return {
       hash: crypto.createHash("sha256").update(payload).digest("hex"),
@@ -1077,11 +1251,26 @@ export function runDeterministicReplayCheck(
   };
   const r1 = executeOnce();
   const r2 = executeOnce();
+  const deterministic = r1.hash === r2.hash;
+  const barsReplayed = sorted.length;
+  const auditStatus: "PASS" | "INCOMPLETE" | "FAILED" =
+    barsReplayed === 0 ? "INCOMPLETE" : deterministic && invalidBars === 0 ? "PASS" : "FAILED";
+
   return {
-    deterministic: r1.hash === r2.hash,
+    deterministic,
+    audit_status: auditStatus,
     run1_hash: r1.hash,
     run2_hash: r2.hash,
-    bars_count: rows.length,
+    bars_count: barsReplayed,
+    bars_replayed: barsReplayed,
+    expected_bars: rows.length,
+    processed_bars: barsReplayed,
+    skipped_bars: rows.length - barsReplayed,
+    invalid_bars: invalidBars,
+    data_range: {
+      from: sorted[0]?.timestamp ?? null,
+      to: sorted[sorted.length - 1]?.timestamp ?? null,
+    },
     zones_count: r1.zonesCount,
     sweeps_count: r1.sweepsCount,
   };

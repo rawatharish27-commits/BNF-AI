@@ -89,6 +89,7 @@ export function evaluateP1StructureLiquidity(ctx: EvidenceEvaluationContext): Ev
       methodology: "Protected Swing HH/HL/LH/LL, BOS/CHoCH, EQH/EQL & Sweep Lifecycle (E04/E06/E07)",
       confidence: 0,
       reasons: ["Fewer than 8 bars available for structure & liquidity derivation."],
+      contradictory_evidence: [],
       missing_dependencies: ["min_8_ohlc_bars"],
       missing_data_reason: "Insufficient OHLC bars",
       data_quality: ctx.dataContract.overall_status,
@@ -152,6 +153,10 @@ export function evaluateP1StructureLiquidity(ctx: EvidenceEvaluationContext): Ev
   }
   if (!reasons.length) reasons.push("Consolidating swings with no active BOS/CHoCH or reclaimed sweep.");
 
+  const p1Contras: string[] = [];
+  if (isBullBreak && sweepDir === "BEARISH") p1Contras.push("BULLISH_BREAK_OPPOSES_BSL_SWEEP_REJECTION");
+  if (isBearBreak && sweepDir === "BULLISH") p1Contras.push("BEARISH_BREAK_OPPOSES_SSL_SWEEP_RECLAIM");
+
   const dqStatus: FieldQualityStatus = ctx.dataContract.ohlc_valid ? ctx.dataContract.overall_status : "INVALID";
   return {
     id: "P1",
@@ -179,6 +184,7 @@ export function evaluateP1StructureLiquidity(ctx: EvidenceEvaluationContext): Ev
     methodology: "Protected Swing HH/HL/LH/LL, BOS/CHoCH, EQH/EQL & Sweep Lifecycle (E04/E06/E07)",
     confidence: dqStatus === "AVAILABLE" ? 0.9 : dqStatus === "STALE" ? 0.55 : 0.25,
     reasons,
+    contradictory_evidence: p1Contras,
     missing_dependencies: dqStatus === "AVAILABLE" ? [] : ["fresh_valid_ohlc"],
     missing_data_reason: dqStatus === "AVAILABLE" ? null : `OHLC status is ${dqStatus}`,
     data_quality: dqStatus,
@@ -209,6 +215,7 @@ export function evaluateP2DisplacementMomentum(ctx: EvidenceEvaluationContext): 
       methodology: "Adaptive ATR Range Expansion, 2-Bar Impulse Follow-Through & Relative Volume (E09)",
       confidence: 0,
       reasons: ["Fewer than 6 bars available for displacement evaluation."],
+      contradictory_evidence: [],
       missing_dependencies: ["min_6_ohlc_bars"],
       missing_data_reason: "Insufficient bars for ATR displacement",
       data_quality: ctx.dataContract.overall_status,
@@ -339,6 +346,7 @@ export function evaluateP2DisplacementMomentum(ctx: EvidenceEvaluationContext): 
     methodology: "Adaptive ATR Range Expansion, 2-Bar Impulse Follow-Through & Relative Volume (E09)",
     confidence: ctx.dataContract.overall_status === "AVAILABLE" ? (rvol !== null ? 0.92 : 0.78) : 0.5,
     reasons,
+    contradictory_evidence: failedDisp ? ["OPPOSING_CLOSE_REJECTION_FAILED_DISPLACEMENT"] : [],
     missing_dependencies: missingDeps,
     missing_data_reason: missingDeps.includes("volume") ? "Bar volume unavailable for RVOL weighting" : null,
     data_quality: ctx.dataContract.overall_status,
@@ -371,6 +379,7 @@ export function evaluateP3ZonesReaction(ctx: EvidenceEvaluationContext): Evidenc
       methodology: "7-Stage FVG & Order-Block Lifecycle Tracking (E08)",
       confidence: 0,
       reasons: ["Insufficient bars to construct FVG/OB zones."],
+      contradictory_evidence: [],
       missing_dependencies: ["min_6_bars_for_zones"],
       missing_data_reason: "Insufficient bars",
       data_quality: ctx.dataContract.overall_status,
@@ -455,6 +464,7 @@ export function evaluateP3ZonesReaction(ctx: EvidenceEvaluationContext): Evidenc
     methodology: "7-Stage FVG & Order-Block Lifecycle Tracking (E08)",
     confidence: zones.length > 0 ? 0.85 : 0.65,
     reasons,
+    contradictory_evidence: isRetestingBull && isRetestingBear ? ["OVERLAPPING_OPPOSING_BULL_AND_BEAR_ZONES"] : [],
     missing_dependencies: missingDeps,
     missing_data_reason: separated.fvg_zones.length === 0 ? "No qualifying FVG detected in recent bars" : null,
     data_quality: ctx.dataContract.overall_status,
@@ -493,6 +503,7 @@ export function evaluateP4HigherTimeframe(ctx: EvidenceEvaluationContext): Evide
       methodology: "Multi-Timeframe Structure & Auction Value Area Alignment",
       confidence: 0.2,
       reasons: ["All Higher-Timeframe series (30m/1h/1D/1W) are UNAVAILABLE."],
+      contradictory_evidence: [],
       missing_dependencies: htfRows.map((r) => `htf_${r.timeframe}`),
       missing_data_reason: "No HTF history bars loaded",
       data_quality: "UNKNOWN",
@@ -545,6 +556,7 @@ export function evaluateP4HigherTimeframe(ctx: EvidenceEvaluationContext): Evide
     methodology: "Multi-Timeframe Structure & Auction Value Area Alignment",
     confidence: round2(Math.min(0.95, 0.35 + coverageRatio * 0.55)),
     reasons,
+    contradictory_evidence: direction === "MIXED" ? ["HTF_MULTI_TIMEFRAME_DIRECTION_CONFLICT"] : [],
     missing_dependencies: unavailHtf.map((tf) => `htf_${tf}`),
     missing_data_reason: unavailHtf.length ? `Unavailable HTF windows: ${unavailHtf.join(", ")}` : null,
     data_quality: "AVAILABLE",
@@ -582,6 +594,7 @@ export function evaluateP5DerivativesMicrostructure(ctx: EvidenceEvaluationConte
       methodology: "Futures OI Regime, Options PCR/IV Skew & Mode 3 Depth Imbalance (E11/E12/E15/E16)",
       confidence: 0,
       reasons: ["SPOT index series does not carry Futures OI, Options chain or exchange depth; non-blocking for price-structure scenarios."],
+      contradictory_evidence: [],
       missing_dependencies: ["futures_oi", "market_depth", "options_chain"],
       missing_data_reason: "SPOT index lacks derivatives/depth fields (NOT_SUPPORTED)",
       data_quality: "NOT_SUPPORTED",
@@ -618,6 +631,7 @@ export function evaluateP5DerivativesMicrostructure(ctx: EvidenceEvaluationConte
       methodology: "Futures OI Regime, Options PCR/IV Skew & Mode 3 Depth Imbalance (E11/E12/E15/E16)",
       confidence: 0,
       reasons: ["Futures OI, Depth & Options Greeks are currently unavailable (UNKNOWN — never defaulted to 0)."],
+      contradictory_evidence: [],
       missing_dependencies: missingDeps,
       missing_data_reason: "Live derivatives & depth streams unavailable",
       data_quality: "UNKNOWN",
@@ -694,6 +708,7 @@ export function evaluateP5DerivativesMicrostructure(ctx: EvidenceEvaluationConte
     methodology: "Futures OI Regime, Options PCR/IV Skew & Mode 3 Depth Imbalance (E11/E12/E15/E16)",
     confidence: round2(availableSignals / 4),
     reasons: reasons.length ? reasons : [`${availableSignals}/4 derivatives metrics active without strong directional skew`],
+    contradictory_evidence: bullPoints > 0 && bearPoints > 0 && Math.abs(bullPoints - bearPoints) <= 10 ? ["OI_DEPTH_PCR_DIRECTIONAL_DIVERGENCE"] : [],
     missing_dependencies: missingDeps,
     missing_data_reason: missingDeps.length ? `Partial derivatives availability (missing: ${missingDeps.join(", ")})` : null,
     data_quality: dq,
@@ -764,6 +779,10 @@ export function evaluateP6DataSessionRisk(ctx: EvidenceEvaluationContext): Evide
     methodology: "Scoped Data Quality Contract, IST Session State & Risk Boundary Audit (E00/E02)",
     confidence: dqStatus === "AVAILABLE" ? (isOpen && !quoteStale ? 0.95 : 0.75) : 0.2,
     reasons,
+    contradictory_evidence: [
+      ...(quoteStale ? ["LIVE_TICKS_STALE_OR_DISCONNECTED"] : []),
+      ...(ctx.rrCandidate != null && ctx.rrCandidate < ctx.thresholdProfile.rr_min ? ["CANDIDATE_RR_BELOW_THRESHOLD"] : []),
+    ],
     missing_dependencies: missingDeps,
     missing_data_reason: missingDeps.length ? missingDeps.join(", ") : null,
     data_quality: status,
@@ -772,6 +791,13 @@ export function evaluateP6DataSessionRisk(ctx: EvidenceEvaluationContext): Evide
 }
 
 export function evaluateAllEvidenceModules(ctx: EvidenceEvaluationContext): EvidenceModuleOutput[] {
+  const evalIso = new Date().toISOString();
+  const prov = {
+    source: ctx.instrument,
+    asset_class: String(ctx.assetClass),
+    timeframe: ctx.timeframe,
+    mode_tag: ctx.modeTag ?? ctx.dataContract.mode,
+  };
   return [
     evaluateP1StructureLiquidity(ctx),
     evaluateP2DisplacementMomentum(ctx),
@@ -779,5 +805,10 @@ export function evaluateAllEvidenceModules(ctx: EvidenceEvaluationContext): Evid
     evaluateP4HigherTimeframe(ctx),
     evaluateP5DerivativesMicrostructure(ctx),
     evaluateP6DataSessionRisk(ctx),
-  ];
+  ].map((m) => ({
+    ...m,
+    evaluation_timestamp: evalIso,
+    evidence_timestamp: m.timestamp,
+    provenance: prov,
+  }));
 }
