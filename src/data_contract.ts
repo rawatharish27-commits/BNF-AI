@@ -1,12 +1,21 @@
 import type {
+  AssetFreshnessPolicy,
+  CrossFeedDependencyReport,
   DataQualityIssue,
   FieldQualityEntry,
   FieldQualityStatus,
   InstrumentDuplicateFinding,
   InstrumentIdentity,
   InstrumentMeta,
+  MarketObservation,
+  ObservationLatencyMetrics,
+  ObservationValidationChecks,
+  ObservationValidationReport,
+  PerInstrumentFreshnessState,
   RawRow,
   ScopedDataContract,
+  SessionAwareFreshnessResult,
+  TimeframeFreshnessPolicy,
   TimeframeKey,
 } from "./types.js";
 
@@ -696,5 +705,507 @@ export function assessScopedDataContract(params: ScopedQualityAssessmentParams):
     optional_degraded_fields: optionalDegradedFields,
     fields,
     issues: issues.slice(-50),
+  };
+}
+
+export const ASSET_FRESHNESS_POLICIES: Record<AssetClassType, AssetFreshnessPolicy> = {
+  SPOT: {
+    asset_class: "SPOT",
+    live_open_stale_seconds: 30,
+    live_pre_open_stale_seconds: 60,
+    closed_max_age_hours: 96,
+    requires_depth_sync: false,
+    description: "Index spot price ticks during active cash market session",
+  },
+  FUTURES: {
+    asset_class: "FUTURES",
+    live_open_stale_seconds: 20,
+    live_pre_open_stale_seconds: 60,
+    closed_max_age_hours: 96,
+    requires_depth_sync: true,
+    description: "Active near-month futures quotes and L1-L5 depth stream",
+  },
+  OPTIONS: {
+    asset_class: "OPTIONS",
+    live_open_stale_seconds: 120,
+    live_pre_open_stale_seconds: 180,
+    closed_max_age_hours: 96,
+    requires_depth_sync: false,
+    description: "Active options contracts and option Greeks snapshots",
+  },
+  EQUITY: {
+    asset_class: "EQUITY",
+    live_open_stale_seconds: 90,
+    live_pre_open_stale_seconds: 180,
+    closed_max_age_hours: 96,
+    requires_depth_sync: false,
+    description: "Cash equity NIFTY 500 universe constituent ticks",
+  },
+  COMMODITY: {
+    asset_class: "COMMODITY",
+    live_open_stale_seconds: 60,
+    live_pre_open_stale_seconds: 120,
+    closed_max_age_hours: 96,
+    requires_depth_sync: true,
+    description: "MCX commodity active contracts across day & evening sessions",
+  },
+};
+
+export const TIMEFRAME_FRESHNESS_POLICIES: Record<TimeframeKey, TimeframeFreshnessPolicy> = {
+  "1m": { timeframe: "1m", max_age_seconds_during_session: 120, grace_period_seconds: 30 },
+  "3m": { timeframe: "3m", max_age_seconds_during_session: 240, grace_period_seconds: 60 },
+  "5m": { timeframe: "5m", max_age_seconds_during_session: 360, grace_period_seconds: 90 },
+  "15m": { timeframe: "15m", max_age_seconds_during_session: 1080, grace_period_seconds: 180 },
+  "30m": { timeframe: "30m", max_age_seconds_during_session: 2160, grace_period_seconds: 300 },
+  "1h": { timeframe: "1h", max_age_seconds_during_session: 4320, grace_period_seconds: 600 },
+  "4h": { timeframe: "4h", max_age_seconds_during_session: 17280, grace_period_seconds: 1800 },
+  "1D": { timeframe: "1D", max_age_seconds_during_session: 86400, grace_period_seconds: 7200 },
+  "1W": { timeframe: "1W", max_age_seconds_during_session: 604800, grace_period_seconds: 86400 },
+};
+
+export function computeObservationLatency(
+  obs:
+    | Pick<MarketObservation, "eventTime" | "receiveTime" | "processTime" | "persistTime">
+    | Pick<RawRow, "exchange_time" | "timestamp" | "receive_time" | "process_time" | "persist_time">
+    | Record<string, unknown>
+): ObservationLatencyMetrics {
+  const eventRaw =
+    (obs as any).eventTime ?? (obs as any).exchange_time ?? (obs as any).timestamp ?? null;
+  const receiveRaw = (obs as any).receiveTime ?? (obs as any).receive_time ?? null;
+  const processRaw = (obs as any).processTime ?? (obs as any).process_time ?? null;
+  const persistRaw = (obs as any).persistTime ?? (obs as any).persist_time ?? null;
+
+  const eventMs = eventRaw != null && eventRaw !== "" ? Date.parse(String(eventRaw)) : NaN;
+  const receiveMs = receiveRaw != null && receiveRaw !== "" ? Date.parse(String(receiveRaw)) : NaN;
+  const processMs = processRaw != null && processRaw !== "" ? Date.parse(String(processRaw)) : NaN;
+  const persistMs = persistRaw != null && persistRaw !== "" ? Date.parse(String(persistRaw)) : NaN;
+
+  // Crucial contract requirement: If exchange event timestamp is not available, receive delay MUST be UNKNOWN, NEVER coerced to 0!
+  let receive_delay_ms: number | null = null;
+  let receive_delay_status: "MEASURED" | "UNKNOWN" = "UNKNOWN";
+  if (Number.isFinite(eventMs) && eventMs > 0 && Number.isFinite(receiveMs) && receiveMs > 0) {
+    receive_delay_ms = Math.round(receiveMs - eventMs);
+    receive_delay_status = "MEASURED";
+  }
+
+  let processing_delay_ms: number | null = null;
+  let processing_delay_status: "MEASURED" | "UNKNOWN" = "UNKNOWN";
+  if (Number.isFinite(receiveMs) && receiveMs > 0 && Number.isFinite(processMs) && processMs > 0) {
+    processing_delay_ms = Math.max(0, Math.round(processMs - receiveMs));
+    processing_delay_status = "MEASURED";
+  }
+
+  let persistence_delay_ms: number | null = null;
+  let persistence_delay_status: "MEASURED" | "UNKNOWN" = "UNKNOWN";
+  if (Number.isFinite(processMs) && processMs > 0 && Number.isFinite(persistMs) && persistMs > 0) {
+    persistence_delay_ms = Math.max(0, Math.round(persistMs - processMs));
+    persistence_delay_status = "MEASURED";
+  }
+
+  return {
+    receive_delay_ms,
+    receive_delay_status,
+    processing_delay_ms,
+    processing_delay_status,
+    persistence_delay_ms,
+    persistence_delay_status,
+  };
+}
+
+export function validateMarketObservation(
+  obs: Partial<MarketObservation> & Partial<RawRow>,
+  instrumentMap?: Record<string, InstrumentMeta>,
+  opts?: {
+    allowedSources?: string[];
+    referenceDateIso?: string;
+    maxSkewSeconds?: number;
+  }
+): ObservationValidationReport {
+  const evaluatedAt = new Date().toISOString();
+  const obsId = String(obs.observationId || obs.event_id || `${obs.instrumentId || obs.instrument}:${Date.now()}`);
+  const inst = String(obs.instrumentId || obs.instrument || "").trim();
+  const reasons: string[] = [];
+
+  // 1. Instrument identity valid?
+  let instrumentIdentityValid = Boolean(inst);
+  if (!inst) {
+    reasons.push("EMPTY_INSTRUMENT_IDENTIFIER");
+  } else if (instrumentMap && Object.keys(instrumentMap).length > 0) {
+    const direct = Object.values(instrumentMap).some((m) => m.instrument === inst);
+    const keyMatch = Boolean(instrumentMap[inst]);
+    const tok = String(obs.token || (obs as any).symbolToken || "").trim();
+    const ex = String(obs.exchange || "").trim().toUpperCase();
+    const tokMatch = tok && ex ? Boolean(instrumentMap[`${ex}:${tok}`]) : false;
+    instrumentIdentityValid = direct || keyMatch || tokMatch;
+    if (!instrumentIdentityValid) {
+      reasons.push(`UNRECOGNIZED_INSTRUMENT_IN_MASTER:${inst}`);
+    }
+  }
+
+  // 2. Source allowed?
+  const source = String(obs.source || (obs as any).raw_ref || "ANGEL_ONE_SMARTAPI").trim();
+  const defaultAllowed = [
+    "ANGEL_ONE_SMARTAPI_WEBSOCKET",
+    "ANGEL_ONE_SMARTAPI_FULL",
+    "ANGEL_ONE_SMARTAPI_HISTORICAL_BACKFILL",
+    "ANGEL_ONE_OPENAPI_SCRIPMASTER",
+    "ANGEL_ONE_SMARTAPI",
+    "BROKER_OBSERVED",
+    "SMARTAPI_WS",
+    "SMARTAPI_REST",
+    "PROXY",
+  ];
+  const allowedSources = opts?.allowedSources || defaultAllowed;
+  const sourceAllowed = allowedSources.some((s) => source.toUpperCase().includes(s.toUpperCase()));
+  if (!sourceAllowed) {
+    reasons.push(`DISALLOWED_DATA_SOURCE:${source}`);
+  }
+
+  // 3. Event timestamp valid?
+  const eventRaw = obs.eventTime ?? obs.exchange_time ?? null;
+  const eventMs = eventRaw != null && eventRaw !== "" ? Date.parse(String(eventRaw)) : NaN;
+  const eventTimestampValid = Number.isFinite(eventMs) && eventMs > 0;
+  if (!eventTimestampValid && eventRaw !== null) {
+    reasons.push(`INVALID_EXCHANGE_EVENT_TIMESTAMP:${String(eventRaw)}`);
+  }
+
+  // 4. Receive timestamp valid?
+  const receiveRaw = obs.receiveTime ?? obs.receive_time ?? obs.timestamp ?? null;
+  const receiveMs = receiveRaw != null && receiveRaw !== "" ? Date.parse(String(receiveRaw)) : NaN;
+  const receiveTimestampValid = Number.isFinite(receiveMs) && receiveMs > 0;
+  if (!receiveTimestampValid) {
+    reasons.push(`INVALID_RECEIVE_TIMESTAMP:${String(receiveRaw)}`);
+  }
+
+  // Latency calculation
+  const latency = computeObservationLatency(obs);
+
+  // 5. Event/receive delay acceptable?
+  const maxSkewMs = (opts?.maxSkewSeconds ?? 60) * 1000;
+  let eventReceiveDelayAcceptable = false;
+  if (latency.receive_delay_status === "MEASURED" && latency.receive_delay_ms !== null) {
+    eventReceiveDelayAcceptable = Math.abs(latency.receive_delay_ms) <= maxSkewMs;
+    if (!eventReceiveDelayAcceptable) {
+      reasons.push(`EVENT_RECEIVE_DELAY_EXCEEDED:${latency.receive_delay_ms}ms>${maxSkewMs}ms`);
+    }
+  } else {
+    // Event timestamp missing or unparseable -> delay is UNKNOWN
+    eventReceiveDelayAcceptable = false;
+  }
+
+  // 6. Duplicate?
+  const isDuplicate =
+    obs.rejectionReason === "DUPLICATE_TICK" ||
+    (obs as any).is_duplicate === true ||
+    obs.qualityStatus === "DUPLICATE";
+  if (isDuplicate) {
+    reasons.push("DUPLICATE_OBSERVATION");
+  }
+
+  // 7. Sequence gap?
+  const hasSequenceGap =
+    (obs as any).gap_detected != null && Number((obs as any).gap_detected) > 0;
+  if (hasSequenceGap) {
+    reasons.push(`SEQUENCE_GAP_DETECTED:${(obs as any).gap_detected}`);
+  }
+
+  // 8. Price finite and positive?
+  const price = safeFiniteNumber(obs.close ?? obs.open ?? (obs as any).last_price);
+  const priceFiniteAndPositive = price !== null && price > 0;
+  if (!priceFiniteAndPositive) {
+    reasons.push(`INVALID_OR_NONPOSITIVE_PRICE:${String(obs.close ?? (obs as any).last_price)}`);
+  }
+
+  // 9. OHLC consistency?
+  const o = safeFiniteNumber(obs.open);
+  const h = safeFiniteNumber(obs.high);
+  const l = safeFiniteNumber(obs.low);
+  const c = safeFiniteNumber(obs.close);
+  let ohlcConsistency = true;
+  if (o !== null || h !== null || l !== null || c !== null) {
+    if (o === null || h === null || l === null || c === null || o <= 0 || h <= 0 || l <= 0 || c <= 0) {
+      ohlcConsistency = false;
+      reasons.push("INCOMPLETE_OR_NONPOSITIVE_OHLC_BAR");
+    } else if (h < l || h < Math.max(o, c) || l > Math.min(o, c)) {
+      ohlcConsistency = false;
+      reasons.push(`INVALID_OHLC_GEOMETRY:H=${h},L=${l},O=${o},C=${c}`);
+    }
+  }
+
+  // 10. Volume validity?
+  const volRaw = obs.volume;
+  const vol = safeFiniteNumber(volRaw);
+  const volumeValidity = volRaw == null || (vol !== null && vol >= 0);
+  if (!volumeValidity) {
+    reasons.push(`NEGATIVE_OR_NONFINITE_VOLUME:${String(volRaw)}`);
+  }
+
+  // 11. Candle completeness?
+  const isTimeframeBar = Boolean(obs.timeframe && obs.timeframe !== "TICK");
+  const candleCompleteness = isTimeframeBar
+    ? o !== null && h !== null && l !== null && c !== null && o > 0 && h > 0 && l > 0 && c > 0
+    : priceFiniteAndPositive;
+  if (isTimeframeBar && !candleCompleteness) {
+    reasons.push("INCOMPLETE_TIMEFRAME_CANDLE");
+  }
+
+  // 12. Source mode known?
+  const mode = String(obs.sourceMode || (obs as any).source_mode || "WEBSOCKET_LIVE").toUpperCase();
+  const knownModes = ["WEBSOCKET_LIVE", "REST_SNAPSHOT", "HISTORICAL_BACKFILL", "PROXY", "STATIC_CONFIG"];
+  const sourceModeKnown = knownModes.includes(mode);
+  if (!sourceModeKnown) {
+    reasons.push(`UNKNOWN_SOURCE_MODE:${mode}`);
+  }
+
+  // 13. Contract expiry valid?
+  const assetClass = normalizeAssetClass(String(obs.asset_class || (obs as any).assetClass || ""));
+  const expiry = obs.expiry ? String(obs.expiry).trim().slice(0, 10) : null;
+  const refDate = opts?.referenceDateIso ? opts.referenceDateIso.slice(0, 10) : new Date().toISOString().slice(0, 10);
+  let contractExpiryValid = true;
+  if ((assetClass === "FUTURES" || assetClass === "OPTIONS" || assetClass === "COMMODITY") && expiry) {
+    if (expiry < refDate) {
+      contractExpiryValid = false;
+      reasons.push(`EXPIRED_CONTRACT:${expiry}<${refDate}`);
+    }
+  }
+
+  // 14. Data quality state
+  let qualityState: ObservationValidationReport["quality_state"] = "HEALTHY";
+  if (isDuplicate) {
+    qualityState = "REJECTED";
+  } else if (!instrumentIdentityValid || !priceFiniteAndPositive || !ohlcConsistency || !volumeValidity || !contractExpiryValid) {
+    qualityState = "INVALID";
+  } else if (!sourceAllowed || !receiveTimestampValid || hasSequenceGap) {
+    qualityState = "DEGRADED";
+  } else if (!eventReceiveDelayAcceptable || latency.receive_delay_status === "UNKNOWN") {
+    qualityState = "SUSPECT";
+  }
+
+  const valid = qualityState === "HEALTHY" || qualityState === "SUSPECT";
+
+  return {
+    observation_id: obsId,
+    instrument_id: inst,
+    valid,
+    quality_state: qualityState,
+    checks: {
+      instrument_identity_valid: instrumentIdentityValid,
+      source_allowed: sourceAllowed,
+      event_timestamp_valid: eventTimestampValid,
+      receive_timestamp_valid: receiveTimestampValid,
+      event_receive_delay_acceptable: eventReceiveDelayAcceptable,
+      duplicate: isDuplicate,
+      sequence_gap: hasSequenceGap,
+      price_finite_and_positive: priceFiniteAndPositive,
+      ohlc_consistency: ohlcConsistency,
+      volume_validity: volumeValidity,
+      candle_completeness: candleCompleteness,
+      source_mode_known: sourceModeKnown,
+      contract_expiry_valid: contractExpiryValid,
+    },
+    latency,
+    reasons,
+    evaluated_at: evaluatedAt,
+  };
+}
+
+export function getExchangeSessionState(
+  exchange = "NSE",
+  now = new Date(),
+  holidays: string[] = []
+): "OPEN" | "PRE_OPEN" | "CLOSED_AFTER_HOURS" | "CLOSED_WEEKEND" | "CLOSED_HOLIDAY" {
+  const ex = exchange.toUpperCase();
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    weekday: "short",
+  }).formatToParts(now);
+
+  const map: Record<string, string> = {};
+  for (const p of parts) {
+    map[p.type] = p.value;
+  }
+  if (map.weekday === "Sat" || map.weekday === "Sun") {
+    return "CLOSED_WEEKEND";
+  }
+  const isoDate = `${map.year}-${map.month}-${map.day}`;
+  if (holidays.includes(isoDate)) {
+    return "CLOSED_HOLIDAY";
+  }
+  const hhmm = `${map.hour}:${map.minute}`;
+
+  if (ex === "MCX") {
+    // MCX Commodity trading session: 09:00 - 23:30 (or 23:55)
+    if (hhmm < "08:45") return "CLOSED_AFTER_HOURS";
+    if (hhmm >= "08:45" && hhmm < "09:00") return "PRE_OPEN";
+    if (hhmm >= "09:00" && hhmm < "23:30") return "OPEN";
+    return "CLOSED_AFTER_HOURS";
+  }
+
+  // NSE / NFO / BSE / BFO standard equity & derivative trading session
+  if (hhmm < "09:00") return "CLOSED_AFTER_HOURS";
+  if (hhmm >= "09:00" && hhmm < "09:15") return "PRE_OPEN";
+  if (hhmm >= "09:15" && hhmm < "15:30") return "OPEN";
+  return "CLOSED_AFTER_HOURS";
+}
+
+export function evaluateSessionAwareFreshness(params: {
+  instrumentId: string;
+  assetClass?: string;
+  exchange?: string;
+  lastExchangeTimestamp?: string | null;
+  lastReceiveTimestamp?: string | null;
+  now?: Date;
+  holidays?: string[];
+  timeframe?: TimeframeKey;
+}): SessionAwareFreshnessResult {
+  const now = params.now || new Date();
+  const nowMs = now.getTime();
+  const evaluatedAt = now.toISOString();
+  const inst = String(params.instrumentId || "").trim();
+  const assetClass = normalizeAssetClass(params.assetClass || "");
+  const exchange = String(params.exchange || (assetClass === "COMMODITY" ? "MCX" : assetClass === "EQUITY" || assetClass === "SPOT" ? "NSE" : "NFO")).toUpperCase();
+  const policy = ASSET_FRESHNESS_POLICIES[assetClass] || ASSET_FRESHNESS_POLICIES.SPOT;
+
+  const sessionState = getExchangeSessionState(exchange, now, params.holidays || []);
+
+  const refIso = params.lastReceiveTimestamp || params.lastExchangeTimestamp || null;
+  const refMs = refIso ? Date.parse(refIso) : NaN;
+  const ageSeconds = Number.isFinite(refMs) ? Math.max(0, Math.round((nowMs - refMs) / 1000)) : null;
+
+  let freshness: SessionAwareFreshnessResult["freshness"] = "UNAVAILABLE";
+  let dataQualityStatus: SessionAwareFreshnessResult["data_quality_status"] = "UNKNOWN";
+  let maxAllowedStaleSeconds = policy.live_open_stale_seconds;
+  let policyBasis = `Live session evaluation (${assetClass} threshold: ${maxAllowedStaleSeconds}s)`;
+
+  if (sessionState === "CLOSED_WEEKEND" || sessionState === "CLOSED_HOLIDAY" || sessionState === "CLOSED_AFTER_HOURS") {
+    maxAllowedStaleSeconds = policy.closed_max_age_hours * 3600;
+    const isWithinClosedLimit = ageSeconds !== null && ageSeconds <= maxAllowedStaleSeconds;
+    if (isWithinClosedLimit) {
+      freshness = "SESSION_CLOSED_VALID";
+      dataQualityStatus = "HEALTHY";
+      policyBasis = `Exchange session closed (${sessionState}); quote reflects valid preceding session close (age ${Math.round((ageSeconds || 0) / 3600)}h <= ${policy.closed_max_age_hours}h)`;
+    } else if (ageSeconds !== null) {
+      freshness = "HISTORICAL_RESEARCH";
+      dataQualityStatus = "DEGRADED";
+      policyBasis = `Exchange session closed (${sessionState}); quote exceeds ${policy.closed_max_age_hours}h closed-session limit`;
+    } else {
+      freshness = "UNAVAILABLE";
+      dataQualityStatus = "UNKNOWN";
+      policyBasis = `Exchange session closed (${sessionState}); no quote timestamp recorded`;
+    }
+  } else if (sessionState === "PRE_OPEN") {
+    maxAllowedStaleSeconds = policy.live_pre_open_stale_seconds;
+    if (ageSeconds !== null && ageSeconds <= maxAllowedStaleSeconds) {
+      freshness = "LIVE_FRESH";
+      dataQualityStatus = "HEALTHY";
+      policyBasis = `Pre-open session active; quote within pre-open threshold (${maxAllowedStaleSeconds}s)`;
+    } else {
+      freshness = ageSeconds !== null ? "LIVE_STALE" : "UNAVAILABLE";
+      dataQualityStatus = ageSeconds !== null ? "DEGRADED" : "UNKNOWN";
+      policyBasis = `Pre-open session active; quote age (${ageSeconds ?? "--"}s) exceeds threshold (${maxAllowedStaleSeconds}s)`;
+    }
+  } else {
+    // OPEN session
+    maxAllowedStaleSeconds = policy.live_open_stale_seconds;
+    if (ageSeconds !== null && ageSeconds <= maxAllowedStaleSeconds) {
+      freshness = "LIVE_FRESH";
+      dataQualityStatus = "HEALTHY";
+      policyBasis = `Market open; ${assetClass} live quote fresh (${ageSeconds}s <= ${maxAllowedStaleSeconds}s)`;
+    } else if (ageSeconds !== null) {
+      freshness = "LIVE_STALE";
+      dataQualityStatus = "DEGRADED";
+      policyBasis = `Market open; ${assetClass} live quote stale (${ageSeconds}s > ${maxAllowedStaleSeconds}s)`;
+    } else {
+      freshness = "UNAVAILABLE";
+      dataQualityStatus = "UNKNOWN";
+      policyBasis = "Market open; no valid quote timestamp available";
+    }
+  }
+
+  return {
+    instrument_id: inst,
+    asset_class: assetClass,
+    exchange,
+    session_state: sessionState,
+    age_seconds: ageSeconds,
+    max_allowed_stale_seconds: maxAllowedStaleSeconds,
+    freshness,
+    data_quality_status: dataQualityStatus,
+    policy_basis: policyBasis,
+    evaluated_at: evaluatedAt,
+  };
+}
+
+export function evaluateCrossFeedDependencies(params: {
+  targetUnderlying: string;
+  feeds: Array<{
+    instrument: string;
+    assetClass: string;
+    role: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | "COMMODITY" | "MACRO";
+    freshnessResult: SessionAwareFreshnessResult;
+    requiredForDecision?: boolean;
+  }>;
+  decisionType?: "DIRECTIONAL_FUTURES" | "OPTIONS_SETUP" | "CASH_EQUITY";
+}): CrossFeedDependencyReport {
+  const evaluatedAt = new Date().toISOString();
+  const feedsMap: CrossFeedDependencyReport["feeds"] = {};
+  const staleDependencies: string[] = [];
+  const blockedReasons: string[] = [];
+
+  for (const f of params.feeds) {
+    const isStale =
+      f.freshnessResult.freshness === "LIVE_STALE" ||
+      f.freshnessResult.freshness === "UNAVAILABLE";
+    const isRequired =
+      f.requiredForDecision ??
+      (params.decisionType === "DIRECTIONAL_FUTURES"
+        ? f.role === "SPOT" || f.role === "FUTURES"
+        : params.decisionType === "OPTIONS_SETUP"
+        ? f.role === "SPOT" || f.role === "OPTIONS"
+        : params.decisionType === "CASH_EQUITY"
+        ? f.role === "EQUITY"
+        : true);
+
+    const feedReasons: string[] = [];
+    if (isStale) {
+      feedReasons.push(`Feed ${f.instrument} (${f.role}) is ${f.freshnessResult.freshness} (${f.freshnessResult.policy_basis})`);
+      if (isRequired) {
+        staleDependencies.push(f.instrument);
+        blockedReasons.push(`Required dependency '${f.instrument}' (${f.role}) is stale/unavailable, degrading decision quality`);
+      }
+    }
+
+    feedsMap[f.instrument] = {
+      instrument: f.instrument,
+      asset_class: f.assetClass,
+      freshness: f.freshnessResult.freshness,
+      data_quality: f.freshnessResult.data_quality_status,
+      required_for_decision: isRequired,
+      reasons: feedReasons,
+    };
+  }
+
+  const decisionAffected = staleDependencies.length > 0;
+  const overallDecisionQuality: CrossFeedDependencyReport["overall_decision_quality"] =
+    staleDependencies.length > 1
+      ? "BLOCKED"
+      : staleDependencies.length === 1
+      ? "DEGRADED"
+      : "HEALTHY";
+
+  return {
+    target_underlying: params.targetUnderlying,
+    evaluated_at: evaluatedAt,
+    overall_decision_quality: overallDecisionQuality,
+    feeds: feedsMap,
+    stale_dependencies: staleDependencies,
+    blocked_reasons: blockedReasons,
+    decision_affected: decisionAffected,
   };
 }

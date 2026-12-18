@@ -171,6 +171,90 @@ export interface MarketObservation {
   rejectionReason: string | null;
 }
 
+export interface ObservationLatencyMetrics {
+  receive_delay_ms: number | null;
+  receive_delay_status: "MEASURED" | "UNKNOWN";
+  processing_delay_ms: number | null;
+  processing_delay_status: "MEASURED" | "UNKNOWN";
+  persistence_delay_ms: number | null;
+  persistence_delay_status: "MEASURED" | "UNKNOWN";
+}
+
+export interface ObservationValidationChecks {
+  instrument_identity_valid: boolean;
+  source_allowed: boolean;
+  event_timestamp_valid: boolean;
+  receive_timestamp_valid: boolean;
+  event_receive_delay_acceptable: boolean;
+  duplicate: boolean;
+  sequence_gap: boolean;
+  price_finite_and_positive: boolean;
+  ohlc_consistency: boolean;
+  volume_validity: boolean;
+  candle_completeness: boolean;
+  source_mode_known: boolean;
+  contract_expiry_valid: boolean;
+}
+
+export interface ObservationValidationReport {
+  observation_id: string;
+  instrument_id: string;
+  valid: boolean;
+  quality_state: "HEALTHY" | "DEGRADED" | "SUSPECT" | "INVALID" | "REJECTED";
+  checks: ObservationValidationChecks;
+  latency: ObservationLatencyMetrics;
+  reasons: string[];
+  evaluated_at: string;
+}
+
+export interface AssetFreshnessPolicy {
+  asset_class: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | "COMMODITY";
+  live_open_stale_seconds: number;
+  live_pre_open_stale_seconds: number;
+  closed_max_age_hours: number;
+  requires_depth_sync: boolean;
+  description: string;
+}
+
+export interface TimeframeFreshnessPolicy {
+  timeframe: TimeframeKey;
+  max_age_seconds_during_session: number;
+  grace_period_seconds: number;
+}
+
+export interface SessionAwareFreshnessResult {
+  instrument_id: string;
+  asset_class: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | "COMMODITY";
+  exchange: "NSE" | "NFO" | "MCX" | "BSE" | "BFO" | string;
+  session_state: "OPEN" | "PRE_OPEN" | "CLOSED_AFTER_HOURS" | "CLOSED_WEEKEND" | "CLOSED_HOLIDAY";
+  age_seconds: number | null;
+  max_allowed_stale_seconds: number;
+  freshness: "LIVE_FRESH" | "LIVE_STALE" | "SESSION_CLOSED_VALID" | "HISTORICAL_RESEARCH" | "UNAVAILABLE";
+  data_quality_status: "HEALTHY" | "DEGRADED" | "INVALID" | "UNKNOWN";
+  policy_basis: string;
+  evaluated_at: string;
+}
+
+export interface CrossFeedDependencyReport {
+  target_underlying: string;
+  evaluated_at: string;
+  overall_decision_quality: "HEALTHY" | "DEGRADED" | "BLOCKED";
+  feeds: Record<
+    string,
+    {
+      instrument: string;
+      asset_class: string;
+      freshness: string;
+      data_quality: string;
+      required_for_decision: boolean;
+      reasons: string[];
+    }
+  >;
+  stale_dependencies: string[];
+  blocked_reasons: string[];
+  decision_affected: boolean;
+}
+
 export interface ResearchEvent {
   event_id: string;
   event_type: string;
@@ -220,6 +304,7 @@ export type SignalEligibilityStatus =
 export type PerInstrumentFreshnessState =
   | "LIVE_FRESH"
   | "LIVE_STALE"
+  | "SESSION_CLOSED_VALID"
   | "HISTORICAL_RESEARCH"
   | "UNAVAILABLE";
 
@@ -2001,6 +2086,10 @@ export interface InstrumentFreshnessReport {
   source_status: "LIVE_WS" | "LIVE_REST" | "HISTORICAL" | "UNAVAILABLE";
   data_quality_status: "HEALTHY" | "DEGRADED" | "INVALID" | "UNKNOWN";
   freshness: PerInstrumentFreshnessState;
+  session_state?: "OPEN" | "PRE_OPEN" | "CLOSED_AFTER_HOURS" | "CLOSED_WEEKEND" | "CLOSED_HOLIDAY";
+  max_allowed_stale_seconds?: number;
+  policy_basis?: string;
+  latency?: ObservationLatencyMetrics;
 }
 
 export interface DailyVsIntradayContext {
@@ -3146,6 +3235,72 @@ export interface PsychologyMethodVersionRecord {
   recorded_at: string;
 }
 
+export interface DecisionLedgerRecord {
+  decision_id: string;
+  underlying: string;
+  timeframe: string;
+  verdict: string;
+  bias?: string | null;
+  regime?: string | null;
+  confidence?: number | null;
+  generated_at: string;
+  payload_json: string;
+}
 
+export interface EvidenceLedgerRecord {
+  evidence_id: string;
+  signal_id?: string | null;
+  module_id: string;
+  group_id: string;
+  direction: string;
+  status: string;
+  weight?: number | null;
+  evaluated_at: string;
+  detail?: string | null;
+  payload_json?: string | null;
+}
 
+export interface SignalLedgerRecord {
+  signal_id: string;
+  underlying: string;
+  instrument: string;
+  asset_class: string;
+  direction: string;
+  timeframe: string;
+  signal_time: string;
+  methodology_version: string;
+  state: string;
+  target_prices_json?: string | null;
+  stop_loss?: number | null;
+  risk_points?: number | null;
+  quantity?: number | null;
+  payload_json?: string | null;
+}
 
+export interface PaperLedgerRecord {
+  trade_id: string;
+  signal_id: string;
+  instrument: string;
+  asset_class: string;
+  direction: string;
+  entry_time: string;
+  entry_price: number;
+  exit_time?: string | null;
+  exit_price?: number | null;
+  pnl_points?: number | null;
+  pnl_amount?: number | null;
+  outcome: string;
+  lifecycle_state: string;
+  metadata_json?: string | null;
+}
+
+export interface CalibrationStoreRecord {
+  calibration_id: string;
+  method_name: string;
+  sample_size: number;
+  win_rate?: number | null;
+  expectancy?: number | null;
+  sharpe_ratio?: number | null;
+  calibrated_at: string;
+  parameters_json: string;
+}

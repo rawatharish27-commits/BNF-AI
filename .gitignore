@@ -25,3 +25,9 @@ exports/latest/
 logs/*.log
 node_modules/
 dist/
+/True
+/True-wal
+/True-shm
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

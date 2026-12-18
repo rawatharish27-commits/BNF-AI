@@ -9,6 +9,11 @@ import {
   CODE_VERSION,
   evaluateQualityGate,
 } from "./src/engines_core.js";
+import {
+  ASSET_FRESHNESS_POLICIES,
+  TIMEFRAME_FRESHNESS_POLICIES,
+  validateMarketObservation,
+} from "./src/data_contract.js";
 import { getRecentLogs, logEvent } from "./src/logger.js";
 import { buildScenarioFixtures } from "./src/scenario_engine.js";
 import {
@@ -237,6 +242,24 @@ app.get("/decision", (req, res) => {
 app.get("/instrument-freshness", (req, res) => {
   const instrument = String(req.query.instrument || "BANKNIFTY-SPOT").trim();
   res.json(store.getInstrumentFreshness(instrument));
+});
+
+app.get("/freshness/policies", (_req, res) => {
+  res.json({
+    assets: ASSET_FRESHNESS_POLICIES,
+    timeframes: TIMEFRAME_FRESHNESS_POLICIES,
+  });
+});
+
+app.get("/freshness/dependencies", (req, res) => {
+  const sym = parseUnderlying(req.query.underlying);
+  res.json(store.getCrossFeedDependencies(sym));
+});
+
+app.post("/observations/validate", (req, res) => {
+  const obs = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+  const report = validateMarketObservation(obs, store.instrumentMap);
+  res.json(report);
 });
 
 app.get("/decisions", (_req, res) => {

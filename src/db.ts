@@ -6,10 +6,13 @@ import type {
   AlertDeliveryRecord,
   AuditLogRecord,
   BarRevisionEvent,
+  CalibrationStoreRecord,
   CommoditySessionMetadataRecord,
   CrossAssetSyncAuditRecord,
+  DecisionLedgerRecord,
   DepthSnapshot,
   EngineExecutionLedgerRecord,
+  EvidenceLedgerRecord,
   FeedEntitlementRecord,
   InstrumentIdentity,
   InstrumentMasterVersionRecord,
@@ -17,6 +20,7 @@ import type {
   MarketConditionSeed,
   Nifty500MembershipHistoryRecord,
   OutcomeAttributionRecord,
+  PaperLedgerRecord,
   ProvisionalDiscoveryCandidate,
   ProvisionalReviewStatus,
   PsychologyEvidence,
@@ -30,6 +34,7 @@ import type {
   SavedBacktestRun,
   ScenarioMatchCandidate,
   SectorIndexWeightRecord,
+  SignalLedgerRecord,
   SubscriptionCoverageSummary,
   TelegramRegressionRecord,
   UnderlyingPriceReconciliation,
@@ -37,9 +42,11 @@ import type {
 
 const ROOT = process.cwd();
 const DATA_DIR = path.join(ROOT, "data");
-export const DB_PATH = process.env.BNF_DB_PATH
-  ? path.resolve(ROOT, process.env.BNF_DB_PATH)
-  : path.join(DATA_DIR, "bnf_research.sqlite");
+const rawEnvDb = process.env.BNF_DB_PATH?.trim();
+export const DB_PATH =
+  rawEnvDb && rawEnvDb.toLowerCase() !== "true" && rawEnvDb.toLowerCase() !== "false"
+    ? path.resolve(ROOT, rawEnvDb)
+    : path.join(DATA_DIR, "bnf_research.sqlite");
 
 export class ResearchDatabase {
   private db: DatabaseSync | null = null;
@@ -612,6 +619,88 @@ export class ResearchDatabase {
         CREATE INDEX IF NOT EXISTS idx_inst_snap_ver ON instrument_identity_snapshots(master_version);
         CREATE INDEX IF NOT EXISTS idx_inst_snap_tok ON instrument_identity_snapshots(exchange, token, captured_at DESC);
         CREATE INDEX IF NOT EXISTS idx_inst_snap_sym ON instrument_identity_snapshots(canonical_instrument, captured_at DESC);
+
+        CREATE TABLE IF NOT EXISTS decision_ledger (
+          decision_id TEXT PRIMARY KEY,
+          underlying TEXT NOT NULL,
+          timeframe TEXT NOT NULL,
+          verdict TEXT NOT NULL,
+          bias TEXT,
+          regime TEXT,
+          confidence REAL,
+          generated_at TEXT NOT NULL,
+          payload_json TEXT NOT NULL,
+          UNIQUE(underlying, timeframe, generated_at)
+        );
+        CREATE INDEX IF NOT EXISTS idx_decision_ledger_ts ON decision_ledger(underlying, timeframe, generated_at DESC);
+
+        CREATE TABLE IF NOT EXISTS evidence_ledger (
+          evidence_id TEXT PRIMARY KEY,
+          signal_id TEXT,
+          module_id TEXT NOT NULL,
+          group_id TEXT NOT NULL,
+          direction TEXT NOT NULL,
+          status TEXT NOT NULL,
+          weight REAL,
+          evaluated_at TEXT NOT NULL,
+          detail TEXT,
+          payload_json TEXT,
+          UNIQUE(evidence_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_evidence_ledger_eval ON evidence_ledger(module_id, evaluated_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_evidence_ledger_sig ON evidence_ledger(signal_id);
+
+        CREATE TABLE IF NOT EXISTS signal_ledger (
+          signal_id TEXT PRIMARY KEY,
+          underlying TEXT NOT NULL,
+          instrument TEXT NOT NULL,
+          asset_class TEXT NOT NULL,
+          direction TEXT NOT NULL,
+          timeframe TEXT NOT NULL,
+          signal_time TEXT NOT NULL,
+          methodology_version TEXT NOT NULL DEFAULT 'v2.7.4',
+          state TEXT NOT NULL DEFAULT 'NEW',
+          target_prices_json TEXT,
+          stop_loss REAL,
+          risk_points REAL,
+          quantity INTEGER,
+          payload_json TEXT,
+          UNIQUE(signal_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_signal_ledger_time ON signal_ledger(underlying, timeframe, signal_time DESC);
+
+        CREATE TABLE IF NOT EXISTS paper_ledger (
+          trade_id TEXT PRIMARY KEY,
+          signal_id TEXT NOT NULL,
+          instrument TEXT NOT NULL,
+          asset_class TEXT NOT NULL,
+          direction TEXT NOT NULL,
+          entry_time TEXT NOT NULL,
+          entry_price REAL NOT NULL,
+          exit_time TEXT,
+          exit_price REAL,
+          pnl_points REAL,
+          pnl_amount REAL,
+          outcome TEXT NOT NULL DEFAULT 'PENDING',
+          lifecycle_state TEXT NOT NULL DEFAULT 'ACTIVE',
+          metadata_json TEXT,
+          UNIQUE(trade_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_paper_ledger_entry ON paper_ledger(instrument, entry_time DESC);
+        CREATE INDEX IF NOT EXISTS idx_paper_ledger_sig ON paper_ledger(signal_id);
+
+        CREATE TABLE IF NOT EXISTS calibration_store (
+          calibration_id TEXT PRIMARY KEY,
+          method_name TEXT NOT NULL,
+          sample_size INTEGER NOT NULL,
+          win_rate REAL,
+          expectancy REAL,
+          sharpe_ratio REAL,
+          calibrated_at TEXT NOT NULL,
+          parameters_json TEXT NOT NULL,
+          UNIQUE(calibration_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_calibration_store_cal ON calibration_store(method_name, calibrated_at DESC);
       `);
       this.migrateTables(db);
       try {

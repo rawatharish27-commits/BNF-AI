@@ -57,11 +57,17 @@ import {
   type ExternalFeedsSnapshot,
 } from "./external_feeds.js";
 import {
+  ASSET_FRESHNESS_POLICIES,
   assessScopedDataContract,
+  computeObservationLatency,
   detectDuplicateInstrumentIdentities,
+  evaluateCrossFeedDependencies,
+  evaluateSessionAwareFreshness,
   normalizeInstrumentIdentity,
   safeFiniteNumber,
+  TIMEFRAME_FRESHNESS_POLICIES,
   validateInstrumentIdentityRecord,
+  validateMarketObservation,
 } from "./data_contract.js";
 import { detectAdaptiveMarketRegime } from "./regime_engine.js";
 import { runAdaptiveDecisionEngine } from "./decision_engine.js";
@@ -135,6 +141,7 @@ import type {
   OptionSpreadQuality,
   PerInstrumentFreshnessState,
   BaselineVsPsychologyComparison,
+  CrossFeedDependencyReport,
   FailureAttributionReport,
   ProvisionalDiscoveryCandidate,
   ProvisionalReviewStatus,
@@ -150,6 +157,7 @@ import type {
   RiskSettings,
   SavedBacktestRun,
   SectorIndexWeightRecord,
+  SessionAwareFreshnessResult,
   SharedRiskSizingResult,
   SharedRiskSizingStatus,
   SignalAnalytics,
@@ -2935,24 +2943,35 @@ class MemoryStore {
         ? "HISTORICAL"
         : "UNAVAILABLE";
 
-    const refIso = recTs || (sourceStatus === "LIVE_WS" || sourceStatus === "LIVE_REST" ? exTs : null);
-    const refMs = refIso ? Date.parse(refIso) : NaN;
-    const ageMs = Number.isFinite(refMs) ? Math.max(0, nowMs - refMs) : null;
-    const staleThresholdMs = STALE_AFTER_SECONDS * 1000;
+    const meta =
+      this.instrumentMap[targetId] ||
+      Object.values(this.instrumentMap).find((m) => m.instrument === targetId) ||
+      null;
+    const assetClass = meta?.asset_class || (targetId.includes("-FUT") ? "FUTURES" : targetId.includes("-CE") || targetId.includes("-PE") ? "OPTIONS" : targetId.includes("-EQ") ? "EQUITY" : "SPOT");
+    const exchange = meta?.exchange || (assetClass === "COMMODITY" ? "MCX" : assetClass === "EQUITY" || assetClass === "SPOT" ? "NSE" : "NFO");
 
-    let freshness: PerInstrumentFreshnessState = "UNAVAILABLE";
-    if (sourceStatus === "LIVE_WS" || sourceStatus === "LIVE_REST") {
-      freshness = ageMs !== null && ageMs <= staleThresholdMs ? "LIVE_FRESH" : "LIVE_STALE";
-    } else if (exTs) {
-      freshness = "HISTORICAL_RESEARCH";
+    const { holidays } = loadHolidays();
+    const sessionRes = evaluateSessionAwareFreshness({
+      instrumentId: targetId,
+      assetClass,
+      exchange,
+      lastExchangeTimestamp: exTs,
+      lastReceiveTimestamp: recTs,
+      now: new Date(nowMs),
+      holidays,
+    });
+
+    const latency = computeObservationLatency({
+      exchange_time: exTs,
+      receive_time: recTs,
+      process_time: lastSeriesPt?.process_time || latestLiveQuote?.timestamp || null,
+      persist_time: lastPersistedTick,
+    });
+
+    let freshness: PerInstrumentFreshnessState = sessionRes.freshness;
+    if (sourceStatus === "UNAVAILABLE" && !exTs) {
+      freshness = "UNAVAILABLE";
     }
-
-    const dataQualityStatus: InstrumentFreshnessReport["data_quality_status"] =
-      freshness === "LIVE_FRESH" || freshness === "HISTORICAL_RESEARCH"
-        ? "HEALTHY"
-        : freshness === "LIVE_STALE"
-        ? "DEGRADED"
-        : "UNKNOWN";
 
     return {
       instrument_id: targetId,
@@ -2960,11 +2979,99 @@ class MemoryStore {
       last_receive_timestamp: recTs,
       last_valid_tick: lastValidTick,
       last_persisted_tick: lastPersistedTick,
-      age_ms: ageMs,
+      age_ms: sessionRes.age_seconds !== null ? sessionRes.age_seconds * 1000 : null,
       source_status: sourceStatus,
-      data_quality_status: dataQualityStatus,
+      data_quality_status: sessionRes.data_quality_status,
       freshness,
+      session_state: sessionRes.session_state,
+      max_allowed_stale_seconds: sessionRes.max_allowed_stale_seconds,
+      policy_basis: sessionRes.policy_basis,
+      latency,
     };
+  }
+
+  getCrossFeedDependencies(underlyingSymbol: string, nowMs = Date.now()): CrossFeedDependencyReport {
+    const sym = underlyingSymbol.toUpperCase() === "NIFTY" ? "NIFTY" : "BANKNIFTY";
+    const spotId = `${sym}-SPOT`;
+    const nearFut = this.resolveNearFuturesContract(sym as UnderlyingSymbol);
+    const futId = nearFut?.instrument || `${sym}-FUT`;
+
+    const spotFresh = this.getInstrumentFreshness(spotId, nowMs);
+    const futFresh = this.getInstrumentFreshness(futId, nowMs);
+
+    const feeds: Array<{
+      instrument: string;
+      assetClass: string;
+      role: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | "COMMODITY" | "MACRO";
+      freshnessResult: SessionAwareFreshnessResult;
+      requiredForDecision?: boolean;
+    }> = [
+      {
+        instrument: spotId,
+        assetClass: "SPOT",
+        role: "SPOT",
+        freshnessResult: {
+          instrument_id: spotId,
+          asset_class: "SPOT",
+          exchange: "NSE",
+          session_state: spotFresh.session_state || "OPEN",
+          age_seconds: spotFresh.age_ms !== null ? Math.round(spotFresh.age_ms / 1000) : null,
+          max_allowed_stale_seconds: spotFresh.max_allowed_stale_seconds || 30,
+          freshness: spotFresh.freshness,
+          data_quality_status: spotFresh.data_quality_status,
+          policy_basis: spotFresh.policy_basis || "",
+          evaluated_at: new Date(nowMs).toISOString(),
+        },
+        requiredForDecision: true,
+      },
+      {
+        instrument: futId,
+        assetClass: "FUTURES",
+        role: "FUTURES",
+        freshnessResult: {
+          instrument_id: futId,
+          asset_class: "FUTURES",
+          exchange: "NFO",
+          session_state: futFresh.session_state || "OPEN",
+          age_seconds: futFresh.age_ms !== null ? Math.round(futFresh.age_ms / 1000) : null,
+          max_allowed_stale_seconds: futFresh.max_allowed_stale_seconds || 20,
+          freshness: futFresh.freshness,
+          data_quality_status: futFresh.data_quality_status,
+          policy_basis: futFresh.policy_basis || "",
+          evaluated_at: new Date(nowMs).toISOString(),
+        },
+        requiredForDecision: true,
+      },
+    ];
+
+    const optDec = this.compileOptionsTradeDecision(sym as UnderlyingSymbol);
+    if (optDec.instrument) {
+      const optFresh = this.getInstrumentFreshness(optDec.instrument, nowMs);
+      feeds.push({
+        instrument: optDec.instrument,
+        assetClass: "OPTIONS",
+        role: "OPTIONS",
+        freshnessResult: {
+          instrument_id: optDec.instrument,
+          asset_class: "OPTIONS",
+          exchange: "NFO",
+          session_state: optFresh.session_state || "OPEN",
+          age_seconds: optFresh.age_ms !== null ? Math.round(optFresh.age_ms / 1000) : null,
+          max_allowed_stale_seconds: optFresh.max_allowed_stale_seconds || 120,
+          freshness: optFresh.freshness,
+          data_quality_status: optFresh.data_quality_status,
+          policy_basis: optFresh.policy_basis || "",
+          evaluated_at: new Date(nowMs).toISOString(),
+        },
+        requiredForDecision: false,
+      });
+    }
+
+    return evaluateCrossFeedDependencies({
+      targetUnderlying: sym,
+      feeds,
+      decisionType: "DIRECTIONAL_FUTURES",
+    });
   }
 
   ingestCandlesToPipeline(rows: RawRow[], isHistory: boolean): void {
