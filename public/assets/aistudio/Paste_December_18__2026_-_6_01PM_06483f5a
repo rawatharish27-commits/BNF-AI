@@ -1,0 +1,1651 @@
+तुम सही कह रहे हो। पिछले plans में requirements तो बहुत थीं, लेकिन AI को यह पर्याप्त स्पष्ट नहीं बताया गया था कि **किस file में क्या बदलाव करना है, किस क्रम में करना है, कौन-सा data कहाँ से आएगा, कौन-सा formula लागू होगा, एक module दूसरे module को क्या देगा, implementation कैसे verify होगी और कब अगले चरण पर जाना है।**
+
+इस बार मैं तुम्हें सिर्फ feature list नहीं दे रहा। यह BNF-AI के लिए **Master Engineering Implementation Contract** होगा।
+
+इसका उद्देश्य Gemini या किसी दूसरे AI coding agent को अपनी मर्जी से architecture बदलने, नए काल्पनिक modules बनाने, arbitrary thresholds लगाने या अधूरे implementation को complete बताने से रोकना है।
+
+एक सीमा स्पष्ट है: यह implementation specification है। जब तक हर source file और तीनों original PDFs के साथ requirement-to-code verification नहीं होती, इसे repository का verified final audit नहीं माना जा सकता।
+
+# **BNF-AI — Master Engineering Implementation Contract**
+
+**System objective**
+
+Institutional-style Market Research + Behaviour Intelligence + Adaptive Scenario Analysis + Decision Governance + Paper Validation + Central AI Supervisor.
+
+**Development environment**
+
+- Windows
+- 8 GB RAM
+- Local AI preference
+- Existing BNF-AI architecture
+- SQLite-based lightweight storage
+- Angel One read-only market data integration
+- Telegram research notifications
+- No broker order execution
+
+**Development principle**
+
+Evidence before implementation
+
+Human approval at phase gates
+
+No fabricated data or results
+
+## **PART A — AI CODING AGENT के लिए अनिवार्य नियम**
+
+ये rules पूरे project पर लागू होंगे। AI इनमें से किसी को अपनी सुविधा के अनुसार बदल नहीं सकता।
+
+### **A1. Original architecture सुरक्षित रखना**
+
+1. पहले complete repository inventory बनानी है।
+2. Original files को overwrite नहीं करना।
+3. Development के लिए अलग copy या Git branch बनानी है।
+4. मौजूदा E00–E36 engine identities सुरक्षित रखनी हैं।
+5. मूल P1–P5 development priorities सुरक्षित रखनी हैं।
+6. मूल A–J scenario catalogue सुरक्षित रखना है।
+7. चार original research families सुरक्षित रखनी हैं।
+8. Existing database records को बिना migration plan के बदलना या delete नहीं करना।
+9. Existing working features को बिना regression test के replace नहीं करना।
+10. नए modules केवल तभी बनाने हैं जब existing architecture में उनकी उचित जगह न हो।
+
+### **A2. AI अपनी तरफ से कुछ नहीं बनाएगा**
+
+निम्न कार्य निषिद्ध होंगे:
+
+- अपनी तरफ से indicator या strategy जोड़ना।
+- बिना evidence thresholds तय करना।
+- Missing data को zero मानना।
+- Proxy data को actual data बताना।
+- Hypothesis को observed fact बनाना।
+- Historical data को live बताना।
+- Incomplete candle को confirmed candle मानना।
+- Synthetic test results को actual market performance बताना।
+- एक ही evidence को अनेक independent confirmations मानना।
+- बिना approval decision engine बदलना।
+- बिना approval database schema बदलना।
+- बिना approval production code deploy करना।
+
+### **A3. हर implementation के लिए पाँच प्रमाण अनिवार्य**
+
+किसी भी feature को complete तभी मानना है जब ये पाँचों उपलब्ध हों:
+
+| प्रमाण         | क्या दिखाना होगा                    |
+| -------------- | ----------------------------------- |
+| Requirement    | मूल specification में इसकी आवश्यकता |
+| Source         | Exact file और function              |
+| Implementation | Actual code change                  |
+| Test           | Executed test और वास्तविक result    |
+| Evidence       | Runtime या reproducible output      |
+
+इनमें से कोई एक missing हो तो status `PARTIAL`, `BLOCKED` या `UNVERIFIED` होगा।
+
+# **PART B — Complete system architecture**
+
+पहले AI को पूरा system समझना होगा। यह target architecture है; existing source में इसकी हर connection मौजूद है, ऐसा अभी दावा नहीं किया जा रहा।
+
+इसमें एक critical rule है:
+
+**Central AI Supervisor data pipeline का मालिक नहीं होगा।** वह pipeline के outputs को monitor करेगा। Deterministic engines data को process और decision contracts को लागू करेंगे।
+
+# **PART C — Data contract: हर module को क्या मिलेगा और क्या देना होगा?**
+
+AI coding agent को सबसे पहले एक common data contract लागू करना होगा। Existing `data_contract.ts`, `types.ts` और related definitions को inspect करके ही changes करने हैं।
+
+## **C1. Canonical instrument identity**
+
+हर market observation के साथ यह identity अनिवार्य होगी:
+
+```
+interface InstrumentIdentity {
+  exchange: string;
+  segment: string;
+  assetClass: string;
+
+  underlying: string;
+  symbol: string;
+  tradingSymbol: string;
+  token: string;
+
+  instrumentType: string;
+
+  expiry: string | null;
+  strike: number | null;
+  optionType: string | null;
+
+  tickSize: number | null;
+  lotSize: number | null;
+
+  masterVersion: string;
+}
+```
+
+सभी fields हर asset के लिए applicable नहीं होंगी। अनुपलब्ध fields को `null` या explicit unsupported status मिलेगा, fabricated values नहीं।
+
+## **C2. Market observation contract**
+
+```
+interface MarketObservation {
+  observationId: string;
+  instrumentId: string;
+
+  source: string;
+  sourceMode: string;
+
+  eventTime: string | null;
+  receiveTime: string;
+  processTime: string;
+  persistTime: string | null;
+
+  sequence: number | null;
+  connectionGeneration: string | null;
+
+  timeframe: string | null;
+
+  open: number | null;
+  high: number | null;
+  low: number | null;
+  close: number | null;
+  volume: number | null;
+
+  qualityStatus: string;
+  provenance: string;
+
+  rejectionReason: string | null;
+}
+```
+
+हर field को actual data capability के अनुसार populate करना है।
+
+## **C3. Evidence contract**
+
+```
+interface ResearchEvidence {
+  evidenceId: string;
+  engineId: string;
+
+  instrumentId: string;
+  timeframe: string;
+
+  eventTime: string;
+  observedAt: string;
+
+  direction: string;
+  label: string;
+
+  provenance: string;
+  qualityStatus: string;
+
+  independenceGroup: string;
+
+  supportingEvidenceIds: string[];
+  contradictingEvidenceIds: string[];
+
+  expiryCondition: string | null;
+  invalidationCondition: string | null;
+
+  methodologyVersion: string;
+}
+```
+
+## **C4. Decision contract**
+
+```
+interface ResearchDecision {
+  decisionId: string;
+
+  instrumentId: string;
+  timeframe: string;
+
+  decision: string;
+  scenarioId: string | null;
+
+  evidenceIds: string[];
+  rejectedEvidenceIds: string[];
+
+  missingRequirements: string[];
+  rejectionReasons: string[];
+
+  entry: number | null;
+  stopLoss: number | null;
+
+  targets: number[];
+
+  riskPoints: number | null;
+  rewardRisk: number | null;
+
+  decisionTime: string;
+  methodologyVersion: string;
+
+  validationStatus: string;
+}
+```
+
+ये proposed contracts हैं, existing code का दावा नहीं। इन्हें existing types के साथ merge करना है, duplicate structures नहीं बनानी हैं।
+
+# **PART D — Complete implementation phases**
+
+यह सबसे महत्वपूर्ण भाग है। AI को हर phase में क्या करना है, कौन-सी dependency चाहिए, output क्या होगा और किस test से pass घोषित होगा, यह नीचे तय किया गया है।
+
+## **Phase 0 — Requirements extraction और project freeze**
+
+**उद्देश्य:** AI अपनी तरफ से project का उद्देश्य बदल न सके।
+
+### **Implementation instructions**
+
+1. Repository के सभी files की inventory बनाओ।
+2. तीनों original PDFs को पूरा पढ़ो।
+3. सभी requirement IDs बनाओ।
+4. हर requirement का exact source page/section record करो।
+5. Existing code में उसका implementation location खोजो।
+6. Missing, partial, duplicate और conflicting implementations पहचानो।
+7. Existing E00–E36 catalogue की mapping बनाओ।
+8. Existing scenario A–J mapping बनाओ।
+9. Existing API, database और dashboard dependencies map करो।
+10. कोई code modification मत करो।
+
+### **Deliverables**
+
+- `REQUIREMENTS_TRACEABILITY.md`
+- `FILE_INVENTORY.csv`
+- `ENGINE_CATALOGUE.md`
+- `SCENARIO_CATALOGUE.md`
+- `EXISTING_ARCHITECTURE.md`
+- `OPEN_QUESTIONS.md`
+
+Phase 0 acceptance
+
+हर original requirement का status और source location documented होना चाहिए। Missing requirement को silently ignore नहीं करना।
+
+## **Phase 1 — Full repository source audit**
+
+**उद्देश्य:** प्रत्येक file के काम और dependency को समझना।
+
+### **AI को क्या करना है?**
+
+हर file के लिए:
+
+- Imports और exports।
+- Functions और classes।
+- Callers और callees।
+- Input/output types।
+- Side effects।
+- Database access।
+- API calls।
+- Event listeners।
+- Background jobs।
+- Error handling।
+- Tests।
+- Runtime dependencies।
+
+हर function के लिए call graph तैयार करना।
+
+### **विशेष जाँच**
+
+- `server.ts`
+- `store.ts`
+- `smartapi.ts`
+- `db.ts`
+- `data_contract.ts`
+- `engines_core.ts`
+- `evidence_modules.ts`
+- `regime_engine.ts`
+- `scenario_engine.ts`
+- `decision_engine.ts`
+- `decision_governance.ts`
+- `paper_sim.ts`
+- `replay_harness.ts`
+- `telegram_validator.ts`
+- Dashboard files
+- सभी database migrations
+- सभी tests
+
+यह नाम केवल audit targets हैं। AI को वास्तविक repository paths और versions की पुष्टि करनी होगी।
+
+### **Deliverables**
+
+- `SOURCE_DEPENDENCY_GRAPH.md`
+- `FUNCTION_CALL_GRAPH.md`
+- `DATABASE_ACCESS_MAP.md`
+- `API_FLOW_MAP.md`
+- `EXISTING_DEFECT_REGISTER.md`
+
+**Acceptance:** सभी files inventory में हों। जिन files का content unreadable है, उन्हें incomplete घोषित किया जाए।
+
+## **Phase 2 — Data source registry और instrument master**
+
+**उद्देश्य:** गलत instrument या contract का data किसी दूसरे instrument में जाने से रोकना।
+
+### **Implementation sequence**
+
+1. Existing instrument registry inspect करो।
+2. Official instrument master source और update mechanism पहचानो।
+3. Instrument identity normalization लागू करो।
+4. Cash, Spot, Futures, Options और MCX के लिए अलग validations बनाओ।
+5. Expiry और strike identity validate करो।
+6. Token-to-symbol mapping validate करो।
+7. Duplicate instrument identities detect करो।
+8. Master version और source provenance store करो।
+9. Unknown instruments को reject/quarantine करो।
+10. Master refresh के बाद historical identities न बदलें।
+
+### **Acceptance tests**
+
+- गलत token।
+- Expired contract।
+- Wrong option strike।
+- Wrong CE/PE mapping।
+- Duplicate instrument।
+- Missing expiry।
+- Changed instrument master।
+- Historical symbol mapping।
+
+## **Phase 3 — REST/WebSocket ingestion**
+
+**उद्देश्य:** Data receive होने से लेकर storage तक पूरी traceability।
+
+### **Implementation sequence**
+
+1. REST और WebSocket connections अलग state machines में रखें।
+2. Authentication state और subscription state अलग रखें।
+3. Subscription confirmation record करें।
+4. Raw packets capture करें।
+5. Packet decoding और mapping अलग रखें।
+6. Instrument identity validation करें।
+7. Event timestamp validation करें।
+8. Receive timestamp record करें।
+9. Duplicate sequence detect करें।
+10. Out-of-order events identify करें।
+11. Missing sequence/gap detection करें जहाँ source sequence उपलब्ध हो।
+12. Reconnection generation track करें।
+13. REST snapshot और WS event का अलग provenance रखें।
+14. Data backfill को original live data से अलग tag करें।
+15. Recovered data से missing intervals की completeness verify करें।
+
+### **Mandatory metrics**
+
+```
+received_packets
+decoded_packets
+valid_ticks
+accepted_ticks
+duplicate_ticks
+rejected_ticks
+persistence_attempted
+persisted_ticks
+failed_writes
+reconnect_count
+last_valid_tick_time
+last_persisted_tick_time
+```
+
+`persisted_ticks` केवल confirmed successful writes के आधार पर increment होना चाहिए।
+
+### **Acceptance**
+
+- WebSocket authentication के बाद zero ticks।
+- Subscription failure।
+- Connection break।
+- Reconnect।
+- Duplicate packet।
+- Late packet।
+- Wrong token।
+- Invalid timestamp।
+- DB unavailable।
+- REST success but no valid quote।
+
+## **Phase 4 — Data quality, synchronization और freshness**
+
+**उद्देश्य:** Decision engine को गलत या stale data न मिले।
+
+### **Validation rules**
+
+हर observation के लिए:
+
+- Instrument identity valid?
+- Source allowed?
+- Event timestamp valid?
+- Receive timestamp valid?
+- Event/receive delay acceptable?
+- Duplicate?
+- Sequence gap?
+- Price finite and positive?
+- OHLC consistency?
+- Volume validity?
+- Candle completeness?
+- Source mode known?
+- Contract expiry valid?
+- Data quality state?
+
+### **Latency calculation**
+
+\\[ Network/Receive\ Delay = ReceiveTime-EventTime \\]
+
+\\[ Processing\ Delay = ProcessTime-ReceiveTime \\]
+
+\\[ Persistence\ Delay = PersistTime-ProcessTime \\]
+
+यदि exchange event timestamp उपलब्ध नहीं है, तो receive delay `UNKNOWN` होगा। उसे अनुमान से zero नहीं करना।
+
+### **Freshness rules**
+
+हर asset और timeframe के लिए freshness policy अलग define होगी।
+
+Market open/closed, exchange holidays और session boundaries ध्यान में रखकर policy बनानी होगी। Arbitrary universal 10-second rule लागू नहीं करना।
+
+### **Acceptance**
+
+एक feed stale होने पर unrelated feeds को healthy दिखाया जा सकता है, लेकिन overall decision quality affected होगी। यह dependency स्पष्ट होनी चाहिए।
+
+## **Phase 5 — Storage और historical data management**
+
+**उद्देश्य:** Current, historical और corrected data में फर्क रखना।
+
+### **Proposed storage domains**
+
+| Data               | Storage responsibility                |
+| ------------------ | ------------------------------------- |
+| Raw events         | Original received observations        |
+| Tick audit         | Tick validation and processing        |
+| Instrument master  | Contract identity and versions        |
+| Historical candles | OHLCV series                          |
+| Bar revisions      | Candle correction history             |
+| Engine outputs     | Research feature snapshots            |
+| Evidence ledger    | Supporting and contradictory evidence |
+| Scenario ledger    | Scenario lifecycle                    |
+| Decision ledger    | Every decision and reason             |
+| Signal ledger      | Unique signal identity                |
+| Alert ledger       | Telegram delivery                     |
+| Paper ledger       | Trade lifecycle                       |
+| Outcome ledger     | Final research outcome                |
+| Calibration store  | Empirical performance                 |
+
+### **Implementation requirements**
+
+- Transaction boundaries।
+- Idempotency।
+- Unique constraints।
+- Backup।
+- Restore।
+- Integrity checks।
+- Database migrations।
+- Retention policy।
+- Disk usage monitoring।
+- Corruption recovery।
+- Historical revision tracking।
+
+Historical corrections original data overwrite न करें। Versioned revisions रखें।
+
+## **Phase 6 — Candle construction और multi-timeframe synchronization**
+
+**उद्देश्य:** सभी engines को consistent candles देना।
+
+### **Timeframe hierarchy**
+
+- 1m
+- 3m
+- 5m
+- 15m
+- 30m
+- 1H
+- 4H
+- Daily
+- Weekly
+- Monthly
+
+### **Candle generation rules**
+
+1. Exchange/session calendar से bar boundaries निकालो।
+2. Valid source events ही aggregate करो।
+3. Event-time chronology का पालन करो।
+4. Duplicate ticks को double-count मत करो।
+5. Out-of-order tick handling define करो।
+6. Partial candle status maintain करो।
+7. Completed candle confirmation maintain करो।
+8. Late ticks पर bar revision बनाओ।
+9. Higher timeframe bars lower timeframe से consistently aggregate करो।
+10. HTF partial bars को confirmed context में इस्तेमाल मत करो।
+
+### **Acceptance**
+
+एक ही data replay करने पर deterministic candle output मिलना चाहिए।
+
+# **PART E — Market intelligence implementation**
+
+## **Phase 7 — E04–E10 structure, liquidity और auction**
+
+हर engine के लिए एक समान implementation specification:
+
+| Field       | AI को क्या implement करना है         |
+| ----------- | ------------------------------------ |
+| Input       | Exact candle/market feature contract |
+| Calculation | Documented formula                   |
+| State       | Active, invalidated, expired         |
+| Output      | Versioned evidence                   |
+| Provenance  | Observed/Derived/Proxy               |
+| Time        | Event timestamp                      |
+| Test        | Historical and synthetic fixtures    |
+| Failure     | UNKNOWN/REJECTED with reason         |
+
+### **E04 — Market levels**
+
+- PDH/PDL
+- PWH/PWL
+- Session highs/lows
+- Opening range
+- EQH/EQL
+- Swing highs/lows
+
+हर level का source, timeframe और lifecycle record करना।
+
+### **E05 — Liquidity**
+
+- Visible resting liquidity।
+- Liquidity concentration।
+- Spread।
+- Depth imbalance।
+- Liquidity changes।
+- Replenishment।
+
+Order book capability जितनी है, उससे ज्यादा claim नहीं करना।
+
+### **E06 — Sweeps**
+
+- Reference liquidity level।
+- Breach।
+- Reclaim।
+- Rejection।
+- Follow-through।
+- Invalidation।
+
+### **E07 — Structure**
+
+- HH/HL/LH/LL।
+- BOS।
+- CHoCH।
+- Swing confirmation।
+- Event age।
+- Structure invalidation।
+
+### **E08 — FVG/Order Blocks**
+
+- Detection formula।
+- Zone boundaries।
+- Creation timestamp।
+- Mitigation।
+- Invalidation।
+- Expiry।
+- Overlapping zones।
+
+### **E09 — Displacement**
+
+- Range expansion।
+- ATR normalization।
+- Relative volume।
+- Close location।
+- Structure impact।
+
+### **E10 — Auction profile**
+
+- POC।
+- VAH/VAL।
+- HVN/LVN।
+- Initial Balance।
+- Acceptance/rejection।
+- Failed auction।
+
+हर engine के output को सीधे signal में नहीं बदलना है। पहले E20 governance में भेजना है।
+
+## **Phase 8 — E11–E18 flow, positioning और context**
+
+### **E11 Order Flow**
+
+- Bid/ask classified trades।
+- Delta।
+- CVD।
+- Footprint।
+- Absorption candidates।
+
+### **E12 Market Depth**
+
+- Bid/ask depth।
+- Spread।
+- Imbalance।
+- Visible size changes।
+- Replenishment।
+
+### **E13 Price Impact**
+
+- Trade volume versus price response।
+- Relative impact।
+- Market liquidity context।
+
+### **E14 Volatility**
+
+- ATR।
+- Realized volatility।
+- IV।
+- VIX।
+- Expected move।
+- Expansion/compression।
+
+### **E15 Futures**
+
+- Exact active contract।
+- Basis।
+- OI।
+- Change in OI।
+- Volume।
+- VWAP।
+- Rollover।
+- Spread।
+
+### **E16 Options**
+
+- Exact expiry।
+- Strike।
+- CE/PE।
+- OI/change OI।
+- Volume।
+- IV।
+- Greeks।
+- Skew।
+- Premium spread।
+
+### **E17 Intermarket**
+
+- Index constituents।
+- Sector breadth।
+- Relative strength।
+- Available macro inputs।
+- Source and publication timestamp।
+
+### **E18 Session Context**
+
+- Market session।
+- Opening range।
+- Holidays।
+- Expiry calendar।
+- Scheduled events।
+- Market status।
+
+**Acceptance:** हर engine के missing input, data capability और source freshness का explicit status होना चाहिए।
+
+# **PART F — Four Psychology Intelligence Engines**
+
+इन चार engines को separate modules बनाना है, लेकिन इनके outputs एक common evidence contract में जाने चाहिए।
+
+## **Phase 9 — Candle Psychology Engine**
+
+### **Inputs**
+
+- Completed OHLCV candle।
+- Previous candles।
+- ATR。
+- Relative volume。
+- Market regime。
+- Important levels。
+- Session context。
+
+### **Exact calculations**
+
+\\[ Body=|Close-Open| \\]
+
+\\[ Range=High-Low \\]
+
+\\[ BodyRatio=\frac{Body}{Range} \\]
+
+\\[ UpperWick=High-\max(Open,Close) \\]
+
+\\[ LowerWick=\min(Open,Close)-Low \\]
+
+\\[ CloseLocation=\frac{Close-Low}{Range} \\]
+
+यदि `Range = 0`, तो ratios UNKNOWN होंगे।
+
+### **Output classifications**
+
+- Initiative activity candidate
+- Responsive activity candidate
+- Rejection
+- Acceptance
+- Indecision
+- Expansion
+- Compression
+- Exhaustion candidate
+- Follow-through confirmation/failure
+
+### **Execution**
+
+- Completed candle पर run।
+- 1m/3m/5m/15m/30m/1H/4H/D/W पर capability अनुसार।
+- Provisional candle outputs अलग।
+- E20 को evidence देना।
+
+### **Tests**
+
+हर candle type के लिए positive और negative test fixtures। Same pattern different regimes में अलग context दे।
+
+## **Phase 10 — Big Player Behaviour Intelligence**
+
+### **Inputs**
+
+- Large volume/trade anomalies।
+- Validated bid/ask activity।
+- Depth changes।
+- Replenishment。
+- Price impact।
+- Futures OI/basis।
+- Options positioning।
+
+### **Exact output**
+
+- Large activity observed।
+- Absorption candidate।
+- Replenishment observed।
+- Liquidity withdrawal observed।
+- Price impact high/low।
+- Positioning context।
+- Institutional behaviour hypothesis।
+
+### **Mandatory limitations**
+
+- Institution identity अज्ञात।
+- Hidden orders अज्ञात।
+- L3 unavailable तो queue position अज्ञात।
+- Actual aggressor-side data unavailable तो delta UNKNOWN।
+- OI alone cannot identify long/short participant intent।
+
+### **Tests**
+
+- Large volume without price movement।
+- Large volume with strong movement।
+- Depth withdrawal।
+- Depth replenishment।
+- False absorption।
+- Price impact under different liquidity regimes।
+
+## **Phase 11 — Chart Reading Psychology**
+
+### **Analysis sequence**
+
+1. Monthly/Weekly macro context जहाँ उपलब्ध।
+2. Daily structure।
+3. 4H/1H context।
+4. 15m setup context।
+5. 5m structure।
+6. 1m/3m entry context।
+7. Important liquidity।
+8. Auction acceptance/rejection।
+9. Volume/participation।
+10. Alternative scenario और invalidation।
+
+### **Output**
+
+```
+chart_context
+higher_timeframe_bias
+lower_timeframe_state
+structure_location
+liquidity_context
+auction_state
+volatility_regime
+conflict_state
+invalidation_reference
+evidence_ids
+```
+
+### **Tests**
+
+- HTF bullish/LTF bearish।
+- HTF bearish/LTF bullish।
+- Range-bound market।
+- Trend continuation।
+- Regime transition।
+- Incomplete HTF candle।
+- Stale structure।
+
+## **Phase 12 — Trap and Liquidity Psychology**
+
+### **Detection lifecycle**
+
+```
+LEVEL_IDENTIFIED
+→ LEVEL_APPROACHED
+→ LEVEL_BREACHED
+→ ACCEPTANCE_OR_REJECTION
+→ RECLAIM_OR_CONTINUATION
+→ FOLLOW_THROUGH
+→ CONFIRMED_OR_INVALIDATED
+```
+
+### **Categories**
+
+- Bull trap candidate।
+- Bear trap candidate।
+- Failed breakout।
+- Failed breakdown।
+- Buy-side sweep।
+- Sell-side sweep।
+- Failed auction।
+- Trapped-position hypothesis।
+
+### **Required data**
+
+- Reference level।
+- Event timestamp।
+- Breach price।
+- Reclaim price।
+- Candle context।
+- Volume context।
+- Flow/depth context if available।
+- Follow-through।
+- Invalidation।
+- Evidence age।
+
+### **Rule**
+
+केवल wick के level पार करने से trap confirmed नहीं होगा।
+
+### **Tests**
+
+- Sweep without reclaim।
+- Reclaim without follow-through।
+- Breakout with real acceptance।
+- Failed breakout।
+- Delayed reclaim।
+- Repeated level breach।
+- Expired trap hypothesis।
+
+## **Phase 13 — Psychology Evidence Store**
+
+हर psychology result versioned evidence के रूप में persist करना।
+
+```
+psychology_observations
+psychology_evidence_links
+psychology_state_history
+psychology_method_versions
+psychology_replay_results
+psychology_calibration
+```
+
+पहले existing schema audit करो। यदि equivalent tables मौजूद हैं तो duplicate tables मत बनाओ।
+
+# **PART G — Evidence, scenarios और decision**
+
+## **Phase 14 — E19/E20 Evidence Governance**
+
+यह system का central quality gate होगा।
+
+### **प्रत्येक evidence पर जाँच**
+
+1. Source valid?
+2. Instrument valid?
+3. Timestamp valid?
+4. Data quality acceptable?
+5. Evidence fresh?
+6. Methodology documented?
+7. Evidence independent?
+8. Contradictory evidence?
+9. Proxy/derived/hypothesis?
+10. Expired/invalidation triggered?
+
+### **Evidence categories**
+
+- OBSERVED
+- DERIVED
+- PROXY
+- HYPOTHESIS
+- UNKNOWN
+- NOT_SUPPORTED
+
+### **Independent evidence rule**
+
+एक ही underlying price movement से बने चार features चार independent confirmations नहीं माने जाएँगे।
+
+Dependency graph के आधार पर evidence groups बनाओ।
+
+### **Output**
+
+```
+eligible_evidence
+rejected_evidence
+missing_evidence
+contradictory_evidence
+independent_groups
+quality_status
+rejection_reasons
+```
+
+## **Phase 15 — E21 and A–J Scenario Engine**
+
+हर scenario के लिए formal specification बनानी है।
+
+| Required field      | Description                    |
+| ------------------- | ------------------------------ |
+| Scenario ID         | A01 आदि                        |
+| Direction           | Bullish/Bearish/Neutral        |
+| Family              | Reversal/Continuation          |
+| Regime              | Allowed market regimes         |
+| Prerequisites       | Mandatory conditions           |
+| Supporting evidence | Required evidence groups       |
+| Contradictions      | Blocking conditions            |
+| Timeframe           | Required timeframe             |
+| Freshness           | Evidence validity              |
+| Invalidation        | Failure conditions             |
+| Expiry              | Lifecycle expiration           |
+| Outcome definition  | What counts as success/failure |
+
+### **Scenario competition**
+
+1. Eligible candidates identify करो।
+2. Ineligible candidates reject करो।
+3. Missing prerequisites report करो।
+4. Bullish/bearish conflicts compare करो।
+5. Correlated scenarios identify करो।
+6. Alternative scenario maintain करो।
+7. Winner तभी चुनो जब selection rules पूरे हों।
+
+No winner होने पर `NO-TRADE` या `UNKNOWN`।
+
+## **Phase 16 — Decision Governance**
+
+Decision engine को raw candles directly नहीं देने हैं। उसे validated data snapshots, evidence IDs और scenario candidates देने हैं।
+
+### **Exact pipeline**
+
+```
+DATA_VALIDITY
+→ INSTRUMENT_VALIDITY
+→ TIMEFRAME_VALIDITY
+→ EVIDENCE_QUALITY
+→ EVIDENCE_INDEPENDENCE
+→ SCENARIO_ELIGIBILITY
+→ CONTRADICTION_CHECK
+→ REGIME_COMPATIBILITY
+→ SCENARIO_COMPETITION
+→ CANDIDATE_SELECTION
+→ RISK_VALIDATION
+→ RESEARCH_DECISION
+```
+
+### **Decision outputs**
+
+- BUY research candidate
+- SELL research candidate
+- WATCH
+- NO-TRADE
+- UNKNOWN
+- CONFLICTED
+
+### **Mandatory decision explanation**
+
+हर decision में:
+
+- Selected scenario।
+- Supporting evidence।
+- Rejected evidence।
+- Missing evidence।
+- Opposing scenario।
+- Market regime।
+- Entry eligibility।
+- Risk eligibility।
+- Rejection reason।
+- Methodology version।
+
+Decision engine अपने decision का स्वयं empirical proof नहीं दे सकता।
+
+# **PART H — Trade setup mathematics और asset-specific selection**
+
+## **Phase 17 — Trade Plan Engine**
+
+यह module तभी चलना चाहिए जब candidate सभी preceding gates pass करे।
+
+### **Entry selection**
+
+Entry source स्पष्ट होना चाहिए:
+
+- Breakout retest।
+- Reclaim confirmation।
+- Structure continuation।
+- Rejection confirmation।
+- Defined limit/market reference methodology।
+
+हर setup type की entry methodology अलग होगी। केवल current price को entry बनाकर strategy को confirm नहीं करना।
+
+### **Stop-loss**
+
+SL का आधार setup invalidation होना चाहिए:
+
+- Structural swing।
+- Liquidity level।
+- Volatility allowance।
+- Zone invalidation।
+- Instrument tick size।
+
+SL को मनचाही दूरी पर नहीं रखना।
+
+### **Risk**
+
+\\[ RawRisk=|Entry-StopLoss| \\]
+
+SL और Entry की valid tick rounding के बाद:
+
+\\[ ActualRisk=|RoundedEntry-RoundedSL| \\]
+
+### **Targets**
+
+हर target के साथ:
+
+- Reference level।
+- Calculation methodology।
+- Expected R multiple।
+- Tick-size rounding।
+- Actual R multiple।
+- Target invalidation।
+
+\\[ ActualRR= \frac{|Target-Entry|}{|Entry-SL|} \\]
+
+### **Position sizing**
+
+Research risk budget और instrument constraints के आधार पर quantity calculate करनी होगी।
+
+\\[ Quantity = \left\lfloor \frac{AllowedRiskAmount}{RiskPerUnit} \right\rfloor \\]
+
+यह formula केवल base sizing है। Notional, liquidity, transaction costs और contract lot constraints अलग से लागू होंगे। Risk budget को AI अपनी तरफ से तय नहीं करेगा; source specification या explicit approved configuration से लेना होगा।
+
+### **Mathematical validator**
+
+Signal publication से पहले independent validator सभी calculations दोबारा calculate करे।
+
+Mismatch पर signal reject हो।
+
+## **Phase 18 — Asset-specific research paths**
+
+### **Cash Equity**
+
+Required:
+
+- Correct instrument identity।
+- Valid spot/cash quote।
+- OHLCV।
+- Volume/liquidity।
+- Spread।
+- Sector context।
+- Market regime।
+- Structure।
+- Psychology evidence।
+- Scenario validation।
+
+Equity-specific eligibility rules चाहिए। सभी 500 stocks को एक ही threshold से signal नहीं देना।
+
+### **Futures**
+
+Required:
+
+- Exact contract।
+- Expiry।
+- Spot reference।
+- Synchronized basis।
+- OI and change OI।
+- Volume।
+- VWAP।
+- Spread/depth।
+- Rollover/session context।
+
+### **Options**
+
+Required:
+
+- Underlying।
+- Expiry।
+- Strike।
+- CE/PE।
+- Premium।
+- Bid/ask।
+- Spread।
+- OI/change OI।
+- Volume।
+- IV।
+- Greeks।
+- Lot size।
+- Expiry risk।
+
+### **MCX**
+
+Required:
+
+- Exact contract।
+- Contract expiry।
+- Session calendar।
+- OHLCV।
+- OI where available।
+- Liquidity।
+- Spread।
+- Volatility।
+- Commodity-specific market context।
+
+किसी asset class का unsupported input दूसरे asset class से copy नहीं करना।
+
+## **Phase 19 — Candidate Selection and portfolio research**
+
+यह पहले के plans में पर्याप्त स्पष्ट नहीं था।
+
+Universe scan करने और final research candidates चुनने के बीच अलग selection layer चाहिए।
+
+### **Candidate selection steps**
+
+1. सभी eligible instruments scan करो।
+2. Invalid data वाले instruments block करो।
+3. Weak evidence candidates reject करो।
+4. Scenario conflicts identify करो।
+5. Duplicate setups merge करो।
+6. Sector correlation evaluate करो।
+7. Liquidity और spread constraints जाँचो।
+8. Risk compatibility evaluate करो।
+9. Candidate quality report बनाओ।
+10. Selection policy के अनुसार shortlist बनाओ।
+
+इसमें कितने candidates चुने जाएँ, यह arbitrary hardcoded number नहीं होगा। यह approved capacity और selection policy पर निर्भर करेगा।
+
+### **Output**
+
+```
+universe_size
+scanned_count
+invalid_count
+eligible_count
+rejected_count
+conflicted_count
+duplicate_count
+selected_count
+selection_reasons
+```
+
+इससे पता चलेगा कि 500 stocks में से कितने qualify हुए और बाकी क्यों reject हुए।
+
+# **PART I — Signals, paper trading और independent accuracy validation**
+
+## **Phase 20 — Signal lifecycle**
+
+Signal state machine:
+
+```
+RESEARCH_CANDIDATE
+→ VALIDATION_PENDING
+→ VALIDATED
+→ PUBLISHED
+→ ACTIVE
+→ TARGET / STOP / INVALIDATED / EXPIRED
+→ CLOSED
+→ OUTCOME_ATTRIBUTED
+```
+
+हर transition timestamped और auditable होना चाहिए।
+
+Duplicate signal identity:
+
+- Instrument।
+- Timeframe।
+- Direction।
+- Scenario ID।
+- Source event.
+- Methodology version।
+
+एक ही signal को repeated evaluation के कारण नया trade न बनाना।
+
+## **Phase 21 — Telegram validation**
+
+Telegram केवल validated research event receive करे।
+
+Publish से पहले:
+
+- Data quality pass।
+- Scenario eligible।
+- Evidence pass।
+- Mathematical validation pass।
+- Duplicate check pass।
+- Signal lifecycle valid।
+
+Telegram failure होने पर research signal delete नहीं होना चाहिए। Alert retry ledger maintain होना चाहिए।
+
+## **Phase 22 — Paper simulation**
+
+Paper simulation में:
+
+- Entry reference और simulated fill अलग।
+- Slippage assumption explicit।
+- Spread assumption explicit।
+- Transaction costs explicit।
+- Partial fill assumptions explicit।
+- Stop/target event chronology।
+- Intrabar ambiguity handling।
+- Gap handling।
+- Expiry handling।
+- Duplicate outcome prevention।
+
+यदि एक ही candle में SL और target दोनों touch हों और tick chronology उपलब्ध न हो, तो simulator मनमाने ढंग से favorable result नहीं चुन सकता। Ambiguity policy documented होनी चाहिए।
+
+## **Phase 23 — Failure attribution**
+
+हर unsuccessful setup के लिए root-cause classification:
+
+| Type                   | Explanation                             |
+| ---------------------- | --------------------------------------- |
+| DATA_FAILURE           | Input incorrect/stale/incomplete        |
+| ENGINE_FAILURE         | Calculation or execution defect         |
+| EVIDENCE_FAILURE       | Weak/false evidence                     |
+| PSYCHOLOGY_FAILURE     | Behaviour hypothesis invalid            |
+| SCENARIO_FAILURE       | Wrong scenario classification           |
+| DECISION_FAILURE       | Wrong candidate selection               |
+| ENTRY_FAILURE          | Entry methodology defect                |
+| RISK_MODEL_FAILURE     | SL/target/quantity defect               |
+| SIMULATION_ARTIFACT    | Unrealistic simulated execution         |
+| MARKET_ADVERSE_OUTCOME | Valid setup, unfavorable market outcome |
+| UNKNOWN                | Insufficient evidence                   |
+
+AI को केवल losing trade देखकर strategy को defective घोषित नहीं करना।
+
+## **Phase 24 — E33–E36 accuracy and calibration**
+
+तीन अलग validators:
+
+1. Mathematical correctness validator।
+2. Chronology/no-lookahead validator।
+3. Empirical out-of-sample validator।
+
+### **Required metrics**
+
+- Precision
+- Recall
+- False positive rate
+- False negative rate
+- Expectancy
+- Profit factor
+- Drawdown
+- MAE/MFE
+- Calibration
+- Sample size
+- Confidence intervals
+- Regime-wise performance
+- Scenario-wise performance
+- Psychology incremental value
+
+### **Mandatory comparison**
+
+- Baseline without psychology.
+- Candle psychology enabled.
+- Big player behaviour enabled.
+- Chart psychology enabled.
+- Trap psychology enabled.
+- All four combined.
+
+सभी comparisons समान data periods, costs और simulation assumptions पर हों।
+
+यदि psychology layer measurable improvement नहीं देती, तो उसे decision authority न दें।
+
+# **PART J — Central AI Supervisor**
+
+## **Phase 25 — AI Supervisor implementation**
+
+यह पूरा system monitor करेगा, लेकिन strategy का owner नहीं होगा।
+
+### **Agents**
+
+| Agent                        | Responsibility                    |
+| ---------------------------- | --------------------------------- |
+| Data Guardian                | Feed, freshness, storage, quality |
+| Instrument Auditor           | Token, expiry, contract identity  |
+| Engine Auditor               | E00–E36 execution                 |
+| Candle Psychology Auditor    | Candle classifications            |
+| Big Player Behaviour Auditor | Proxy misuse and hypotheses       |
+| Chart Psychology Auditor     | HTF/LTF consistency               |
+| Trap Auditor                 | Breach/reclaim lifecycle          |
+| Evidence Auditor             | Independence and provenance       |
+| Scenario Auditor             | Eligibility and conflicts         |
+| Decision Auditor             | Decision trace                    |
+| Risk Auditor                 | Entry/SL/target arithmetic        |
+| Signal Auditor               | Duplicate signals                 |
+| Trade Ledger Auditor         | Outcome and PnL integrity         |
+| Simulation Auditor           | Replay and execution assumptions  |
+| Calibration Auditor          | OOS and reliability               |
+| Operations Guardian          | CPU, RAM, DB, uptime              |
+| Code Quality Agent           | Defect diagnosis and tests        |
+
+### **Permissions**
+
+**Level 1 — Automatic read-only**
+
+- Monitoring।
+- Diagnostics।
+- Alerts।
+- Report generation।
+
+**Level 2 — Restricted self-healing**
+
+- Approved reconnect।
+- Safe retry।
+- Cache rebuild।
+- Approved worker restart।
+- Backup verification।
+
+**Level 3 — Human approval**
+
+- Code patches।
+- Threshold changes।
+- Scenario changes।
+- Decision logic changes।
+- Database migrations।
+- Production deployment।
+
+### **Local AI integration**
+
+- Local LLM for routine diagnostics and explanations।
+- Deterministic validators for calculations and critical gates।
+- Separate sandbox for patch generation/testing।
+- No production write access by default।
+
+AI service unavailable होने पर BNF-AI के deterministic research components काम करते रहें।
+
+# **PART K — Dashboard and operator controls**
+
+## **Phase 26 — Dashboard redesign**
+
+हर status का source और reason दिखाई देना चाहिए।
+
+### **1. Data Health panel**
+
+- REST state।
+- WS state।
+- Subscription state।
+- Tick received/accepted/persisted।
+- Quote age।
+- Depth age।
+- Candle age।
+- Gap count।
+- Rejection count।
+- Reconnect count।
+- DB health।
+
+### **2. Psychology panel**
+
+- Candle interpretation।
+- Big-player behaviour hypotheses।
+- Chart context।
+- Trap lifecycle।
+- Evidence age।
+- Invalidation।
+- Confidence/calibration status।
+
+### **3. Decision trace panel**
+
+किसी candidate पर click करने पर:
+
+- क्यों चुना?
+- क्यों reject हुआ?
+- कौन-से parameters पास हुए?
+- कौन-से missing थे?
+- कौन-से opposing evidence थे?
+- Entry/SL/Target कैसे निकले?
+
+### **4. Performance panel**
+
+- Unique signal count।
+- Duplicate signal count।
+- Win/loss sample।
+- Scenario performance।
+- Regime performance।
+- Psychology incremental performance।
+- Calibration।
+- OOS status।
+
+### **5. AI Supervisor panel**
+
+- Open incidents।
+- Root causes।
+- Proposed corrections।
+- Test status।
+- Approval status।
+- Audit history।
+
+# **PART L — Testing, deployment और final release**
+
+## **Phase 27 — Complete testing matrix**
+
+| Test layer  | Tests                               |
+| ----------- | ----------------------------------- |
+| Unit        | Formula and function correctness    |
+| Contract    | API/data structure correctness      |
+| Integration | Module-to-module data flow          |
+| Database    | Insert, update, duplicate, rollback |
+| Feed        | Disconnect, reconnect, stale, gap   |
+| Instrument  | Wrong token, expiry, mapping        |
+| Timeframe   | Bar boundaries and revisions        |
+| Psychology  | Positive/negative classifications   |
+| Evidence    | Independence and contradiction      |
+| Scenario    | Eligibility and competition         |
+| Decision    | BUY/SELL/NO-TRADE gates             |
+| Risk        | Entry/SL/target calculations        |
+| Signal      | Deduplication                       |
+| Telegram    | Retry and delivery                  |
+| Paper       | Fill, stop, target, costs           |
+| Replay      | Historical chronology               |
+| OOS         | Untouched evaluation                |
+| Security    | Secrets and permissions             |
+| Recovery    | Backup and restore                  |
+| Performance | 8GB RAM constraints                 |
+| Stability   | Long-running feed operation         |
+
+## **Phase 28 — Windows 8GB deployment**
+
+AI को पहले resource profiling करनी होगी।
+
+### **Resource requirements**
+
+- Local model inference memory।
+- Node.js memory।
+- SQLite memory।
+- Dashboard memory।
+- Historical replay memory।
+- Background engine workers।
+- Log retention।
+- CPU utilization।
+- Disk usage।
+
+सभी engines एक साथ unrestricted concurrency में नहीं चलने चाहिए।
+
+Implementation:
+
+1. Bounded queues।
+2. Backpressure।
+3. Event batching।
+4. Incremental candle calculations।
+5. SQLite transactions।
+6. Bounded cache।
+7. Worker scheduling।
+8. Controlled replay batch size।
+9. Graceful shutdown।
+10. Automatic recovery।
+
+8GB RAM पर model selection actual benchmark से करना है। केवल model के advertised parameter count से compatibility घोषित नहीं करनी।
+
+## **Phase 29 — Final acceptance**
+
+हर module को इन चार statuses में classify करो:
+
+- VERIFIED
+- PARTIAL
+- BLOCKED
+- UNVERIFIED
+
+किसी भी module को VERIFIED तभी कहना है जब:
+
+- Requirement mapped हो।
+- Code reviewed हो।
+- Tests executed हों।
+- Runtime evidence available हो।
+- Failure behavior tested हो।
+- Documentation complete हो।
+
+**Release acceptance का अर्थ profitability guarantee नहीं है।** इसका अर्थ है कि system अपने data, calculations, decisions और limitations को सही ढंग से report कर रहा है।
+
+# **PART M — AI coding agent का काम करने का exact protocol**
+
+यह हिस्सा सबसे जरूरी है, क्योंकि तुम्हारी मुख्य शिकायत है कि AI अपनी मर्जी से काम शुरू कर देता है।
+
+इसलिए हर phase के लिए यह protocol अनिवार्य करो:
+
+### **हर phase की mandatory report**
+
+```
+PHASE ID:
+ORIGINAL REQUIREMENT:
+SOURCE FILES READ:
+EXACT FUNCTIONS INSPECTED:
+EXISTING IMPLEMENTATION:
+DEFECTS FOUND:
+FILES PROPOSED FOR CHANGE:
+WHY EACH CHANGE IS REQUIRED:
+EXPECTED INPUT:
+EXPECTED OUTPUT:
+DATABASE CHANGES:
+API CHANGES:
+TEST CASES:
+ACTUAL TEST RESULTS:
+UNRESOLVED ISSUES:
+ROLLBACK PLAN:
+OWNER APPROVAL STATUS:
+```
+
+### **AI को ये काम कभी नहीं करने देना**
+
+- एक ही prompt में पूरा repository rewrite।
+- Existing strategy logic को अपने हिसाब से replace करना।
+- Failed tests को delete या weaken करना।
+- Test fixture को real market data बताना।
+- Missing data के लिए fake values डालना।
+- बिना approval migration चलाना।
+- बिना approval historical records बदलना।
+- बिना evidence feature complete घोषित करना।
+
+# **PART N — Gemini के लिए प्रारंभिक execution instruction**
+
+नीचे वाला prompt सबसे पहले देना है। इसे पूरे implementation contract के साथ भेजना।
+
+You are the implementation engineer for BNF-AI.
+
+Your first task is NOT to modify code.
+
+You must follow the attached BNF-AI Master Engineering Implementation Contract exactly.
+
+The project contains an existing architecture. Your responsibility is to understand, audit, preserve and improve it, not replace it with your preferred design.
+
+START WITH PHASE 0 ONLY.
+
+1. Inventory every file in the repository.
+2. Read all three original specification PDFs.
+3. Extract all requirements.
+4. Map every requirement to the current source code.
+5. Identify existing implementations, partial implementations, missing implementations and contradictions.
+6. Map E00-E36, P1-P5, all scenario families and all four research families.
+7. Map every important function call, API, database table and Dashboard data path.
+8. Identify all existing tests and what they actually verify.
+9. Record every unresolved question.
+
+DO NOT:
+
+- Modify source files.
+- Create new engines.
+- Change thresholds.
+- Change strategy logic.
+- Change database schema.
+- Run migrations.
+- Delete tests.
+- Invent data.
+- Claim unverified functionality is complete.
+
+OUTPUT:
+
+- Complete file inventory.
+- Requirements traceability matrix.
+- Existing architecture flowchart.
+- Source dependency graph.
+- Database schema map.
+- API flow map.
+- Engine catalogue.
+- Scenario catalogue.
+- Existing defect register.
+- Missing/partial/unverified feature list.
+- Exact list of files that would need changes in later phases.
+
+After producing the Phase 0 report, STOP and wait for owner approval.
+
+Do not begin Phase 1 or any code modification without explicit approval.
+
+# **PART O — Implementation priority: क्या पहले बनाना है?**
+
+सभी modules एक साथ शुरू नहीं करने हैं।
+
+Priority 1
+
+**Data integrity and source reliability**
+
+Instrument mapping, REST/WS, timestamps, freshness, data quality, storage, historical bars।
+
+Priority 2
+
+**Signal qualification and decision correctness**
+
+Evidence independence, scenario eligibility, mass-signal control, entry/SL/target mathematics।
+
+Priority 3
+
+**Psychology intelligence**
+
+Candle, Big Player Behaviour, Chart Reading, Trapping Psychology।
+
+Priority 4
+
+**Independent validation**
+
+Paper simulation, failure attribution, calibration, walk-forward and OOS testing।
+
+Priority 5
+
+**Central AI Supervisor and final deployment**
+
+Continuous monitoring, root-cause analysis, sandbox correction, human approval, resource validation।
+
+यह क्रम इसलिए है क्योंकि गलत data पर अच्छी psychology और अच्छे decision models भी गलत परिणाम देंगे।
+
+# **अंतिम निर्देश: AI को कब complete मानना है?**
+
+मेरे हिसाब से BNF-AI की असली completion checklist यह होनी चाहिए:
+
+- हर stock का scan और rejection reason traceable हो।
+- सभी asset classes के अलग input contracts हों।
+- Real-time और historical data स्पष्ट रूप से अलग हों।
+- हर tick और candle का timestamp तथा provenance हो।
+- Feed gaps, stale data और persistence failure detect हों।
+- E00–E36 का actual execution audit हो।
+- Candle Psychology implemented और tested हो।
+- Big Player Behaviour केवल observable evidence पर आधारित हो।
+- Chart Reading में multi-timeframe context हो।
+- Trap Psychology में complete lifecycle हो।
+- E20 independent evidence governance लागू करे।
+- A–J scenarios के prerequisites enforce हों।
+- सभी candidates की comparative selection हो।
+- BUY/SELL के साथ NO-TRADE और UNKNOWN सही तरह काम करें।
+- Entry, SL, targets और sizing mathematically validated हों।
+- Telegram duplicates न बनें।
+- Trade outcomes duplicate count न हों।
+- प्रत्येक failed setup की attribution हो।
+- Baseline और enhanced psychology performance compare हो।
+- Out-of-sample reliability independently test हो।
+- AI Supervisor false claims और unsupported changes न करे।
+- Windows 8GB RAM deployment benchmark pass हो।
+- Original repository और database सुरक्षित रहें।
+
+**एक महत्वपूर्ण बात:** इस contract में बहुत सारे implementation tasks हैं। इन्हें एक ही बार में AI से code करवाना फिर वही पुरानी गलती होगी। AI को पहले Phase 0 की report देनी है, फिर approval के बाद Phase 1, और इसी तरह एक-एक phase आगे बढ़ना है।
+
+BNF-AI का अंतिम उद्देश्य ऐसा research system बनाना है जो केवल trade setup न निकाले, बल्कि यह भी प्रमाणित कर सके कि उसने सही instrument, सही समय, सही timeframe, सही data, सही evidence और सही mathematical methodology का उपयोग किया—और जहाँ यह प्रमाणित न हो सके, वहाँ निर्णय रोक दे।

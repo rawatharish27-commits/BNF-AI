@@ -9730,8 +9730,8 @@ class MemoryStore {
       db.insertPaperLedger({
         trade_id: `PPR_${tradeHash}`,
         signal_id: `SIG_${tradeHash}`,
-        instrument: simReport.instrument,
-        asset_class: simReport.asset_class,
+        instrument: simReport.instrument || (useFut ? nearFut.instrument : `${underlying}-SPOT`),
+        asset_class: simReport.asset_class || (useFut ? "FUTURES" : "SPOT"),
         direction: tr.direction,
         entry_time: tr.signal_time,
         entry_price: tr.simulated_fill_price,
@@ -9740,7 +9740,12 @@ class MemoryStore {
         pnl_points: tr.net_points,
         pnl_amount: Math.round(tr.net_points * lotMult * 100) / 100,
         outcome: tr.outcome,
-        lifecycle_state: tr.outcome === "WIN" ? "CLOSED_WIN" : tr.outcome === "LOSS" ? "CLOSED_LOSS" : "EXPIRED",
+        lifecycle_state:
+          tr.outcome === "TARGET"
+            ? "CLOSED_WIN"
+            : tr.outcome === "INVALIDATED"
+            ? "CLOSED_LOSS"
+            : "EXPIRED",
         metadata_json: JSON.stringify({
           timeframe: tf,
           variant,
@@ -12204,7 +12209,7 @@ class MemoryStore {
         dataContract: mcxAn.data_contract,
         marketState: mcxSessionValid ? "OPEN" : "CLOSED",
         configVersion: cfg.version,
-        isExpired: mcxSnap.contract_status === "EXPIRED",
+        isContractExpired: mcxSnap.contract_status === "EXPIRED",
         lotSize: mcxContractMeta?.lot_size ?? 1,
         tickSize: mcxContractMeta?.tick_size ?? 1,
         capital: this.riskSettings.capital ?? 500000,

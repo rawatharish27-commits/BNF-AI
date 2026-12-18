@@ -8,7 +8,11 @@
 ## 1. Requirements & Architecture Freeze Verification
 - **Control Documents Created**:
   - `docs/MASTER_REQUIREMENTS.md`
-  - `docs/REQUIREMENTS_TRACEABILITY.csv`
+  - `docs/REQUIREMENTS_TRACEABILITY.md` & `docs/REQUIREMENTS_TRACEABILITY.csv`
+  - `docs/FILE_INVENTORY.csv` (complete 141-file inventory with line/byte counts)
+  - `docs/SCENARIO_CATALOGUE.md` (`S01–S15` + `102` deterministic `A01–J12` & `VIS_*` specs)
+  - `docs/SOURCE_DEPENDENCY_GRAPH.md` & `docs/FUNCTION_CALL_GRAPH.md`
+  - `docs/DATABASE_ACCESS_MAP.md` (48 SQLite tables + Firestore collections) & `docs/API_FLOW_MAP.md` (108 Express routes)
   - `docs/IMPLEMENTATION_LEDGER.md`
   - `docs/OPEN_DECISIONS.md`
 - **Checklist Coverage**: All 14 F&O checklist sections mapped to engines, contracts, persistence, APIs, UI, and tests (`REQ-MKT-01`..`REQ-MKT-11`).
