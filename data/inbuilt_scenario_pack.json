@@ -2,7 +2,7 @@
   "schema_version": "1.0.0",
   "source": "SYNTHETIC_BENCHMARK",
   "note": "Portable inbuilt BNF-AI market-condition library across Scenarios A-J & Core Families. Never presented as live exchange data.",
-  "generated_at": "2026-12-18T14:12:05.683Z",
+  "generated_at": "2026-12-18T16:14:42.601Z",
   "conditions": [
     {
       "condition_id": "COND_A01_BULL_TREND",
@@ -1223,7 +1223,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-18T14:12:05.595Z",
+      "created_at": "2026-12-18T16:14:42.579Z",
       "evaluation": {
         "swings_count": 0,
         "sweeps_count": 45,
@@ -2454,7 +2454,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-18T14:12:05.595Z",
+      "created_at": "2026-12-18T16:14:42.579Z",
       "evaluation": {
         "swings_count": 0,
         "sweeps_count": 44,
@@ -3686,7 +3686,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-18T14:12:05.595Z",
+      "created_at": "2026-12-18T16:14:42.579Z",
       "evaluation": {
         "swings_count": 1,
         "sweeps_count": 42,
@@ -4918,7 +4918,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-18T14:12:05.595Z",
+      "created_at": "2026-12-18T16:14:42.579Z",
       "evaluation": {
         "swings_count": 1,
         "sweeps_count": 46,
@@ -6149,7 +6149,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-18T14:12:05.595Z",
+      "created_at": "2026-12-18T16:14:42.579Z",
       "evaluation": {
         "swings_count": 2,
         "sweeps_count": 45,
@@ -7380,7 +7380,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-18T14:12:05.595Z",
+      "created_at": "2026-12-18T16:14:42.579Z",
       "evaluation": {
         "swings_count": 2,
         "sweeps_count": 45,
@@ -8611,7 +8611,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-18T14:12:05.595Z",
+      "created_at": "2026-12-18T16:14:42.579Z",
       "evaluation": {
         "swings_count": 0,
         "sweeps_count": 52,
@@ -9841,7 +9841,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-18T14:12:05.595Z",
+      "created_at": "2026-12-18T16:14:42.579Z",
       "evaluation": {
         "swings_count": 0,
         "sweeps_count": 51,
@@ -11073,7 +11073,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-18T14:12:05.595Z",
+      "created_at": "2026-12-18T16:14:42.579Z",
       "evaluation": {
         "swings_count": 0,
         "sweeps_count": 4,
@@ -12304,7 +12304,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-18T14:12:05.595Z",
+      "created_at": "2026-12-18T16:14:42.579Z",
       "evaluation": {
         "swings_count": 1,
         "sweeps_count": 41,
@@ -13535,7 +13535,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-18T14:12:05.595Z",
+      "created_at": "2026-12-18T16:14:42.579Z",
       "evaluation": {
         "swings_count": 0,
         "sweeps_count": 43,
@@ -14767,7 +14767,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-18T14:12:05.595Z",
+      "created_at": "2026-12-18T16:14:42.579Z",
       "evaluation": {
         "swings_count": 0,
         "sweeps_count": 54,
@@ -15998,7 +15998,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-18T14:12:05.595Z",
+      "created_at": "2026-12-18T16:14:42.579Z",
       "evaluation": {
         "swings_count": 0,
         "sweeps_count": 34,
@@ -17229,7 +17229,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-18T14:12:05.595Z",
+      "created_at": "2026-12-18T16:14:42.579Z",
       "evaluation": {
         "swings_count": 0,
         "sweeps_count": 62,
@@ -18461,7 +18461,7 @@
       ],
       "source": "SYNTHETIC_BENCHMARK",
       "timeframe": "5m",
-      "created_at": "2026-12-18T14:12:05.595Z",
+      "created_at": "2026-12-18T16:14:42.579Z",
       "evaluation": {
         "swings_count": 0,
         "sweeps_count": 56,

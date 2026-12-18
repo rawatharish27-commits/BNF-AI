@@ -1,0 +1,1374 @@
+अब सही दिशा यह है: **21 पुराने pages को redesign की सीमा नहीं मानना है। BNF-AI के पूरे research architecture के आधार पर नया dashboard information architecture बनाना है।** पुराने 21 views सिर्फ existing functionality और API integration के स्रोत हैं। उन्हें नए dashboard में merge, split, regroup या replace किया जा सकता है।
+
+मैंने तुम्हारी नवीनतम ZIP की `MASTER_REQUIREMENTS.md`, `ENGINE_MATRIX.md`, `API_FLOW_MAP.md`, `server.ts` और `src/dashboard.html` देखे हैं। नीचे उसी आधार पर Gemini के लिए नया implementation directive है।
+
+# **1. नया BNF-AI dashboard कैसा होगा?**
+
+इसका नाम होगा:
+
+**BNF-AI — Institutional Market Intelligence & Research Terminal**
+
+यह एक single-page trading dashboard नहीं, बल्कि एक integrated research workstation होगा।
+
+[Starwave Market Intelligence Research | Socilogica](https://images.openai.com/static-rsc-4/fG6mZkpst-A4eC84cngzUUoq-Q9qnCe-gvKjrSs9Av8np73zGHeiK1ee8jyi7ODqXtd_Xc7yCdmEn1zWI02pLUOJqwFZ8lFQR59X1SmGjz24mPd6A9fMg-9IenHiZNHgx3bNWEXrSYDgB1n0KPage7HntWMEpPIMZXuPhROyfEk?purpose=inline)
+
+[socilogica.com](https://socilogica.com/work/starwave/?utm_source=chatgpt.com)
+
+## **नया information architecture**
+
+## **BNF-AI WORKSPACE**
+
+New navigation architecture — proposed redesign
+
+**01 · COMMAND CENTER**
+
+Executive Overview · Market Pulse · Global Context · System Readiness
+
+**02 · MARKET INTELLIGENCE**
+
+Market Monitor · Chart Studio · Structure Lab · Liquidity Intelligence · Futures & OI · Options & Greeks · Order Flow · Auction & Volume Profile
+
+**03 · RESEARCH INTELLIGENCE**
+
+37 Engine Observatory · Four Research Families · Scenario Intelligence A–J · Competing Hypotheses · Psychology Lab · Evidence Explorer
+
+**04 · RESEARCH VALIDATION**
+
+Replay Studio · Paper Research · Outcome Attribution · Probability Calibration · No-Lookahead Audit · Performance Evaluation
+
+**05 · MARKET UNIVERSE**
+
+NIFTY 500 · Sector & Breadth · MCX Commodities · Intermarket Context · External Feeds
+
+**06 · AUTOMATION & SUPERVISION**
+
+AI Supervisor · Agent Observatory · Diagnostics · Incident Management · Proposal Review · Telegram Delivery
+
+**07 · PLATFORM CONTROL**
+
+Live Data Sources · Instrument Registry · Data Quality · System Health · Configuration · Database & Storage · Audit Logs
+
+यह नया navigation है। पुराने 21 views इनमें reorganize होंगे। कोई existing capability बिना कारण हटेगी नहीं, लेकिन 21 पुराने menu items बनाए रखना भी जरूरी नहीं होगा।
+
+# **2. Main dashboard का नया visual design**
+
+[ChainStreet Research — Real-Time Market Decision Engine](https://images.openai.com/static-rsc-4/-4VA92poKh1_syEbK4eL2PcxXDILvdfkppe37_PTTAzKrTjt8GwGH-dy5_9heHLnhCQ6C-amKklj25GoGUI_cr-84-8akBceipm7qjksmt9M3wJWwbrIzHMBs4zcvQRYq8XG-zdMtLIX4TW_11Etk3tpI4OWR9r1loNrBQ49llk?purpose=inline)
+
+[chainstreetresearch.com](https://chainstreetresearch.com/?utm_source=chatgpt.com)
+
+Main screen पर:
+
+| Area                    | क्या दिखेगा                                          |
+| ----------------------- | ---------------------------------------------------- |
+| Top command bar         | Market session, underlying, timeframe, source health |
+| Market pulse            | NIFTY, BANKNIFTY, VIX, Futures, GIFT NIFTY           |
+| Central workspace       | Main chart + market structure                        |
+| Right intelligence rail | Regime, evidence, scenario status                    |
+| Lower research matrix   | Four research families + A–J scenarios               |
+| Engine observatory      | E00–E36 status and execution                         |
+| Bottom event stream     | Data events, system incidents, research lifecycle    |
+
+# **3. पूरा system dashboard में कैसे integrate होगा?**
+
+## **BNF-AI integration architecture**
+
+**DATA SOURCES**
+
+Angel One · Authorized external feeds · Historical datasets
+
+**DATA FOUNDATION**
+
+E00–E03 · Instrument registry · Ingestion · Quality · Freshness
+
+**MARKET INTELLIGENCE**
+
+E04–E18 · Structure · Liquidity · Futures · Options · Flow · Intermarket
+
+**EVIDENCE & GOVERNANCE**
+
+E19–E26 · Evidence · Quality · Four families · Lifecycle · Operations
+
+**SCENARIO INTELLIGENCE**
+
+E27–E32 · Scenario registry · Matching · Competition · Regime transition
+
+**VALIDATION**
+
+E33–E36 · Attribution · Calibration · No-lookahead · Paper simulation
+
+**NEW BNF-AI COMMAND CENTER**
+
+One integrated interface for the complete research platform
+
+यह project के documented engine responsibilities पर आधारित integration map है। Frontend को प्रत्येक engine का वास्तविक execution ledger और output consume करना होगा, सिर्फ engine name दिखाना पर्याप्त नहीं है।
+
+# **4. Gemini के लिए complete redesign and integration instructions**
+
+यह असली implementation directive है। इसमें 21-page restriction नहीं है। Gemini को नया layout और navigation बनाना है।
+
+# BNF-AI 2.6.0 — TOTAL PRODUCT DASHBOARD REDESIGN AND FULL SYSTEM INTEGRATION
+
+## EXECUTIVE IMPLEMENTATION ORDER
+
+You are authorized to completely redesign the BNF-AI dashboard and its information architecture.
+
+This is not a request to preserve the existing 21-page navigation.
+
+The existing 21 dashboard views are legacy implementation units. They are NOT a product design restriction.
+
+You must create a new, coherent, professional, integrated dashboard based on the complete BNF-AI research architecture.
+
+You may:
+
+- Merge existing views.
+- Split existing views.
+- Reorganize navigation.
+- Create new workspace pages.
+- Create new dashboard components.
+- Create new visualizations.
+- Create new cross-module research views.
+- Replace outdated layouts.
+- Rebuild the frontend architecture where justified.
+
+You must preserve existing backend functionality and connect the redesigned frontend to the real system.
+
+Do not return only a plan, mockup, audit or screenshot. Implement the application.
+
+---
+
+# A. PROJECT SOURCE OF TRUTH
+
+Use the latest uploaded BNF-AI project ZIP.
+
+Actual project paths:
+
+- `src/dashboard.html`
+- `server.ts`
+- `src/db.ts`
+- `src/store.ts`
+- `src/smartapi.ts`
+- `src/engines_core.ts`
+- `src/evidence_modules.ts`
+- `src/evidence_policy.ts`
+- `src/decision_engine.ts`
+- `src/decision_governance.ts`
+- `src/regime_engine.ts`
+- `src/scenario_engine.ts`
+- `src/scenario_evaluators.ts`
+- `src/psychology_engines.ts`
+- `src/psychology_governance.ts`
+- `src/paper_sim.ts`
+- `src/replay_harness.ts`
+- `src/supervisor.ts`
+- `src/universe_master.ts`
+- `src/mcx_commodities.ts`
+- `src/external_feeds.ts`
+- `src/config_manager.ts`
+- `src/app_paths.ts`
+- `src/secrets_store.ts`
+- `src/setup_wizard.ts`
+
+Primary specification documents:
+
+- `docs/MASTER_REQUIREMENTS.md`
+- `docs/ENGINE_MATRIX.md`
+- `docs/API_FLOW_MAP.md`
+- `docs/DATA_DICTIONARY.md`
+- `docs/FEATURE_IMPLEMENTATION_MATRIX.md`
+- `docs/REQUIREMENTS_TRACEABILITY.md`
+- `docs/SCENARIO_CATALOGUE.md`
+- `docs/OPEN_DECISIONS.md`
+- `docs/CONFIGURATION_MAP.md`
+- `docs/DATABASE_ACCESS_MAP.md`
+- `docs/SECOND_LEVEL_AUDIT.md`
+- `docs/ACCEPTANCE_AND_COVERAGE_REPORT.md`
+
+Primary visual reference:
+
+`public/assets/aistudio/BNF-AI_Dark_Fintech_Research_Dashboard_4a6a0292.png`
+
+Read the actual source, not just documentation.
+
+If documentation conflicts with actual implementation, document the difference and use the actual backend contract.
+
+---
+
+# B. PRODUCT IDENTITY
+
+Product name:
+
+BNF-AI
+
+Product description:
+
+Institutional Market Intelligence, Research, Scenario Analysis and Validation Terminal.
+
+Product purpose:
+
+Provide one integrated environment to observe market data, understand market structure, inspect evidence, monitor research engines, evaluate competing scenarios, validate historical research and monitor system operations.
+
+This is a research platform, not a broker execution platform.
+
+The product must remain read-only regarding broker order placement.
+
+No order placement, modification, cancellation or live trade execution controls.
+
+---
+
+# C. NEW INFORMATION ARCHITECTURE
+
+Completely redesign the navigation.
+
+Do not preserve the old 21-item sidebar as a mandatory structure.
+
+Create these seven primary workspaces.
+
+## WORKSPACE 01 — COMMAND CENTER
+
+Pages:
+
+1. Executive Overview
+2. Market Pulse
+3. Global Market Context
+4. Research Readiness
+5. System Readiness
+
+Purpose:
+
+Give the user a complete high-level view of the entire BNF-AI platform.
+
+Executive Overview must display:
+
+- Current market session.
+- Market data connection.
+- NIFTY Spot.
+- BANKNIFTY Spot.
+- BANKNIFTY Futures.
+- India VIX.
+- GIFT NIFTY, only when an authorized feed is available.
+- Current regime.
+- Multi-timeframe alignment.
+- Four research family states.
+- Scenario competition summary.
+- Evidence coverage.
+- Engine execution coverage.
+- Data quality.
+- System health.
+- Open incidents.
+- Latest research events.
+
+Create a clear distinction between:
+
+- Market state.
+- Research state.
+- Data state.
+- System state.
+
+Do not combine these into one ambiguous score.
+
+Market Pulse must show:
+
+- Index overview.
+- Futures basis.
+- OI context.
+- Options context.
+- Volatility.
+- Breadth.
+- Intermarket feeds.
+- Data freshness.
+
+Global Market Context must show available external feeds:
+
+- GIFT NIFTY.
+- USD/INR.
+- DXY.
+- US yields.
+- Crude.
+- FII/DII.
+- RBI calendar.
+
+If no authorized feed exists, display UNKNOWN or NOT_CONFIGURED.
+
+Research Readiness must show:
+
+- Evidence completeness.
+- Missing evidence.
+- Independent evidence group availability.
+- Engine input readiness.
+- Research governance state.
+
+System Readiness must show:
+
+- Backend status.
+- Database.
+- Market feed.
+- WebSocket.
+- Telegram.
+- Optional LLM.
+- External providers.
+
+## WORKSPACE 02 — MARKET INTELLIGENCE
+
+Pages:
+
+1. Market Monitor.
+2. Chart Studio.
+3. Market Structure Lab.
+4. Liquidity Intelligence.
+5. Futures & Positioning.
+6. Options Intelligence.
+7. Greeks & Volatility.
+8. Order Flow Research.
+9. Auction & Volume Profile.
+10. Multi-Timeframe Analysis.
+
+Market Monitor:
+
+- NIFTY.
+- BANKNIFTY.
+- Spot.
+- Futures.
+- Instrument identity.
+- Expiry.
+- Basis.
+- Freshness.
+- Session state.
+
+Chart Studio:
+
+- Instrument selector.
+- Timeframe selector.
+- Live/historical/replay mode.
+- Candlestick chart.
+- Volume.
+- OHLC.
+- Crosshair.
+- Zoom/pan.
+- Chart overlays.
+- Data source and freshness.
+- Event annotations.
+
+Supported timeframes must follow actual backend support:
+
+1m, 3m, 5m, 15m, 30m, 1h, 4h, 1D, 1W.
+
+Market Structure Lab:
+
+- HH/HL/LH/LL.
+- Internal/external structure.
+- BOS.
+- CHoCH.
+- EQH/EQL.
+- Swing points.
+- Premium/Discount.
+- PDH/PDL.
+- Opening range.
+- Gaps.
+- FVG.
+- Order Blocks.
+- Multi-timeframe conflict.
+
+Liquidity Intelligence:
+
+- BSL.
+- SSL.
+- Liquidity pools.
+- Equal highs/lows.
+- Sweeps.
+- Reclaims.
+- Rejections.
+- Liquidity events.
+- Event lifecycle.
+
+Futures & Positioning:
+
+- Active contract.
+- Near/next contract.
+- Futures price.
+- Spot price.
+- Basis.
+- OI.
+- Change in OI.
+- Price/OI classification.
+- Rollover.
+- Contract expiry.
+- Depth availability.
+
+Options Intelligence:
+
+- CE/PE chain.
+- Strike.
+- OI.
+- Change OI.
+- Volume.
+- PCR.
+- ATM/ITM/OTM.
+- OI walls.
+- Unwinding.
+- Strike migration.
+- Coverage and freshness.
+
+Greeks & Volatility:
+
+- Delta.
+- Gamma.
+- Theta.
+- Vega.
+- Rho.
+- IV.
+- IV skew.
+- IV percentile.
+- RV.
+- ATR.
+- IV/RV spread.
+- Volatility regime.
+
+Order Flow Research:
+
+- Bid/Ask.
+- Depth.
+- Spread.
+- Midpoint.
+- CVD.
+- Delta.
+- Imbalance.
+- Depth withdrawal.
+- Replenishment.
+- Persistence.
+- Absorption hypotheses.
+
+Every metric must identify OBSERVED, DERIVED, PROXY, HYPOTHESIS or UNKNOWN.
+
+Auction & Volume Profile:
+
+- POC.
+- Developing POC.
+- VAH.
+- VAL.
+- HVN.
+- LVN.
+- RVOL.
+- Initial Balance.
+- Balance/imbalance.
+- Failed auction.
+- Profile methodology.
+
+Multi-Timeframe Analysis:
+
+Show independently calculated timeframe states and conflicts.
+
+Do not use incomplete candles as confirmed events.
+
+## WORKSPACE 03 — RESEARCH INTELLIGENCE
+
+Pages:
+
+1. 37 Engine Observatory.
+2. Four Research Families.
+3. Scenario Intelligence.
+4. Scenario Catalogue.
+5. Competing Hypotheses.
+6. Psychology Intelligence.
+7. Evidence Explorer.
+8. Relationship Graph.
+9. Regime Transitions.
+
+### 37 Engine Observatory
+
+Display all E00–E36.
+
+For each engine:
+
+- ID.
+- Actual name.
+- Version.
+- Purpose.
+- Dependencies.
+- Input status.
+- Execution status.
+- Output status.
+- Last execution.
+- Error count.
+- Failure reason.
+- Provenance.
+- Metrics.
+
+Use the real engine registry and execution ledger.
+
+Do not invent engine names or report registration as execution.
+
+### Four Research Families
+
+These are exactly:
+
+1. Bullish Reversal.
+2. Bearish Reversal.
+3. Bullish Continuation.
+4. Bearish Continuation.
+
+Show independently:
+
+- Eligibility.
+- Supporting evidence.
+- Conflicting evidence.
+- Missing evidence.
+- Independent evidence groups.
+- Governance state.
+- Lifecycle.
+- Evidence quality.
+
+Do not confuse these four families with scenario families A–J.
+
+### Scenario Intelligence
+
+Display all actual registered scenario definitions.
+
+Ten scenario families:
+
+A — Trend: A01–A04
+
+B — Liquidity: B01–B10
+
+C — Reversal: C01–C08
+
+D — Continuation: D01–D09
+
+E — Range/Auction: E01–E10
+
+F — Displacement: F01–F09
+
+G — Flow/Positioning: G01–G14
+
+H — Options/Volatility: H01–H10
+
+I — Intermarket/Session: I01–I10
+
+J — Failure/Special: J01–J12
+
+Also display VIS_01–VIS_06 visual observations.
+
+Show:
+
+- Scenario ID.
+- Name.
+- Preconditions.
+- Trigger.
+- Confirmation.
+- Contradictions.
+- Invalidation.
+- Expiry.
+- Horizon.
+- Evidence.
+- Match status.
+- Governance state.
+
+Use actual registry definitions.
+
+### Competing Hypotheses
+
+Display multiple hypotheses simultaneously.
+
+Show supporting and conflicting evidence.
+
+Do not force a winning hypothesis when evidence is insufficient.
+
+### Provisional Discovery
+
+All discovered novel patterns remain PROVISIONAL.
+
+Never auto-promote them.
+
+### Psychology Intelligence
+
+Display:
+
+- Behavioural observations.
+- Liquidity context.
+- Participation context.
+- Price-volume context.
+- CVD proxy context.
+- OI context.
+- Sentiment evidence.
+- Competing hypotheses.
+- Historical validation.
+- Evidence limitations.
+
+Do not claim hidden participant identities or intentions.
+
+### Evidence Explorer
+
+Display:
+
+- Evidence ID.
+- Type.
+- Source.
+- Instrument.
+- Timeframe.
+- Event timestamp.
+- Source candle.
+- Calculation version.
+- Quality.
+- Supporting relationships.
+- Conflicts.
+- Provenance.
+
+Use the project's evidence taxonomy.
+
+## WORKSPACE 04 — RESEARCH VALIDATION
+
+Pages:
+
+1. Replay Studio.
+2. Paper Research Lab.
+3. Outcome Attribution.
+4. Probability Calibration.
+5. No-Lookahead Auditor.
+6. Historical Performance.
+7. Research Version Comparison.
+
+Replay Studio:
+
+- Dataset.
+- Instrument.
+- Timeframe.
+- Date range.
+- Engine version.
+- Configuration version.
+- Dataset hash.
+- Replay execution.
+- Determinism.
+- Train/validation/test split.
+- Errors and warnings.
+
+Paper Research Lab:
+
+- Research scenario.
+- Reference price.
+- Simulated fill assumptions.
+- Spread.
+- Slippage.
+- Fees.
+- Latency.
+- Gaps.
+- Outcomes.
+- Sample size.
+- Expectancy.
+- Drawdown.
+- Execution variants.
+
+Outcome Attribution:
+
+Use actual E33 outputs.
+
+Probability Calibration:
+
+Use actual E34 outputs.
+
+Show:
+
+- Calibration stage.
+- Cohort.
+- Sample size.
+- Wilson confidence interval.
+- Laplace smoothing status.
+- Train/validation/test separation.
+- Embargo.
+- NO_SAMPLE state.
+
+No-Lookahead Auditor:
+
+Use actual E35 outputs.
+
+Show:
+
+- Prefix invariance.
+- Future bar leakage.
+- Higher-timeframe leakage.
+- Audit result.
+- Failed checks.
+
+Do not compute historical performance claims in the frontend.
+
+## WORKSPACE 05 — MARKET UNIVERSE
+
+Pages:
+
+1. NIFTY 500 Universe.
+2. Sector Intelligence.
+3. Market Breadth.
+4. MCX Commodities.
+5. Intermarket Feeds.
+6. Calendar & Sessions.
+7. Instrument Registry.
+
+NIFTY 500:
+
+- Configured members.
+- Resolved instruments.
+- Fresh quotes.
+- Stale quotes.
+- Unknown members.
+- Subscription coverage.
+- Batch status.
+- Weight provenance.
+
+Sector Intelligence:
+
+- Sector constituents.
+- Advancing/declining.
+- Breadth.
+- Weighted and unweighted metrics.
+- Coverage.
+
+MCX:
+
+- Contracts.
+- Expiry.
+- Tick size.
+- Lot size.
+- Session status.
+- Calendar provenance.
+- Coverage.
+
+Intermarket:
+
+- External provider.
+- Instrument.
+- Latest observation.
+- Timestamp.
+- Freshness.
+- Authorization.
+- Status.
+
+Calendar:
+
+- NSE.
+- MCX.
+- Expiry.
+- Holidays.
+- Official source.
+- Verification state.
+
+Do not invent unpublished holiday dates.
+
+Instrument Registry:
+
+- Exchange.
+- Symbol.
+- Token.
+- Underlying.
+- Expiry.
+- Strike.
+- Option type.
+- Lot size.
+- Tick size.
+- Validity.
+- Source.
+
+## WORKSPACE 06 — AUTOMATION & SUPERVISION
+
+Pages:
+
+1. AI Supervisor.
+2. Agent Observatory.
+3. Diagnostics.
+4. Incident Centre.
+5. Proposal Review.
+6. Telegram Delivery.
+7. Audit Trail.
+
+AI Supervisor:
+
+- Registered agents.
+- Health.
+- Diagnostics.
+- Proposals.
+- Failures.
+- Incidents.
+- Last execution.
+
+Proposal Review:
+
+- Proposal ID.
+- Issue.
+- Evidence.
+- Affected component.
+- Risk.
+- Suggested change.
+- Sandbox status.
+- Approval.
+- Rejection.
+- Audit history.
+
+No autonomous production changes.
+
+No LLM override of deterministic research decisions.
+
+Telegram Delivery:
+
+- Pending.
+- Sent.
+- Failed.
+- Retrying.
+- Duplicate suppressed.
+- Blocked by validator.
+- Last delivery.
+- Failure reason.
+
+## WORKSPACE 07 — PLATFORM CONTROL
+
+Pages:
+
+1. Data Source Manager.
+2. Data Quality Centre.
+3. Service Monitor.
+4. Database & Storage.
+5. Configuration Centre.
+6. Security & Access.
+7. System Logs.
+
+Data Source Manager:
+
+- Angel One.
+- WebSocket.
+- Authorized external feeds.
+- Historical imports.
+- Provider capabilities.
+- Entitlements.
+
+Data Quality Centre:
+
+- HEALTHY.
+- DEGRADED.
+- INVALID.
+- UNKNOWN.
+- Stale.
+- Duplicate.
+- Out-of-order.
+- Missing.
+- Skew.
+- Incomplete candles.
+
+Service Monitor:
+
+- REST.
+- WebSocket.
+- SQLite.
+- Telegram.
+- LLM.
+- Supervisor.
+- External providers.
+
+Database & Storage:
+
+- Database health.
+- WAL status.
+- Backups.
+- Retention.
+- Database errors.
+- Storage utilization.
+
+Configuration Centre:
+
+Preserve existing setup wizard and configuration manager.
+
+Security & Access:
+
+- Masked credential status.
+- Authentication.
+- Session status.
+- Request protection.
+
+System Logs:
+
+- Timestamp.
+- Service.
+- Severity.
+- Event.
+- Correlation ID.
+- Details.
+
+---
+
+# D. NEW MAIN COMMAND CENTER LAYOUT
+
+Design the primary screen as a configurable but controlled institutional terminal.
+
+Top:
+
+- BNF-AI brand.
+- Global underlying.
+- Market session.
+- Feed status.
+- Read-only badge.
+- System health.
+
+First row:
+
+- NIFTY.
+- BANKNIFTY.
+- India VIX.
+- Futures basis.
+- GIFT NIFTY if configured.
+
+Second row:
+
+- Main chart occupying 65–70% width.
+- Research intelligence rail occupying 30–35%.
+
+Third row:
+
+- Four Research Families.
+- Scenario competition.
+- Evidence completeness.
+
+Fourth row:
+
+- Engine execution overview.
+- Market breadth.
+- Options/Futures context.
+- Psychology context.
+
+Bottom:
+
+- Research lifecycle.
+- System event stream.
+- Active incidents.
+
+The user must be able to open a detailed workspace from each module.
+
+Avoid overcrowding.
+
+Do not make every metric a separate giant card.
+
+Use dense tables, compact metric strips, expandable details and well-organized panels.
+
+---
+
+# E. DESIGN AND INTERACTION SYSTEM
+
+Use the supplied reference PNG as a starting visual reference, but redesign the information architecture to match the seven workspaces above.
+
+Design direction:
+
+- Institutional.
+- Technical.
+- Dark.
+- Compact.
+- Data-rich.
+- Professional.
+- Responsive.
+
+Base tokens:
+
+\--bg-canvas: #0B1018;\
+\--bg-surface: #151E2B;\
+\--bg-elevated: #1A2433;\
+\--bg-hover: #212E42;\
+\--border: #233044;\
+\--border-strong: #32445E;\
+\--text-primary: #E8EDF5;\
+\--text-secondary: #A6B4C8;\
+\--text-muted: #71829B;\
+\--accent: #42A5F5;\
+\--bull: #18C58B;\
+\--bear: #F05261;\
+\--warn: #E8B84A;\
+\--unknown: #71829B;
+
+Fonts:
+
+- Plus Jakarta Sans.
+- DM Sans.
+- JetBrains Mono.
+
+All components must have:
+
+- Loading.
+- Healthy.
+- Degraded.
+- Failed.
+- Stale.
+- Unknown.
+- Not supported.
+- No sample.
+- Not configured.
+
+Every control must work.
+
+No decorative controls.
+
+---
+
+# F. FULL BACKEND INTEGRATION
+
+The frontend must consume the real backend.
+
+Use:
+
+- `server.ts`
+- `docs/API_FLOW_MAP.md`
+- `docs/DATA_DICTIONARY.md`
+- Actual route handlers.
+- Actual store methods.
+- Actual database result structures.
+
+Do not rely on route documentation alone.
+
+For every component, build an API mapping:
+
+Component\
+→ API endpoint\
+→ HTTP method\
+→ Request schema\
+→ Response fields\
+→ Source module\
+→ Refresh policy\
+→ Error handling\
+→ Data freshness rule.
+
+Do not invent endpoints.
+
+Use existing read routes for rendering.
+
+Use existing POST routes only for user-initiated operations that are already supported and permitted.
+
+Never invoke operational POST endpoints automatically on dashboard load.
+
+Use server-side authentication and request protection.
+
+Preserve WebSocket lifecycle and cleanup.
+
+Use actual timestamps and source metadata.
+
+No frontend research calculations.
+
+No fake market values.
+
+No missing value converted to zero.
+
+No PROXY value presented as OBSERVED.
+
+No stale data presented as LIVE.
+
+---
+
+# G. BACKEND CHANGE POLICY
+
+Frontend redesign and integration are authorized.
+
+Backend modifications are permitted ONLY when an actual dashboard integration requirement cannot be satisfied by the existing backend.
+
+For every required backend modification:
+
+1. Identify the missing field or endpoint.
+2. Identify the source module.
+3. Explain why the current contract is insufficient.
+4. Propose the smallest compatible change.
+5. Preserve existing callers.
+6. Add tests.
+7. Document the new contract.
+8. Preserve security controls.
+
+Do not rewrite research engines for visual convenience.
+
+Do not change database schemas without necessity.
+
+Do not change strategy thresholds or decision governance.
+
+Do not alter broker authentication.
+
+Do not add broker order execution.
+
+---
+
+# H. FRONTEND TECHNICAL IMPLEMENTATION
+
+Inspect the existing architecture first.
+
+The current frontend is delivered through `src/dashboard.html`.
+
+Use the existing technology unless there is a demonstrated reason to change it.
+
+You may refactor the frontend into maintainable modules if the current server can serve them correctly.
+
+Suggested logical components:
+
+- AppShell
+- GlobalHeader
+- WorkspaceNavigation
+- CommandCenter
+- MarketPulse
+- ChartStudio
+- MarketStructure
+- LiquidityIntelligence
+- FuturesPositioning
+- OptionsIntelligence
+- VolatilityResearch
+- OrderFlowResearch
+- AuctionProfile
+- EngineObservatory
+- FamilyIntelligence
+- ScenarioWorkbench
+- EvidenceExplorer
+- PsychologyLab
+- ReplayStudio
+- PaperResearch
+- CalibrationWorkbench
+- UniverseExplorer
+- SupervisorConsole
+- SystemControl
+- EventStream
+
+These are component boundaries, not mandatory filenames.
+
+Reuse existing implementation where suitable.
+
+Do not introduce a frontend framework or large dependency without a documented technical reason.
+
+---
+
+# I. RESPONSIVE REQUIREMENTS
+
+Test:
+
+Desktop 1536 × 1024.\
+Laptop 1366 × 768.\
+Tablet 768 × 1024.\
+Mobile 390 × 844.
+
+Desktop:
+
+- Full navigation.
+- Multi-column research workspace.
+- Dense data panels.
+
+Tablet:
+
+- Collapsible navigation.
+- Two-column layout where suitable.
+
+Mobile:
+
+- Navigation drawer.
+- Compact market pulse.
+- Full-width charts.
+- Horizontally scrollable tables.
+- Visible system warnings.
+- No page-level horizontal overflow.
+
+Optimize for low-resource devices.
+
+---
+
+# J. SECURITY AND DATA INTEGRITY
+
+- No API secrets in browser code.
+- No Telegram tokens in browser code.
+- No LLM keys in browser code.
+- No secret values in logs.
+- No bypass of authentication.
+- No weakened Origin controls.
+- No direct browser database access.
+- No unsafe HTML injection.
+- No invented data.
+- No false live indicators.
+- No automatic production mutations.
+
+---
+
+# K. COMPLETE IMPLEMENTATION SEQUENCE
+
+PHASE 0 — Backup and baseline.
+
+PHASE 1 — Full project architecture and API inspection.
+
+PHASE 2 — New information architecture and navigation.
+
+PHASE 3 — Design system and reusable component system.
+
+PHASE 4 — Application shell and command header.
+
+PHASE 5 — Command Center.
+
+PHASE 6 — Market Intelligence workspace.
+
+PHASE 7 — Research Intelligence workspace.
+
+PHASE 8 — Research Validation workspace.
+
+PHASE 9 — Market Universe workspace.
+
+PHASE 10 — Automation & Supervision workspace.
+
+PHASE 11 — Platform Control workspace.
+
+PHASE 12 — Complete backend integration.
+
+PHASE 13 — WebSocket and real-time state handling.
+
+PHASE 14 — Responsive and accessibility implementation.
+
+PHASE 15 — Security and performance review.
+
+PHASE 16 — Functional and regression testing.
+
+PHASE 17 — Visual comparison and correction.
+
+PHASE 18 — Final project packaging.
+
+Do not stop after Phase 1.
+
+Do not stop after the main overview.
+
+All seven workspaces must be implemented.
+
+---
+
+# L. REQUIRED TESTING
+
+Test:
+
+- Every new navigation route.
+- Every workspace.
+- Every data component.
+- Every user interaction.
+- Every existing API integration.
+- WebSocket updates.
+- Reconnection.
+- Stale data.
+- Missing data.
+- Invalid data.
+- Engine failure.
+- Scenario conflict.
+- No-sample states.
+- Database error.
+- Telegram unavailable.
+- LLM unavailable.
+- External provider unavailable.
+- Mobile navigation.
+- Large datasets.
+- Security boundaries.
+
+Run the existing project build, lint and complete test suite.
+
+Add frontend tests and integration tests.
+
+Do not report a test as passed unless it was executed.
+
+Compare old and new backend behaviour to detect regressions.
+
+---
+
+# M. FINAL DELIVERABLE
+
+Return:
+
+1. Complete modified BNF-AI project ZIP.
+2. New dashboard screenshots.
+3. Seven-workspace navigation map.
+4. API-to-component integration matrix.
+5. Engine-to-dashboard mapping.
+6. Scenario-to-dashboard mapping.
+7. Files created and modified.
+8. Backend changes, if any.
+9. Build report.
+10. Test report.
+11. Security report.
+12. Known limitations.
+
+The project must be runnable using its existing startup mechanism.
+
+Do not include real credentials in the archive.
+
+---
+
+# FINAL EXECUTION COMMAND
+
+Do not ask the user to choose between the old 21 pages and the new design.
+
+The user has authorized a complete redesign.
+
+Use the entire BNF-AI research architecture to design a better product information architecture.
+
+The old 21 views are source functionality, not a design constraint.
+
+Implement all seven new workspaces, integrate them with the real backend, preserve the research system, run tests, fix implementation defects and deliver the modified project archive.
+
+Do not respond with another plan.
+
+Perform the implementation.
+
+# **5. सबसे महत्वपूर्ण integration matrix**
+
+Gemini को यह mapping भी बनानी होगी, ताकि कोई research engine dashboard से छूटे नहीं।
+
+| BNF-AI subsystem          | New dashboard destination          |
+| ------------------------- | ---------------------------------- |
+| E00–E03                   | Platform Control / Data Foundation |
+| E04–E18                   | Market Intelligence                |
+| E19–E26                   | Research Intelligence / Governance |
+| E27–E32                   | Scenario Intelligence              |
+| E33–E36                   | Research Validation                |
+| Four research families    | Research Intelligence              |
+| A–J scenario families     | Scenario Intelligence              |
+| VIS_01–VIS_06             | Evidence Explorer                  |
+| SQLite and WAL            | Platform Control                   |
+| SmartAPI                  | Data Source Manager                |
+| Telegram                  | Automation & Supervision           |
+| Optional LLM              | AI Supervisor                      |
+| Replay and paper research | Research Validation                |
+
+यह mapping project के `MASTER_REQUIREMENTS.md` में दिए गए core/extension engine distinctions पर आधारित है।
+
+# **6. Gemini को final में क्या deliver करना है?**
+
+**Final acceptance checklist**
+
+Delivery verification
+
+**0/18**
+
+**Product redesign**
+
+New seven-workspace navigation
+
+New Command Center
+
+All market research workspaces
+
+Research intelligence workspace
+
+Validation workspace
+
+Automation and control workspace
+
+**Integration**
+
+37 engines mapped
+
+Four research families integrated
+
+A–J scenario catalogue integrated
+
+Actual backend APIs mapped
+
+WebSocket integration
+
+Evidence provenance and freshness
+
+**Verification**
+
+All new navigation tested
+
+Desktop and mobile screenshots
+
+Build and lint executed
+
+Full existing test suite executed
+
+Regression checks
+
+Final modified project ZIP
+
+**अंतिम स्पष्टता:** अब Gemini को पुराने 21-page dashboard को बचाए रखने का आदेश नहीं है। उसे BNF-AI के पूरे architecture के अनुसार नया product-level dashboard बनाना है। लेकिन पुराने 21 views में मौजूद उपयोगी functionality, existing APIs और research logic को नए workspaces में integrate करना है—बिना उनकी correctness को नुकसान पहुँचाए।

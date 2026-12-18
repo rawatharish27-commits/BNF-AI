@@ -41,41 +41,30 @@ test("Phase 13: Additive SQLite migrations preserve pre-existing tables and add 
   }
 });
 
-test("Phase 12 & 14: Dashboard contains all 18 sections, telemetry IDs, safeStatus guard, and zero execution buttons", () => {
+test("Phase 12 & 14: Dashboard contains 7 workspaces / 52 pages, safeStatus guard, canonical endpoints, and zero execution buttons", async () => {
   const html = fs.readFileSync(path.join(ROOT, "src", "dashboard.html"), "utf-8");
+  const uiFiles = ["core.js", "chart.js", "ws_command.js", "ws_market.js", "ws_research.js", "ws_validation_universe.js", "ws_ops_control.js", "app.js"]
+    .map((f) => fs.readFileSync(path.join(ROOT, "public", "ui", f), "utf-8"))
+    .join("\n");
+  const combined = html + "\n" + uiFiles;
 
-  const requiredTabs = [
-    "system-overview",
-    "monitor",
-    "structure",
-    "liquidity",
-    "futures",
-    "options",
-    "greeks",
-    "orderflow",
-    "auction",
-    "scenarios",
-    "evidence",
-    "replay",
-    "paper",
-    "health",
-    "settings",
-    "nifty500",
-    "sector-breadth",
-    "commodities",
-  ];
-  for (const tab of requiredTabs) {
-    assert.ok(html.includes(`data-tab="${tab}"`), `Missing dashboard nav tab ${tab}`);
-    assert.ok(html.includes(`id="ws-${tab}"`), `Missing dashboard workspace panel ws-${tab}`);
+  const { WORKSPACES } = await import("../public/ui/nav_registry.js");
+  assert.equal(WORKSPACES.length, 7, "Terminal must contain 7 workspaces");
+  const requiredPages = WORKSPACES.flatMap((w: { pages: Array<{ id: string }> }) => w.pages.map((p) => p.id));
+  assert.equal(requiredPages.length, 52, "Terminal must contain 52 views");
+  for (const page of requiredPages) {
+    assert.ok(html.includes(`data-nav-page="${page}"`), `Missing dashboard nav page ${page}`);
+    assert.ok(html.includes(`id="page-${page}"`), `Missing dashboard page view page-${page}`);
   }
 
-  assert.ok(html.includes("function safeStatus("), "Dashboard must include safeStatus() so undefined never renders as PASS");
-  assert.ok(html.includes("Missing Greeks"), "Options view must visibly track missing Greeks count");
-  assert.ok(html.includes("/reconciliation"), "Dashboard must fetch canonical /reconciliation endpoint");
-  assert.ok(html.includes("/ticks/telemetry"), "Dashboard must fetch canonical /ticks/telemetry endpoint");
-  assert.ok(html.includes("/universe/nifty500"), "Dashboard must fetch canonical /universe/nifty500 endpoint");
-  assert.ok(html.includes("/commodities"), "Dashboard must fetch canonical /commodities endpoint");
-  assert.equal(/placeOrder|modifyOrder|cancelOrder/i.test(html), false, "Read-only terminal must contain zero order execution logic");
+  assert.ok(combined.includes("function safeStatus("), "Dashboard must include safeStatus() so undefined never renders as PASS");
+  assert.ok(combined.includes("NO SAMPLE"), "Dashboard must enforce NO SAMPLE when sample size is zero");
+  assert.ok(combined.includes("/market-data"), "Dashboard must fetch canonical /market-data endpoint");
+  assert.ok(combined.includes("/ticks/telemetry"), "Dashboard must fetch canonical /ticks/telemetry endpoint");
+  assert.ok(combined.includes("/engines"), "Dashboard must fetch canonical /engines endpoint");
+  assert.ok(combined.includes("/scenarios"), "Dashboard must fetch canonical /scenarios endpoint");
+  assert.ok(combined.includes("/psychology"), "Dashboard must fetch canonical /psychology endpoint");
+  assert.equal(/placeOrder|\/orders\b|modifyOrder|cancelOrder/i.test(combined), false, "Read-only terminal must contain zero order execution logic");
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf-8")) as {
     scripts: { test: string; dev: string; start: string };

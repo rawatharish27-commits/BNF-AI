@@ -1,0 +1,3948 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BNF-AI | Research Terminal</title>
+  <meta name="description" content="BNF-AI institutional market structure, 37-engine, psychology, scenario, and historical research terminal" />
+  <meta property="og:title" content="BNF-AI | Research Terminal" />
+  <meta property="og:description" content="BNF-AI institutional market structure, 37-engine, psychology, scenario, and historical research terminal" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-main: #0B1220;
+      --bg-panel: #111D2B;
+      --bg-raised: #172638;
+      --accent-primary: #E8B940;
+      --text-primary: #F1F5F9;
+      --text-secondary: #94A3B8;
+      --status-success: #22C55E;
+      --status-error: #EF4444;
+
+      --border-subtle: rgba(148, 163, 184, 0.16);
+      --border-strong: rgba(148, 163, 184, 0.30);
+      --header-height: 64px;
+      --sidebar-width: 220px;
+      --sidebar-collapsed-width: 72px;
+      --card-radius: 10px;
+      --card-padding: 16px;
+      --grid-gap: 16px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      min-height: 100%;
+      background-color: var(--bg-main);
+      color: var(--text-primary);
+      font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    .num, .mono {
+      font-variant-numeric: tabular-nums;
+    }
+
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible,
+    textarea:focus-visible,
+    a:focus-visible {
+      outline: 2px solid var(--accent-primary);
+      outline-offset: 2px;
+    }
+
+    /* ==================== FIXED TOP HEADER (64px) ==================== */
+    .app-header {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: var(--header-height);
+      background-color: var(--bg-panel);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 0 20px;
+      z-index: 50;
+    }
+
+    .header-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-shrink: 0;
+      min-width: 0;
+    }
+
+    .mobile-drawer-btn {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      width: 34px;
+      height: 34px;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background-color: var(--bg-raised);
+      color: var(--text-primary);
+      cursor: pointer;
+    }
+
+    .brand-mark {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--text-primary);
+    }
+
+    .brand-text {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      white-space: nowrap;
+    }
+
+    .brand-name {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      color: var(--text-primary);
+    }
+
+    .brand-sub {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      color: var(--accent-primary);
+    }
+
+    .header-nav {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .header-nav::-webkit-scrollbar { display: none; }
+
+    .header-nav-btn {
+      height: 36px;
+      padding: 0 12px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 120ms ease, color 120ms ease;
+    }
+
+    .header-nav-btn:hover {
+      background-color: var(--bg-raised);
+      color: var(--text-primary);
+    }
+
+    .header-nav-btn.active {
+      background-color: var(--bg-raised);
+      border-color: var(--border-strong);
+      color: var(--accent-primary);
+      font-weight: 600;
+    }
+
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .header-meta-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 10px;
+      border-radius: 6px;
+      background-color: var(--bg-raised);
+      border: 1px solid var(--border-subtle);
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      display: inline-block;
+      flex-shrink: 0;
+      background-color: var(--text-secondary);
+    }
+
+    .status-dot.healthy { background-color: var(--status-success); }
+    .status-dot.error { background-color: var(--status-error); }
+    .status-dot.warn { background-color: var(--accent-primary); }
+
+    .icon-btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 34px;
+      height: 34px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      background-color: var(--bg-raised);
+      color: var(--text-primary);
+      cursor: pointer;
+    }
+
+    .icon-btn:hover {
+      border-color: var(--border-strong);
+    }
+
+    .icon-badge {
+      position: absolute;
+      top: -4px;
+      right: -4px;
+      min-width: 16px;
+      height: 16px;
+      padding: 0 4px;
+      border-radius: 4px;
+      background-color: var(--status-error);
+      color: var(--text-primary);
+      font-size: 10px;
+      font-weight: 700;
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .icon-badge.show { display: inline-flex; }
+
+    /* ==================== SHELL & SIDEBAR (220px / 72px) ==================== */
+    .app-shell {
+      display: flex;
+      min-height: 100vh;
+      padding-top: var(--header-height);
+    }
+
+    .app-sidebar {
+      position: fixed;
+      top: var(--header-height);
+      left: 0;
+      bottom: 0;
+      width: var(--sidebar-width);
+      background-color: var(--bg-panel);
+      border-right: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      z-index: 40;
+      transition: width 150ms ease, left 150ms ease;
+    }
+
+    .app-shell.sidebar-collapsed .app-sidebar {
+      width: var(--sidebar-collapsed-width);
+    }
+
+    .sidebar-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 14px 8px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .sidebar-section-label {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    .app-shell.sidebar-collapsed .sidebar-section-label {
+      display: none;
+    }
+
+    .sidebar-collapse-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      background-color: var(--bg-raised);
+      color: var(--text-secondary);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .app-shell.sidebar-collapsed .sidebar-top {
+      justify-content: center;
+      padding: 12px 8px 8px;
+    }
+
+    .sidebar-nav {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .sidebar-item {
+      width: 100%;
+      height: 38px;
+      padding: 0 10px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      cursor: pointer;
+      text-align: left;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    .sidebar-item:hover {
+      background-color: var(--bg-raised);
+      color: var(--text-primary);
+    }
+
+    .sidebar-item.active {
+      background-color: var(--bg-raised);
+      border-color: var(--border-strong);
+      color: var(--accent-primary);
+      font-weight: 600;
+    }
+
+    .sidebar-item svg {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+    }
+
+    .app-shell.sidebar-collapsed .sidebar-item {
+      justify-content: center;
+      padding: 0;
+    }
+
+    .app-shell.sidebar-collapsed .sidebar-label {
+      display: none;
+    }
+
+    .sidebar-footer {
+      padding: 12px 14px;
+      border-top: 1px solid var(--border-subtle);
+      font-size: 11px;
+      color: var(--text-secondary);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .app-shell.sidebar-collapsed .sidebar-footer {
+      display: none;
+    }
+
+    .sidebar-backdrop {
+      display: none;
+      position: fixed;
+      inset: var(--header-height) 0 0 0;
+      background: rgba(11, 18, 32, 0.72);
+      z-index: 35;
+    }
+
+    .sidebar-backdrop.open { display: block; }
+
+    /* ==================== MAIN CONTENT AREA ==================== */
+    .app-main {
+      flex: 1;
+      margin-left: var(--sidebar-width);
+      padding: 20px;
+      min-width: 0;
+      transition: margin-left 150ms ease;
+    }
+
+    .app-shell.sidebar-collapsed .app-main {
+      margin-left: var(--sidebar-collapsed-width);
+    }
+
+    .page-view {
+      display: none;
+      max-width: 1600px;
+      margin: 0 auto;
+    }
+
+    .page-view.active {
+      display: block;
+    }
+
+    /* ==================== OVERVIEW EXACT GRID GEOMETRY ==================== */
+    .grid-stack {
+      display: flex;
+      flex-direction: column;
+      gap: var(--grid-gap);
+    }
+
+    .ov-row-markets {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: var(--grid-gap);
+    }
+
+    .ov-row-hero {
+      display: grid;
+      grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+      gap: var(--grid-gap);
+      align-items: stretch;
+    }
+
+    .ov-row-split {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--grid-gap);
+      align-items: stretch;
+    }
+
+    .ov-row-full {
+      width: 100%;
+    }
+
+    /* ==================== PANEL & CARD PRIMITIVES ==================== */
+    .panel {
+      background-color: var(--bg-panel);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--card-radius);
+      padding: var(--card-padding);
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .panel-raised {
+      background-color: var(--bg-raised);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--card-radius);
+      padding: 12px 14px;
+      min-width: 0;
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 12px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid var(--border-subtle);
+      flex-wrap: wrap;
+    }
+
+    .panel-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex-wrap: wrap;
+    }
+
+    .panel-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      color: var(--text-primary);
+    }
+
+    .panel-subtitle {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .panel-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    /* ==================== STATE BADGES & STATUS LABELS ==================== */
+    .state-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      border: 1px solid var(--border-subtle);
+      background-color: var(--bg-raised);
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .state-HEALTHY {
+      color: var(--status-success);
+      border-color: rgba(34, 197, 94, 0.35);
+    }
+
+    .state-FAILED {
+      color: var(--status-error);
+      border-color: rgba(239, 68, 68, 0.4);
+    }
+
+    .state-DEGRADED,
+    .state-STALE {
+      color: var(--accent-primary);
+      border-color: rgba(232, 185, 64, 0.4);
+    }
+
+    .state-LOADING,
+    .state-UNKNOWN,
+    .state-NO_SAMPLE {
+      color: var(--text-secondary);
+      border-color: var(--border-subtle);
+    }
+
+    /* ==================== MARKET OVERVIEW CARDS ==================== */
+    .market-card {
+      background-color: var(--bg-panel);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--card-radius);
+      padding: var(--card-padding);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .market-card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .market-card-symbol {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: var(--text-secondary);
+    }
+
+    .market-card-value {
+      font-size: 24px;
+      font-weight: 700;
+      line-height: 1.15;
+      color: var(--text-primary);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+
+    .market-card-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .market-card-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .stale-warning-line {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--accent-primary);
+      background-color: var(--bg-raised);
+      border: 1px solid rgba(232, 185, 64, 0.35);
+      border-radius: 6px;
+      padding: 4px 8px;
+    }
+
+    /* ==================== CONTROLS & INPUTS ==================== */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background-color: var(--bg-raised);
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .btn:hover:not(:disabled) {
+      border-color: var(--accent-primary);
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background-color: var(--accent-primary);
+      border-color: var(--accent-primary);
+      color: var(--bg-main);
+    }
+
+    .btn-danger {
+      border-color: rgba(239, 68, 68, 0.45);
+      color: var(--status-error);
+    }
+
+    .seg-group {
+      display: inline-flex;
+      align-items: center;
+      background-color: var(--bg-main);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 2px;
+      gap: 2px;
+      flex-wrap: wrap;
+    }
+
+    .seg-btn {
+      height: 26px;
+      padding: 0 9px;
+      border: none;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .seg-btn:hover { color: var(--text-primary); }
+
+    .seg-btn.active {
+      background-color: var(--bg-raised);
+      color: var(--accent-primary);
+      font-weight: 600;
+    }
+
+    .input, .select, .textarea {
+      height: 32px;
+      padding: 0 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background-color: var(--bg-main);
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 12px;
+      width: 100%;
+    }
+
+    .select-inline {
+      width: auto;
+      min-width: 120px;
+    }
+
+    .textarea {
+      height: auto;
+      padding: 8px 10px;
+    }
+
+    /* ==================== CHART WORKSPACE ==================== */
+    .chart-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+
+    .chart-overlay-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+      padding: 8px 10px;
+      background-color: var(--bg-raised);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+    }
+
+    .overlay-toggles {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .overlay-toggles label {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .overlay-toggles input[type="checkbox"] {
+      accent-color: var(--accent-primary);
+      cursor: pointer;
+    }
+
+    .replay-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+      padding: 8px 10px;
+      background-color: var(--bg-main);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .replay-bar input[type="range"] {
+      flex: 1;
+      min-width: 120px;
+      accent-color: var(--accent-primary);
+    }
+
+    .chart-stage {
+      position: relative;
+      width: 100%;
+      height: 360px;
+      background-color: var(--bg-main);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    .chart-stage.tall {
+      height: 460px;
+    }
+
+    .chart-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+    }
+
+    .chart-empty-overlay {
+      position: absolute;
+      inset: 0;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 20px;
+      text-align: center;
+      background-color: rgba(11, 18, 32, 0.88);
+      color: var(--text-secondary);
+      pointer-events: none;
+    }
+
+    .chart-empty-overlay.show {
+      display: flex;
+    }
+
+    .chart-tooltip {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      max-width: 340px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      background-color: var(--bg-raised);
+      border: 1px solid var(--border-strong);
+      color: var(--text-primary);
+      font-size: 11px;
+      pointer-events: none;
+      display: none;
+      z-index: 10;
+    }
+
+    .chart-tooltip.show {
+      display: block;
+    }
+
+    .chart-inspector-bar {
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      background-color: var(--bg-raised);
+      border: 1px solid var(--border-subtle);
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    /* ==================== SYSTEM HEALTH ROWS ==================== */
+    .health-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .health-row {
+      background-color: var(--bg-raised);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 10px 12px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .health-row-left {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .health-service-name {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .health-service-detail {
+      font-size: 11px;
+      color: var(--text-secondary);
+      word-break: break-word;
+    }
+
+    /* ==================== TABLES & LISTS ==================== */
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      background-color: var(--bg-main);
+    }
+
+    .table-scroll-y {
+      max-height: 360px;
+      overflow-y: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+
+    th {
+      position: sticky;
+      top: 0;
+      background-color: var(--bg-raised);
+      color: var(--text-secondary);
+      text-align: left;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border-strong);
+      white-space: nowrap;
+      z-index: 2;
+    }
+
+    td {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border-subtle);
+      color: var(--text-primary);
+      vertical-align: top;
+    }
+
+    tr:last-child td { border-bottom: none; }
+
+    .td-num {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .expand-row-btn {
+      background: transparent;
+      border: 1px solid var(--border-subtle);
+      border-radius: 4px;
+      color: var(--text-secondary);
+      padding: 2px 6px;
+      font-size: 10.5px;
+      cursor: pointer;
+    }
+
+    .expand-row-btn:hover {
+      border-color: var(--accent-primary);
+      color: var(--text-primary);
+    }
+
+    .diag-drawer-row {
+      display: none;
+      background-color: var(--bg-raised);
+    }
+
+    .diag-drawer-row.open {
+      display: table-row;
+    }
+
+    .diag-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 8px;
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    /* ==================== PSYCHOLOGY 6-CARD GRID ==================== */
+    .psy-cards-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .psy-card {
+      background-color: var(--bg-raised);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .psy-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .psy-card-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .psy-card-body {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      word-break: break-word;
+    }
+
+    /* ==================== RESEARCH TRACKER METRICS ==================== */
+    .tracker-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .tracker-metric {
+      background-color: var(--bg-raised);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .tracker-label {
+      font-size: 11px;
+      color: var(--text-secondary);
+      font-weight: 500;
+    }
+
+    .tracker-value {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--text-primary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .tracker-sub {
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .disclosure-note {
+      margin-top: 10px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      background-color: var(--bg-main);
+      border: 1px solid var(--border-subtle);
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    /* ==================== FORMS & SETTINGS ==================== */
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+    }
+
+    .field-label {
+      display: block;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      margin-bottom: 4px;
+    }
+
+    .toast-bar {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      max-width: 400px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      background-color: var(--bg-raised);
+      border: 1px solid var(--border-strong);
+      color: var(--text-primary);
+      font-size: 12px;
+      z-index: 80;
+      display: none;
+    }
+
+    .toast-bar.show { display: block; }
+
+    /* ==================== RESPONSIVE RULES ==================== */
+    @media (max-width: 1220px) {
+      .header-nav { display: none; }
+      .ov-row-markets {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .ov-row-hero,
+      .ov-row-split {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 900px) {
+      .mobile-drawer-btn { display: inline-flex; }
+      .app-sidebar {
+        left: -240px;
+        width: var(--sidebar-width) !important;
+      }
+      .app-sidebar.mobile-open {
+        left: 0;
+      }
+      .app-main,
+      .app-shell.sidebar-collapsed .app-main {
+        margin-left: 0;
+        padding: 14px;
+      }
+      .header-session-text { display: none; }
+    }
+
+    @media (max-width: 600px) {
+      .app-header {
+        padding: 0 12px;
+        gap: 8px;
+      }
+      .brand-sub { display: none; }
+      .ov-row-markets {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+      }
+      .psy-cards-grid,
+      .tracker-grid {
+        grid-template-columns: 1fr;
+      }
+      .market-card-value {
+        font-size: 19px;
+      }
+      .chart-stage {
+        height: 290px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- ==================== FIXED TOP HEADER (64 px) ==================== -->
+  <header class="app-header">
+    <div class="header-left">
+      <button id="btn-mobile-menu" class="mobile-drawer-btn" type="button" aria-label="Toggle Navigation Drawer">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+      </button>
+      <a href="#overview" class="brand-mark" data-nav-page="overview">
+        <svg width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden="true">
+          <rect x="1" y="1" width="24" height="24" rx="6" fill="#172638" stroke="#E8B940" stroke-width="1.4"/>
+          <path d="M6 17L10.5 11.5L14 14L20 7.5" stroke="#E8B940" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="20" cy="7.5" r="1.8" fill="#22C55E"/>
+        </svg>
+        <div class="brand-text">
+          <span class="brand-name">BNF-AI</span>
+          <span class="brand-sub">RESEARCH TERMINAL</span>
+        </div>
+      </a>
+    </div>
+
+    <!-- Middle: Exact 6 Specified Header Links -->
+    <nav class="header-nav" aria-label="Primary Header Navigation">
+      <button class="header-nav-btn active" data-nav-page="overview" type="button">Overview</button>
+      <button class="header-nav-btn" data-nav-page="market-structure" type="button">Market Structure</button>
+      <button class="header-nav-btn" data-nav-page="engine-monitor" type="button">Engines</button>
+      <button class="header-nav-btn" data-nav-page="scenario-lab" type="button">Scenarios</button>
+      <button class="header-nav-btn" data-nav-page="research-tracker" type="button">Research</button>
+      <button class="header-nav-btn" data-nav-page="data-sources" type="button">Data Sources</button>
+    </nav>
+
+    <!-- Right: Session, Connection Status, Notification Icon, Settings -->
+    <div class="header-right">
+      <div class="header-meta-chip header-session-text" title="Market Session (IST)">
+        <span id="hdr-session-text" class="num">CHECKING SESSION · IST</span>
+      </div>
+      <div id="hdr-conn-chip" class="header-meta-chip" title="System & Feed Connection Status">
+        <span id="hdr-conn-dot" class="status-dot"></span>
+        <span id="hdr-conn-text">CHECKING</span>
+      </div>
+      <button id="btn-hdr-refresh" class="btn" type="button" title="Refresh All API Data">Refresh</button>
+      <button id="btn-hdr-notifications" class="icon-btn" type="button" aria-label="Open Event Logs and Alerts" title="Event Logs &amp; Alerts">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M8 2a4 4 0 0 0-4 4v2.5L2.8 10.7a.5.5 0 0 0 .4.8h9.6a.5.5 0 0 0 .4-.8L12 8.5V6a4 4 0 0 0-4-4Z" stroke="currentColor" stroke-width="1.4"/>
+          <path d="M6.5 12.5a1.5 1.5 0 0 0 3 0" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+        </svg>
+        <span id="hdr-alert-badge" class="icon-badge">0</span>
+      </button>
+      <button id="btn-hdr-settings" class="icon-btn" data-nav-page="settings" type="button" aria-label="Open Settings" title="Settings">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <circle cx="8" cy="8" r="2.3" stroke="currentColor" stroke-width="1.4"/>
+          <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <div id="app-shell" class="app-shell">
+    <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+
+    <!-- ==================== FIXED SIDEBAR (220px / 72px) ==================== -->
+    <aside id="app-sidebar" class="app-sidebar" aria-label="9-Page Terminal Sidebar">
+      <div class="sidebar-top">
+        <span class="sidebar-section-label">Navigation</span>
+        <button id="btn-sidebar-collapse" class="sidebar-collapse-btn" type="button" aria-label="Collapse or Expand Sidebar" title="Collapse / Expand Sidebar">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M10 3L5 8l5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <nav class="sidebar-nav">
+        <button class="sidebar-item active" data-nav-page="overview" type="button" title="Overview">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="2" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.4"/><rect x="2" y="9" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="9" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.4"/></svg>
+          <span class="sidebar-label">Overview</span>
+        </button>
+        <button class="sidebar-item" data-nav-page="market-structure" type="button" title="Market Structure">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 12l3.5-4 3 2.5L14 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span class="sidebar-label">Market Structure</span>
+        </button>
+        <button class="sidebar-item" data-nav-page="engine-monitor" type="button" title="Engine Monitor (E00-E36)">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M6 6h4v4H6z" stroke="currentColor" stroke-width="1.2"/></svg>
+          <span class="sidebar-label">Engine Monitor</span>
+        </button>
+        <button class="sidebar-item" data-nav-page="scenario-lab" type="button" title="Scenario Lab (A-J)">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 4h10M3 8h7M3 12h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          <span class="sidebar-label">Scenario Lab</span>
+        </button>
+        <button class="sidebar-item" data-nav-page="psychology-lab" type="button" title="Psychology Lab">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 8.5L7.5 10.5L11 6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span class="sidebar-label">Psychology Lab</span>
+        </button>
+        <button class="sidebar-item" data-nav-page="research-tracker" type="button" title="Research Tracker">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 13V9M8 13V5M13 13V3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          <span class="sidebar-label">Research Tracker</span>
+        </button>
+        <button class="sidebar-item" data-nav-page="data-sources" type="button" title="Data Sources">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><ellipse cx="8" cy="4" rx="5" ry="2" stroke="currentColor" stroke-width="1.4"/><path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2" stroke="currentColor" stroke-width="1.4"/></svg>
+          <span class="sidebar-label">Data Sources</span>
+        </button>
+        <button class="sidebar-item" data-nav-page="system-logs" type="button" title="System Logs">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M5 6h6M5 9h6M5 12h4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+          <span class="sidebar-label">System Logs</span>
+        </button>
+        <button class="sidebar-item" data-nav-page="settings" type="button" title="Settings">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="2.2" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+          <span class="sidebar-label">Settings</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <strong style="color: var(--accent-primary);">READ-ONLY TERMINAL</strong>
+        <span>Zero broker order execution</span>
+        <span id="sb-last-sync" class="num">Last sync: --</span>
+      </div>
+    </aside>
+
+    <!-- ==================== MAIN CONTENT AREA ==================== -->
+    <main class="app-main">
+      <!-- ==================== PAGE 1: OVERVIEW ==================== -->
+      <section id="page-overview" class="page-view active" aria-label="Overview Dashboard">
+        <div class="grid-stack">
+          <!-- ROW 1: FOUR MARKET OVERVIEW CARDS (25% EACH) -->
+          <div class="ov-row-markets" id="ov-market-cards">
+            <article class="market-card" id="card-mkt-nifty">
+              <div class="market-card-top">
+                <span class="market-card-symbol">NIFTY</span>
+                <span class="state-badge state-LOADING" id="mkt-nifty-state">LOADING</span>
+              </div>
+              <div class="market-card-value num" id="mkt-nifty-val">—</div>
+              <div class="market-card-meta">
+                <div class="market-card-row"><span>Provider</span><span id="mkt-nifty-provider">UNKNOWN</span></div>
+                <div class="market-card-row"><span>Timestamp</span><span class="num" id="mkt-nifty-ts">UNKNOWN</span></div>
+                <div class="market-card-row"><span>Feed Status</span><span id="mkt-nifty-conn">Awaiting feed</span></div>
+              </div>
+              <div class="stale-warning-line" id="mkt-nifty-warn">Checking feed status...</div>
+            </article>
+
+            <article class="market-card" id="card-mkt-banknifty">
+              <div class="market-card-top">
+                <span class="market-card-symbol">BANKNIFTY</span>
+                <span class="state-badge state-LOADING" id="mkt-bnf-state">LOADING</span>
+              </div>
+              <div class="market-card-value num" id="mkt-bnf-val">—</div>
+              <div class="market-card-meta">
+                <div class="market-card-row"><span>Provider</span><span id="mkt-bnf-provider">UNKNOWN</span></div>
+                <div class="market-card-row"><span>Timestamp</span><span class="num" id="mkt-bnf-ts">UNKNOWN</span></div>
+                <div class="market-card-row"><span>Feed Status</span><span id="mkt-bnf-conn">Awaiting feed</span></div>
+              </div>
+              <div class="stale-warning-line" id="mkt-bnf-warn">Checking feed status...</div>
+            </article>
+
+            <article class="market-card" id="card-mkt-vix">
+              <div class="market-card-top">
+                <span class="market-card-symbol">INDIA VIX</span>
+                <span class="state-badge state-LOADING" id="mkt-vix-state">LOADING</span>
+              </div>
+              <div class="market-card-value num" id="mkt-vix-val">—</div>
+              <div class="market-card-meta">
+                <div class="market-card-row"><span>Provider</span><span id="mkt-vix-provider">UNKNOWN</span></div>
+                <div class="market-card-row"><span>Timestamp</span><span class="num" id="mkt-vix-ts">UNKNOWN</span></div>
+                <div class="market-card-row"><span>Feed Status</span><span id="mkt-vix-conn">Awaiting feed</span></div>
+              </div>
+              <div class="stale-warning-line" id="mkt-vix-warn">Checking feed status...</div>
+            </article>
+
+            <article class="market-card" id="card-mkt-gift">
+              <div class="market-card-top">
+                <span class="market-card-symbol">GIFT NIFTY</span>
+                <span class="state-badge state-LOADING" id="mkt-gift-state">LOADING</span>
+              </div>
+              <div class="market-card-value num" id="mkt-gift-val">UNKNOWN</div>
+              <div class="market-card-meta">
+                <div class="market-card-row"><span>Provider</span><span id="mkt-gift-provider">UNKNOWN</span></div>
+                <div class="market-card-row"><span>Timestamp</span><span class="num" id="mkt-gift-ts">UNKNOWN</span></div>
+                <div class="market-card-row"><span>Feed Status</span><span id="mkt-gift-conn">Feed not confirmed</span></div>
+              </div>
+              <div class="stale-warning-line" id="mkt-gift-warn">Feed not confirmed</div>
+            </article>
+          </div>
+
+          <!-- ROW 2: MAIN MARKET CHART (66.67%) + SYSTEM HEALTH (33.33%) -->
+          <div class="ov-row-hero">
+            <!-- Row 2 Left: Main Market Chart -->
+            <section class="panel" aria-label="Main Market Chart">
+              <div class="panel-header">
+                <div class="panel-title-wrap">
+                  <h2 class="panel-title">MARKET STRUCTURE</h2>
+                  <span class="state-badge state-UNKNOWN" id="chart-mode-badge">UNKNOWN</span>
+                  <span class="panel-subtitle num" id="chart-bar-summary">0 bars</span>
+                </div>
+                <div class="panel-controls">
+                  <select id="chart-instrument-select" class="select select-inline" aria-label="Instrument Selector">
+                    <option value="BANKNIFTY|SPOT|BANKNIFTY-SPOT">BANKNIFTY-SPOT</option>
+                    <option value="BANKNIFTY|FUTURES|BANKNIFTY-FUT">BANKNIFTY-FUT</option>
+                    <option value="NIFTY|SPOT|NIFTY-SPOT">NIFTY-SPOT</option>
+                    <option value="NIFTY|FUTURES|NIFTY-FUT">NIFTY-FUT</option>
+                  </select>
+                  <div class="seg-group" id="chart-tf-group" role="group" aria-label="Chart Timeframe">
+                    <button class="seg-btn" data-tf="1m" type="button">1m</button>
+                    <button class="seg-btn" data-tf="3m" type="button">3m</button>
+                    <button class="seg-btn active" data-tf="5m" type="button">5m</button>
+                    <button class="seg-btn" data-tf="15m" type="button">15m</button>
+                    <button class="seg-btn" data-tf="1h" type="button">1h</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="chart-overlay-bar">
+                <div class="overlay-toggles" aria-label="Structure Overlay Visibility Toggles">
+                  <label><input type="checkbox" id="ov-toggle-bos" checked /> BOS</label>
+                  <label><input type="checkbox" id="ov-toggle-choch" checked /> CHoCH</label>
+                  <label><input type="checkbox" id="ov-toggle-fvg" checked /> FVG</label>
+                  <label><input type="checkbox" id="ov-toggle-ob" checked /> Order Blocks</label>
+                  <label><input type="checkbox" id="ov-toggle-liq" checked /> Liquidity Levels</label>
+                  <label><input type="checkbox" id="ov-toggle-vol" checked /> Volume</label>
+                </div>
+                <div class="panel-controls">
+                  <select id="chart-replay-select" class="select select-inline" aria-label="Historical Replay Selector">
+                    <option value="LIVE_VIEW">Live / Latest View</option>
+                    <option value="REPLAY_SCRUB">Historical Replay Scrub</option>
+                  </select>
+                </div>
+              </div>
+
+              <div id="chart-replay-bar" class="replay-bar" style="display: none;">
+                <span>Replay Cursor:</span>
+                <input id="chart-replay-slider" type="range" min="10" max="100" value="100" />
+                <span id="chart-replay-label" class="num">--</span>
+                <button id="btn-replay-step-back" class="btn" type="button">-1 Bar</button>
+                <button id="btn-replay-step-fwd" class="btn" type="button">+1 Bar</button>
+                <button id="btn-replay-play" class="btn" type="button">Play</button>
+                <button id="btn-replay-reset" class="btn" type="button">Reset</button>
+              </div>
+
+              <div class="chart-stage" id="ov-chart-stage">
+                <canvas id="ov-main-chart" class="chart-canvas"></canvas>
+                <div id="ov-chart-empty" class="chart-empty-overlay show">
+                  <strong id="ov-chart-empty-title">NO_SAMPLE</strong>
+                  <span id="ov-chart-empty-detail">Awaiting verified candle series from /candles. Zero fabricated bars are rendered.</span>
+                </div>
+                <div id="ov-chart-tooltip" class="chart-tooltip num"></div>
+              </div>
+
+              <div class="chart-inspector-bar">
+                <span id="ov-chart-hover-text">Hover over candlesticks or structure markers (BOS, CHoCH, FVG, OB, Liquidity) to inspect timestamp, source, and underlying evidence.</span>
+                <span id="ov-chart-ohlc" class="num">O — H — L — C —</span>
+              </div>
+            </section>
+
+            <!-- Row 2 Right: System Health Panel (6 Services) -->
+            <section class="panel" aria-label="System Health">
+              <div class="panel-header">
+                <div class="panel-title-wrap">
+                  <h2 class="panel-title">SYSTEM HEALTH</h2>
+                  <span class="state-badge state-LOADING" id="sys-health-overall">LOADING</span>
+                </div>
+                <button id="btn-sys-health-refresh" class="btn" type="button">Refresh</button>
+              </div>
+              <div class="health-list" id="ov-system-health-rows">
+                <!-- Rendered deterministically with all 6 required services -->
+              </div>
+            </section>
+          </div>
+
+          <!-- ROW 3: SCENARIO ENGINE (50%) + PSYCHOLOGY ENGINE (50%) -->
+          <div class="ov-row-split">
+            <!-- Row 3 Left: Scenario Engine (A-J) -->
+            <section class="panel" aria-label="Scenario Engine">
+              <div class="panel-header">
+                <div class="panel-title-wrap">
+                  <h2 class="panel-title">SCENARIO ENGINE</h2>
+                  <span class="panel-subtitle">A–J Scenario Matrix</span>
+                  <span class="state-badge state-LOADING" id="ov-scen-state">LOADING</span>
+                </div>
+                <div class="panel-controls">
+                  <select id="ov-scen-family-filter" class="select select-inline" aria-label="Filter Scenario Family">
+                    <option value="ALL">All Families (A–J)</option>
+                    <option value="A">A · Trend</option>
+                    <option value="B">B · Liquidity</option>
+                    <option value="C">C · Reversal</option>
+                    <option value="D">D · Continuation</option>
+                    <option value="E">E · Range / Auction</option>
+                    <option value="F">F · Displacement</option>
+                    <option value="G">G · Flow / Positioning</option>
+                    <option value="H">H · Options / Vol</option>
+                    <option value="I">I · Intermarket / Session</option>
+                    <option value="J">J · Failure / Special</option>
+                  </select>
+                </div>
+              </div>
+              <div class="table-wrap table-scroll-y">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>ID</th>
+                      <th>Scenario Name</th>
+                      <th>Status</th>
+                      <th>Supporting Evidence</th>
+                      <th>Conflicting Evidence</th>
+                      <th class="td-num">Coverage / Conf.</th>
+                      <th>Invalidation Conditions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="ov-scenario-tbody"></tbody>
+                </table>
+              </div>
+              <div class="disclosure-note">
+                Sample coverage and historical evaluation only — confidence never represents a guarantee of future market outcomes.
+              </div>
+            </section>
+
+            <!-- Row 3 Right: Psychology Engine (6 Cards) -->
+            <section class="panel" aria-label="Psychology Engine">
+              <div class="panel-header">
+                <div class="panel-title-wrap">
+                  <h2 class="panel-title">PSYCHOLOGY ENGINE</h2>
+                  <span class="panel-subtitle">Behavioural Research</span>
+                  <span class="state-badge state-LOADING" id="ov-psy-state">LOADING</span>
+                </div>
+                <button class="btn" data-nav-page="psychology-lab" type="button">Open Lab</button>
+              </div>
+              <div class="psy-cards-grid" id="ov-psychology-cards">
+                <!-- 6 dedicated cards populated from /psychology + /analytics -->
+              </div>
+            </section>
+          </div>
+
+          <!-- ROW 4: 37-ENGINE MONITOR (50%) + RESEARCH TRACKER (50%) -->
+          <div class="ov-row-split">
+            <!-- Row 4 Left: 37 Engine Monitor (E00-E36) -->
+            <section class="panel" aria-label="37 Engine Monitor">
+              <div class="panel-header">
+                <div class="panel-title-wrap">
+                  <h2 class="panel-title">37 ENGINE MONITOR</h2>
+                  <span class="panel-subtitle num" id="ov-eng-counts">E00–E36</span>
+                </div>
+                <div class="seg-group" id="ov-eng-filter-group" role="group" aria-label="Filter Engines">
+                  <button class="seg-btn active" data-eng-filter="ALL" type="button">All</button>
+                  <button class="seg-btn" data-eng-filter="HEALTHY" type="button">Healthy</button>
+                  <button class="seg-btn" data-eng-filter="DEGRADED" type="button">Degraded</button>
+                  <button class="seg-btn" data-eng-filter="FAILED" type="button">Failed</button>
+                  <button class="seg-btn" data-eng-filter="NOT_STARTED" type="button">Not Started</button>
+                </div>
+              </div>
+              <div class="table-wrap table-scroll-y">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Engine</th>
+                      <th>Status</th>
+                      <th>Last Execution</th>
+                      <th>Input</th>
+                      <th>Output</th>
+                      <th class="td-num">Errors</th>
+                      <th>Diag</th>
+                    </tr>
+                  </thead>
+                  <tbody id="ov-engines-tbody"></tbody>
+                </table>
+              </div>
+            </section>
+
+            <!-- Row 4 Right: Research Tracker -->
+            <section class="panel" aria-label="Research Tracker">
+              <div class="panel-header">
+                <div class="panel-title-wrap">
+                  <h2 class="panel-title">RESEARCH TRACKER</h2>
+                  <span class="panel-subtitle">Historical Evaluation</span>
+                  <span class="state-badge state-LOADING" id="ov-tracker-state">LOADING</span>
+                </div>
+                <button class="btn" data-nav-page="research-tracker" type="button">Open Tracker</button>
+              </div>
+              <div class="tracker-grid" id="ov-research-tracker-grid">
+                <!-- Populated strictly from /scenarios/replay, /scenarios/paper-eval, /thresholds/calibrate -->
+              </div>
+              <div class="disclosure-note">
+                Historical research evaluation only — not live trading instructions. Zero observations display <strong>NO SAMPLE</strong>.
+              </div>
+            </section>
+          </div>
+
+          <!-- BOTTOM: EVENT LOG / ALERT CENTRE (100%) -->
+          <div class="ov-row-full">
+            <section class="panel" id="ov-event-log-panel" aria-label="Event Log and Alert Centre">
+              <div class="panel-header">
+                <div class="panel-title-wrap">
+                  <h2 class="panel-title">EVENT LOG / ALERT CENTRE</h2>
+                  <span class="state-badge state-LOADING" id="ov-logs-state">LOADING</span>
+                </div>
+                <div class="panel-controls">
+                  <div class="seg-group" id="ov-log-severity-filter" role="group" aria-label="Filter Event Severity">
+                    <button class="seg-btn active" data-sev="ALL" type="button">All</button>
+                    <button class="seg-btn" data-sev="ERROR" type="button">Error</button>
+                    <button class="seg-btn" data-sev="WARN" type="button">Warn</button>
+                    <button class="seg-btn" data-sev="INFO" type="button">Info</button>
+                    <button class="seg-btn" data-sev="AUDIT" type="button">Audit</button>
+                  </div>
+                  <button id="btn-ov-logs-refresh" class="btn" type="button">Refresh</button>
+                </div>
+              </div>
+              <div class="table-wrap table-scroll-y">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Timestamp</th>
+                      <th>Service</th>
+                      <th>Event</th>
+                      <th>Severity</th>
+                      <th>Details</th>
+                    </tr>
+                  </thead>
+                  <tbody id="ov-event-log-tbody"></tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== PAGE 2: MARKET STRUCTURE ==================== -->
+      <section id="page-market-structure" class="page-view" aria-label="Market Structure">
+        <div class="grid-stack">
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h2 class="panel-title">MARKET STRUCTURE WORKBENCH</h2>
+                <span class="state-badge state-UNKNOWN" id="ms-mode-badge">UNKNOWN</span>
+              </div>
+              <div class="panel-controls">
+                <select id="ms-instrument-select" class="select select-inline" aria-label="Market Structure Instrument">
+                  <option value="BANKNIFTY|SPOT|BANKNIFTY-SPOT">BANKNIFTY-SPOT</option>
+                  <option value="BANKNIFTY|FUTURES|BANKNIFTY-FUT">BANKNIFTY-FUT</option>
+                  <option value="NIFTY|SPOT|NIFTY-SPOT">NIFTY-SPOT</option>
+                  <option value="NIFTY|FUTURES|NIFTY-FUT">NIFTY-FUT</option>
+                </select>
+                <div class="seg-group" id="ms-tf-group">
+                  <button class="seg-btn" data-tf="1m" type="button">1m</button>
+                  <button class="seg-btn" data-tf="3m" type="button">3m</button>
+                  <button class="seg-btn active" data-tf="5m" type="button">5m</button>
+                  <button class="seg-btn" data-tf="15m" type="button">15m</button>
+                  <button class="seg-btn" data-tf="1h" type="button">1h</button>
+                </div>
+              </div>
+            </div>
+            <div class="chart-overlay-bar">
+              <div class="overlay-toggles" aria-label="Market Structure Overlay Visibility Toggles">
+                <label><input type="checkbox" data-overlay-sync="bos" checked /> BOS</label>
+                <label><input type="checkbox" data-overlay-sync="choch" checked /> CHoCH</label>
+                <label><input type="checkbox" data-overlay-sync="fvg" checked /> FVG</label>
+                <label><input type="checkbox" data-overlay-sync="ob" checked /> Order Blocks</label>
+                <label><input type="checkbox" data-overlay-sync="liq" checked /> Liquidity Levels</label>
+                <label><input type="checkbox" data-overlay-sync="vol" checked /> Volume</label>
+              </div>
+              <span class="panel-subtitle num" id="ms-bar-summary">0 bars</span>
+            </div>
+            <div class="chart-stage tall">
+              <canvas id="ms-main-chart" class="chart-canvas"></canvas>
+              <div id="ms-chart-empty" class="chart-empty-overlay show">
+                <strong id="ms-chart-empty-title">NO_SAMPLE</strong>
+                <span id="ms-chart-empty-detail">Awaiting verified candle series for structure analysis.</span>
+              </div>
+              <div id="ms-chart-tooltip" class="chart-tooltip num"></div>
+            </div>
+            <div class="chart-inspector-bar">
+              <span id="ms-chart-hover-text">Hover over candlesticks or structure markers (BOS, CHoCH, FVG, OB, Liquidity) to inspect timestamp, source, and underlying evidence.</span>
+              <span id="ms-chart-ohlc" class="num">O — H — L — C —</span>
+            </div>
+          </div>
+
+          <div class="ov-row-split">
+            <div class="panel">
+              <div class="panel-header">
+                <h3 class="panel-title">MULTI-TIMEFRAME STRUCTURE &amp; BOS / CHoCH</h3>
+                <span class="panel-subtitle" id="ms-mtf-status">UNKNOWN</span>
+              </div>
+              <div class="table-wrap table-scroll-y">
+                <table>
+                  <thead>
+                    <tr><th>TF</th><th>Trend</th><th>Structure</th><th class="td-num">Last Close</th><th class="td-num">Bars</th></tr>
+                  </thead>
+                  <tbody id="ms-mtf-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h3 class="panel-title">FVG, ORDER BLOCKS &amp; LIQUIDITY LEVELS</h3>
+                <span class="panel-subtitle" id="ms-zones-count">0 zones</span>
+              </div>
+              <div class="table-wrap table-scroll-y">
+                <table>
+                  <thead>
+                    <tr><th>Type</th><th>Zone / Level</th><th>State</th><th class="td-num">Range / Price</th><th>Timestamp</th></tr>
+                  </thead>
+                  <tbody id="ms-zones-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== PAGE 3: ENGINE MONITOR ==================== -->
+      <section id="page-engine-monitor" class="page-view" aria-label="Engine Monitor">
+        <div class="grid-stack">
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h2 class="panel-title">37-ENGINE MONITOR (E00–E36)</h2>
+                <span class="panel-subtitle num" id="pg-eng-summary">Loading engines...</span>
+              </div>
+              <div class="panel-controls">
+                <div class="seg-group" id="pg-eng-filter-group">
+                  <button class="seg-btn active" data-eng-filter="ALL" type="button">All</button>
+                  <button class="seg-btn" data-eng-filter="HEALTHY" type="button">Healthy</button>
+                  <button class="seg-btn" data-eng-filter="DEGRADED" type="button">Degraded</button>
+                  <button class="seg-btn" data-eng-filter="FAILED" type="button">Failed</button>
+                  <button class="seg-btn" data-eng-filter="NOT_STARTED" type="button">Not Started</button>
+                </div>
+                <button id="btn-pg-eng-refresh" class="btn" type="button">Refresh</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ID &amp; Name</th>
+                    <th>Status</th>
+                    <th>Last Execution</th>
+                    <th>Input Data</th>
+                    <th>Output</th>
+                    <th class="td-num">Errors</th>
+                    <th>Diagnostics</th>
+                  </tr>
+                </thead>
+                <tbody id="pg-engines-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">SUPERVISOR DIAGNOSTIC STATUS</h3>
+                <span class="state-badge state-UNKNOWN" id="pg-sup-state">UNKNOWN</span>
+              </div>
+              <div class="panel-controls">
+                <button id="btn-pg-sup-diagnose" class="btn btn-primary" type="button">Run Supervisor Diagnose</button>
+              </div>
+            </div>
+            <div id="pg-sup-summary" class="tracker-grid"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== PAGE 4: SCENARIO LAB ==================== -->
+      <section id="page-scenario-lab" class="page-view" aria-label="Scenario Lab">
+        <div class="grid-stack">
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h2 class="panel-title">SCENARIO LAB (A–J MATRIX)</h2>
+                <span class="panel-subtitle" id="pg-scen-meta">102 Registered Scenarios</span>
+              </div>
+              <div class="panel-controls">
+                <input id="pg-scen-search" class="input select-inline" type="text" placeholder="Search ID or name..." />
+                <select id="pg-scen-family" class="select select-inline" aria-label="Filter Scenario Lab Family">
+                  <option value="ALL">All Families (A–J)</option>
+                  <option value="A">A · Trend</option>
+                  <option value="B">B · Liquidity</option>
+                  <option value="C">C · Reversal</option>
+                  <option value="D">D · Continuation</option>
+                  <option value="E">E · Range / Auction</option>
+                  <option value="F">F · Displacement</option>
+                  <option value="G">G · Flow / Positioning</option>
+                  <option value="H">H · Options / Vol</option>
+                  <option value="I">I · Intermarket / Session</option>
+                  <option value="J">J · Failure / Special</option>
+                </select>
+                <button id="btn-pg-scen-batch" class="btn btn-primary" type="button">Verify &amp; Save Scenarios</button>
+              </div>
+            </div>
+            <div class="table-wrap table-scroll-y" style="max-height: 520px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Scenario ID</th>
+                    <th>Scenario Name</th>
+                    <th>Status</th>
+                    <th>Supporting Evidence</th>
+                    <th>Conflicting Evidence</th>
+                    <th class="td-num">Coverage / Conf.</th>
+                    <th>Invalidation Conditions</th>
+                  </tr>
+                </thead>
+                <tbody id="pg-scenario-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h3 class="panel-title">CALIBRATION COVERAGE (E34)</h3>
+              <span class="panel-subtitle">n &lt; 10 remains UNKNOWN</span>
+            </div>
+            <div class="table-wrap table-scroll-y">
+              <table>
+                <thead>
+                  <tr><th>Scenario</th><th class="td-num">Sample Size</th><th class="td-num">Hit Rate</th><th class="td-num">95% CI</th><th>Status</th></tr>
+                </thead>
+                <tbody id="pg-scen-cal-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== PAGE 5: PSYCHOLOGY LAB ==================== -->
+      <section id="page-psychology-lab" class="page-view" aria-label="Psychology Lab">
+        <div class="grid-stack">
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h2 class="panel-title">PSYCHOLOGY LAB</h2>
+                <span class="state-badge state-LOADING" id="pg-psy-state">LOADING</span>
+              </div>
+              <div class="panel-controls">
+                <button id="btn-pg-psy-refresh" class="btn" type="button">Refresh</button>
+                <button id="btn-pg-psy-compare" class="btn btn-primary" type="button">Run Baseline vs Psychology OOS</button>
+              </div>
+            </div>
+            <div class="psy-cards-grid" id="pg-psychology-cards"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h3 class="panel-title">BEHAVIOURAL OBSERVATIONS &amp; VALIDATION AUDIT</h3>
+              <span class="panel-subtitle" id="pg-psy-history-meta">SQLite append-only psychology ledger</span>
+            </div>
+            <div class="table-wrap table-scroll-y">
+              <table>
+                <thead>
+                  <tr><th>Timestamp</th><th>Engine</th><th>Label</th><th>Provenance</th><th>State</th><th>Summary</th></tr>
+                </thead>
+                <tbody id="pg-psy-history-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== PAGE 6: RESEARCH TRACKER ==================== -->
+      <section id="page-research-tracker" class="page-view" aria-label="Research Tracker">
+        <div class="grid-stack">
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h2 class="panel-title">RESEARCH TRACKER — HISTORICAL EVALUATION</h2>
+                <span class="state-badge state-LOADING" id="pg-tracker-state">LOADING</span>
+              </div>
+              <div class="panel-controls">
+                <button id="btn-pg-run-sim" class="btn btn-primary" type="button">Run Paper Evaluation</button>
+                <button id="btn-pg-run-replay" class="btn" type="button">Run Replay Audit</button>
+              </div>
+            </div>
+            <div class="tracker-grid" id="pg-research-tracker-grid"></div>
+            <div class="disclosure-note">
+              Historical research evaluation and cost-adjusted paper simulation only — never live broker execution. Zero observations display <strong>NO SAMPLE</strong>.
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h3 class="panel-title">SAVED HISTORICAL EVALUATION RUNS</h3>
+              <span class="panel-subtitle" id="pg-runs-count">0 runs</span>
+            </div>
+            <div class="table-wrap table-scroll-y">
+              <table>
+                <thead>
+                  <tr><th>Instrument</th><th>TF / Variant</th><th class="td-num">Observations</th><th class="td-num">Expectancy</th><th class="td-num">Win%</th><th class="td-num">Max DD</th><th>Calibration / Status</th></tr>
+                </thead>
+                <tbody id="pg-runs-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== PAGE 7: DATA SOURCES ==================== -->
+      <section id="page-data-sources" class="page-view" aria-label="Data Sources">
+        <div class="grid-stack">
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h2 class="panel-title">DATA SOURCES &amp; PROVIDER HEALTH</h2>
+                <span class="state-badge state-LOADING" id="pg-ds-state">LOADING</span>
+              </div>
+              <button id="btn-pg-ds-refresh" class="btn" type="button">Refresh</button>
+            </div>
+            <div class="health-list" id="pg-ds-system-rows"></div>
+          </div>
+
+          <div class="ov-row-split">
+            <div class="panel">
+              <div class="panel-header">
+                <h3 class="panel-title">EXTERNAL &amp; MACRO FEEDS</h3>
+                <span class="panel-subtitle" id="pg-ext-summary">UNKNOWN</span>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>Feed</th><th>Value</th><th>Provider</th><th>Status</th><th>Updated</th></tr>
+                  </thead>
+                  <tbody id="pg-ext-feeds-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h3 class="panel-title">TICK INGESTION &amp; SERVICE MATRIX</h3>
+                <span class="panel-subtitle" id="pg-tick-summary">0 packets</span>
+              </div>
+              <div class="table-wrap table-scroll-y">
+                <table>
+                  <thead>
+                    <tr><th>Service</th><th>State</th><th>Reason / Missing Prerequisite</th></tr>
+                  </thead>
+                  <tbody id="pg-services-matrix-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== PAGE 8: SYSTEM LOGS ==================== -->
+      <section id="page-system-logs" class="page-view" aria-label="System Logs">
+        <div class="grid-stack">
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h2 class="panel-title">SYSTEM LOGS &amp; ALERT LEDGER</h2>
+                <span class="state-badge state-LOADING" id="pg-logs-state">LOADING</span>
+              </div>
+              <div class="panel-controls">
+                <div class="seg-group" id="pg-log-severity-filter">
+                  <button class="seg-btn active" data-sev="ALL" type="button">All</button>
+                  <button class="seg-btn" data-sev="ERROR" type="button">Error</button>
+                  <button class="seg-btn" data-sev="WARN" type="button">Warn</button>
+                  <button class="seg-btn" data-sev="INFO" type="button">Info</button>
+                  <button class="seg-btn" data-sev="AUDIT" type="button">Audit</button>
+                </div>
+                <button id="btn-pg-logs-refresh" class="btn" type="button">Refresh</button>
+              </div>
+            </div>
+            <div class="table-wrap table-scroll-y" style="max-height: 520px;">
+              <table>
+                <thead>
+                  <tr><th>Timestamp</th><th>Service</th><th>Event</th><th>Severity</th><th>Details</th></tr>
+                </thead>
+                <tbody id="pg-event-log-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h3 class="panel-title">SQLITE STORAGE MAINTENANCE</h3>
+              <span class="panel-subtitle" id="pg-db-integrity">Checking SQLite...</span>
+            </div>
+            <div class="panel-controls">
+              <button id="btn-pg-db-backup" class="btn" type="button">Create Backup</button>
+              <button id="btn-pg-db-compact" class="btn" type="button">Compact Database</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== PAGE 9: SETTINGS ==================== -->
+      <section id="page-settings" class="page-view" aria-label="Settings">
+        <div class="grid-stack">
+          <!-- Credentials Setup Wizard (write-only inputs; secrets never rendered) -->
+          <div class="ov-row-split">
+            <div class="panel">
+              <div class="panel-header">
+                <h2 class="panel-title">ANGEL ONE SMARTAPI (READ-ONLY FEED)</h2>
+                <span class="state-badge state-UNKNOWN" id="set-angel-badge">UNKNOWN</span>
+              </div>
+              <div class="form-grid">
+                <div><label class="field-label" for="set-angel-key">API Key</label><input id="set-angel-key" class="input" type="password" autocomplete="off" placeholder="Enter to update" /></div>
+                <div><label class="field-label" for="set-angel-code">Client Code</label><input id="set-angel-code" class="input" type="text" autocomplete="off" placeholder="Client ID" /></div>
+                <div><label class="field-label" for="set-angel-pin">PIN / MPIN</label><input id="set-angel-pin" class="input" type="password" autocomplete="off" placeholder="Enter to update" /></div>
+                <div><label class="field-label" for="set-angel-totp">TOTP Base32 Secret</label><input id="set-angel-totp" class="input" type="password" autocomplete="off" placeholder="Enter to update" /></div>
+              </div>
+              <div class="panel-controls" style="margin-top: 12px;">
+                <button id="btn-set-save-angel" class="btn btn-primary" type="button">Save Encrypted</button>
+                <button id="btn-set-test-angel" class="btn" type="button">Test Credentials</button>
+                <button id="btn-set-start-stream" class="btn" type="button">Start Stream</button>
+                <button id="btn-set-stop-stream" class="btn btn-danger" type="button">Stop Stream</button>
+              </div>
+              <div id="set-angel-msg" class="panel-subtitle" style="margin-top: 8px;"></div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2 class="panel-title">TELEGRAM &amp; LLM SUPERVISOR</h2>
+                <span class="state-badge state-UNKNOWN" id="set-tg-badge">UNKNOWN</span>
+              </div>
+              <div class="form-grid">
+                <div><label class="field-label" for="set-tg-token">Telegram Bot Token</label><input id="set-tg-token" class="input" type="password" autocomplete="off" placeholder="Enter to update" /></div>
+                <div><label class="field-label" for="set-tg-chat">Telegram Chat ID</label><input id="set-tg-chat" class="input" type="text" autocomplete="off" placeholder="Chat ID" /></div>
+                <div>
+                  <label class="field-label" for="set-llm-provider">Optional LLM Provider</label>
+                  <select id="set-llm-provider" class="select">
+                    <option value="NONE">Disabled (Deterministic Only)</option>
+                    <option value="OLLAMA">Ollama (Local)</option>
+                    <option value="OPENAI">OpenAI</option>
+                    <option value="ANTHROPIC">Anthropic</option>
+                  </select>
+                </div>
+                <div><label class="field-label" for="set-llm-key">LLM API Key</label><input id="set-llm-key" class="input" type="password" autocomplete="off" placeholder="Hosted providers only" /></div>
+                <div><label class="field-label" for="set-llm-model">LLM Model</label><input id="set-llm-model" class="input" type="text" placeholder="Model ID" /></div>
+                <div><label class="field-label" for="set-llm-url">LLM Base URL</label><input id="set-llm-url" class="input" type="text" placeholder="Optional override" /></div>
+              </div>
+              <div class="panel-controls" style="margin-top: 12px;">
+                <button id="btn-set-save-tg" class="btn btn-primary" type="button">Save Telegram</button>
+                <button id="btn-set-test-tg" class="btn" type="button">Test Telegram</button>
+                <button id="btn-set-save-llm" class="btn" type="button">Save LLM</button>
+                <button id="btn-set-test-llm" class="btn" type="button">Test LLM</button>
+              </div>
+              <div id="set-tg-msg" class="panel-subtitle" style="margin-top: 8px;"></div>
+            </div>
+          </div>
+
+          <!-- Research Parameters (E26 /config) -->
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h2 class="panel-title">RESEARCH PARAMETERS (VERSIONED /config)</h2>
+                <span class="panel-subtitle num" id="set-cfg-version">Version: --</span>
+              </div>
+              <button id="btn-set-save-config" class="btn btn-primary" type="button">Save Research Config</button>
+            </div>
+            <div class="form-grid">
+              <div><label class="field-label" for="cfg-swing">Swing Lookback</label><input id="cfg-swing" class="input" type="number" min="2" max="15" /></div>
+              <div><label class="field-label" for="cfg-eqtol">Equal Level Tolerance</label><input id="cfg-eqtol" class="input" type="number" step="0.0001" /></div>
+              <div><label class="field-label" for="cfg-disp">Displacement Multiple</label><input id="cfg-disp" class="input" type="number" step="0.1" /></div>
+              <div><label class="field-label" for="cfg-fvg">FVG Min Gap (pts)</label><input id="cfg-fvg" class="input" type="number" step="0.5" /></div>
+              <div><label class="field-label" for="cfg-ob">OB Min Body (pts)</label><input id="cfg-ob" class="input" type="number" step="0.5" /></div>
+              <div><label class="field-label" for="cfg-sweep">Sweep Follow-up Bars</label><input id="cfg-sweep" class="input" type="number" min="2" max="30" /></div>
+              <div><label class="field-label" for="cfg-skew">Max Stream Skew (sec)</label><input id="cfg-skew" class="input" type="number" min="5" max="600" /></div>
+              <div><label class="field-label" for="cfg-profile">Threshold Profile</label><input id="cfg-profile" class="input" type="text" /></div>
+            </div>
+          </div>
+
+          <!-- Cloud Workspace & Snapshot Sync (Preserved Firebase Auth/Firestore integration) -->
+          <div class="panel" id="cloud-sync-panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h2 class="panel-title">CLOUD WORKSPACE SYNC</h2>
+                <span class="state-badge state-UNKNOWN" id="cloud-auth-status">Signed out</span>
+              </div>
+              <div class="panel-controls">
+                <button id="btn-cloud-signin" class="btn btn-primary" type="button">Sign in with Google</button>
+                <button id="btn-cloud-signout" class="btn" type="button" style="display:none;">Sign out</button>
+                <button id="btn-cloud-save-ws" class="btn" type="button" disabled>Save Workspace</button>
+                <button id="btn-cloud-load-ws" class="btn" type="button" disabled>Load Workspace</button>
+                <button id="btn-cloud-save-snap" class="btn" type="button" disabled>Save Snapshot</button>
+              </div>
+            </div>
+            <p class="panel-subtitle" id="cloud-auth-detail">Sign in with Google to save and restore terminal workspace preferences across sessions.</p>
+            <div id="cloud-sync-error" style="display:none; color: var(--status-error); font-size: 11.5px; margin-top: 8px;"></div>
+            <div id="cloud-snapshots-list" style="margin-top: 8px; font-size: 11.5px; color: var(--text-secondary);">Sign in to view saved research snapshots.</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast-bar" class="toast-bar" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const PREFS_KEY = "bnf_ui_strict_prefs_v1";
+      const VALID_PAGES = [
+        "overview",
+        "market-structure",
+        "engine-monitor",
+        "scenario-lab",
+        "psychology-lab",
+        "research-tracker",
+        "data-sources",
+        "system-logs",
+        "settings",
+      ];
+
+      const state = {
+        page: "overview",
+        sidebarCollapsed: false,
+        underlying: "BANKNIFTY",
+        chartAsset: "SPOT",
+        customInstrument: "",
+        timeframe: "5m",
+        overlays: {
+          bos: true,
+          choch: true,
+          fvg: true,
+          ob: true,
+          liq: true,
+          vol: true,
+        },
+        replayMode: "LIVE_VIEW",
+        replayCursor: null,
+        replayTimer: null,
+        engineFilter: "ALL",
+        scenarioFamilyFilter: "ALL",
+        scenarioSearch: "",
+        logSeverityFilter: "ALL",
+        expandedEngines: new Set(),
+
+        // Live API payloads
+        health: null,
+        marketData: null,
+        externalFeeds: null,
+        marketSession: null,
+        connection: null,
+        setupStatus: null,
+        analytics: null,
+        candles: null,
+        catalog: null,
+        engines: null,
+        scenarios: null,
+        psychology: null,
+        psyHistory: null,
+        replayAudit: null,
+        paperEval: null,
+        strategyRuns: null,
+        supervisor: null,
+        systemServices: null,
+        systemLogs: null,
+        alertLedger: null,
+        config: null,
+        loading: true,
+        lastError: null,
+        chartHoverBoxesByCanvas: {},
+      };
+
+      const $ = (id) => document.getElementById(id);
+
+      function esc(val) {
+        return String(val ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function safeStatus(status) {
+        const s = String(status || "UNKNOWN").toUpperCase();
+        if (s === "HEALTHY" || s === "PASS" || s === "OBSERVED" || s === "LIVE_FRESH" || s === "CONNECTED" || s === "AVAILABLE" || s === "CALIBRATED") return s;
+        if (s === "FAILED" || s === "ERROR" || s === "BLOCKED" || s === "DISCONNECTED") return s;
+        if (s === "DEGRADED" || s === "PARTIAL" || s === "STALE" || s === "LIVE_STALE" || s === "HISTORICAL_RESEARCH") return s;
+        if (s === "NO_SAMPLE") return "NO_SAMPLE";
+        return "UNKNOWN";
+      }
+
+      function badgeClassForState(uiState) {
+        const s = String(uiState || "UNKNOWN").toUpperCase();
+        if (s === "HEALTHY") return "state-HEALTHY";
+        if (s === "FAILED") return "state-FAILED";
+        if (s === "DEGRADED") return "state-DEGRADED";
+        if (s === "STALE") return "state-STALE";
+        if (s === "LOADING") return "state-LOADING";
+        if (s === "NO_SAMPLE") return "state-NO_SAMPLE";
+        return "state-UNKNOWN";
+      }
+
+      function setBadge(el, label, uiState) {
+        if (!el) return;
+        el.textContent = label;
+        el.className = "state-badge " + badgeClassForState(uiState);
+      }
+
+      function fmtNum(n, digits = 2) {
+        if (typeof n !== "number" || !Number.isFinite(n)) return "UNKNOWN";
+        return n.toLocaleString("en-IN", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+      }
+
+      function fmtIst(iso) {
+        if (!iso) return "UNKNOWN";
+        const ms = Date.parse(iso);
+        if (!Number.isFinite(ms)) return String(iso);
+        return new Intl.DateTimeFormat("en-IN", {
+          timeZone: "Asia/Kolkata",
+          day: "2-digit",
+          month: "short",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hour12: false,
+        }).format(new Date(ms)) + " IST";
+      }
+
+      function showToast(msg) {
+        const bar = $("toast-bar");
+        if (!bar) return;
+        bar.textContent = msg;
+        bar.classList.add("show");
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => bar.classList.remove("show"), 3600);
+      }
+
+      async function apiGet(url) {
+        const r = await fetch(url);
+        if (!r.ok) {
+          let detail = `HTTP ${r.status}`;
+          try {
+            const j = await r.json();
+            if (j?.detail) detail = j.detail;
+          } catch {}
+          throw new Error(detail);
+        }
+        return r.json();
+      }
+
+      async function apiPost(url, body = {}) {
+        const r = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          throw new Error(j?.detail || j?.message || `HTTP ${r.status}`);
+        }
+        return j;
+      }
+
+      function loadPrefs() {
+        try {
+          const raw = localStorage.getItem(PREFS_KEY);
+          if (!raw) return;
+          const p = JSON.parse(raw);
+          if (typeof p.sidebarCollapsed === "boolean") {
+            state.sidebarCollapsed = p.sidebarCollapsed;
+          }
+          if (p.page && VALID_PAGES.includes(p.page)) {
+            state.page = p.page;
+          }
+        } catch {}
+      }
+
+      function savePrefs() {
+        try {
+          localStorage.setItem(
+            PREFS_KEY,
+            JSON.stringify({
+              sidebarCollapsed: state.sidebarCollapsed,
+              page: state.page,
+            })
+          );
+        } catch {}
+      }
+
+      function applySidebarState() {
+        const shell = $("app-shell");
+        if (!shell) return;
+        shell.classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
+      }
+
+      function switchPage(pageId) {
+        if (!VALID_PAGES.includes(pageId)) pageId = "overview";
+        state.page = pageId;
+        savePrefs();
+
+        document.querySelectorAll(".page-view").forEach((el) => {
+          el.classList.toggle("active", el.id === `page-${pageId}`);
+        });
+        document.querySelectorAll("[data-nav-page]").forEach((btn) => {
+          btn.classList.toggle("active", btn.getAttribute("data-nav-page") === pageId);
+        });
+
+        // Close mobile drawer
+        $("app-sidebar")?.classList.remove("mobile-open");
+        $("sidebar-backdrop")?.classList.remove("open");
+
+        renderCurrentPage();
+        if (pageId === "market-structure") {
+          loadChartAndAnalytics().then(renderMarketStructurePage);
+        } else if (pageId === "data-sources") {
+          loadDataSourcesPage();
+        } else if (pageId === "settings") {
+          loadSettingsPage();
+        }
+      }
+
+      /* ==================== DATA LOADERS ==================== */
+      async function loadAllOverviewData() {
+        state.loading = true;
+        state.lastError = null;
+        try {
+          const qs = `underlying=${encodeURIComponent(state.underlying)}&tf=${encodeURIComponent(state.timeframe)}`;
+          const [
+            health,
+            marketData,
+            externalFeeds,
+            marketSession,
+            connection,
+            setupStatus,
+            analytics,
+            candles,
+            catalog,
+            engines,
+            scenarios,
+            psychology,
+            psyHistory,
+            replayAudit,
+            paperEval,
+            strategyRuns,
+            supervisor,
+            systemLogs,
+            alertLedger,
+          ] = await Promise.all([
+            apiGet("/health").catch((e) => ({ _error: e.message })),
+            apiGet("/market-data").catch((e) => ({ _error: e.message })),
+            apiGet("/external-feeds").catch((e) => ({ _error: e.message })),
+            apiGet("/market").catch(() => null),
+            apiGet("/connection").catch(() => null),
+            apiGet("/setup/status").catch(() => null),
+            apiGet(`/analytics?${qs}&asset=${encodeURIComponent(state.chartAsset)}${state.customInstrument ? `&instrument=${encodeURIComponent(state.customInstrument)}` : ""}`).catch(() => null),
+            apiGet(`/candles?${qs}&asset=${encodeURIComponent(state.chartAsset)}${state.customInstrument ? `&instrument=${encodeURIComponent(state.customInstrument)}` : ""}`).catch(() => null),
+            apiGet("/history/catalog").catch(() => null),
+            apiGet("/engines").catch(() => null),
+            apiGet(`/scenarios?${qs}`).catch(() => null),
+            apiGet(`/psychology?${qs}`).catch(() => null),
+            apiGet("/psychology/history?limit=30").catch(() => null),
+            apiGet(`/scenarios/replay?${qs}`).catch(() => null),
+            apiGet(`/scenarios/paper-eval?${qs}`).catch(() => null),
+            apiGet("/strategy/runs?limit=25").catch(() => null),
+            apiGet(`/supervisor/status?underlying=${encodeURIComponent(state.underlying)}`).catch(() => null),
+            apiGet("/system/logs").catch(() => null),
+            apiGet("/alerts/ledger").catch(() => null),
+          ]);
+
+          state.health = health;
+          state.marketData = marketData;
+          state.externalFeeds = externalFeeds;
+          state.marketSession = marketSession;
+          state.connection = connection;
+          state.setupStatus = setupStatus;
+          state.analytics = analytics;
+          state.candles = candles;
+          state.catalog = catalog;
+          state.engines = engines;
+          state.scenarios = scenarios;
+          state.psychology = psychology;
+          state.psyHistory = psyHistory;
+          state.replayAudit = replayAudit;
+          state.paperEval = paperEval;
+          state.strategyRuns = strategyRuns;
+          state.supervisor = supervisor;
+          state.systemLogs = systemLogs;
+          state.alertLedger = alertLedger;
+          state.loading = false;
+
+          populateInstrumentSelectors();
+          renderHeader();
+          renderCurrentPage();
+          if ($("sb-last-sync")) {
+            $("sb-last-sync").textContent = "Last sync: " + fmtIst(new Date().toISOString());
+          }
+        } catch (err) {
+          state.loading = false;
+          state.lastError = err instanceof Error ? err.message : "Failed to load dashboard data.";
+          renderHeader();
+          renderCurrentPage();
+        }
+      }
+
+      async function loadChartAndAnalytics() {
+        const qs = `underlying=${encodeURIComponent(state.underlying)}&tf=${encodeURIComponent(state.timeframe)}&asset=${encodeURIComponent(state.chartAsset)}${state.customInstrument ? `&instrument=${encodeURIComponent(state.customInstrument)}` : ""}`;
+        const [analytics, candles] = await Promise.all([
+          apiGet(`/analytics?${qs}`).catch(() => null),
+          apiGet(`/candles?${qs}`).catch(() => null),
+        ]);
+        state.analytics = analytics;
+        state.candles = candles;
+        renderChart(
+          "ov-main-chart",
+          "ov-chart-empty",
+          "ov-chart-empty-title",
+          "ov-chart-empty-detail",
+          "ov-chart-tooltip"
+        );
+        if (state.page === "market-structure") {
+          renderMarketStructurePage();
+        }
+      }
+
+      async function loadDataSourcesPage() {
+        const [services, telemetry] = await Promise.all([
+          apiGet("/system/services").catch(() => null),
+          apiGet("/ticks/telemetry").catch(() => null),
+        ]);
+        state.systemServices = services;
+        state.tickTelemetry = telemetry;
+        renderDataSourcesPage();
+      }
+
+      async function loadSettingsPage() {
+        const [cfg, setup, conn] = await Promise.all([
+          apiGet("/config").catch(() => null),
+          apiGet("/setup/status").catch(() => null),
+          apiGet("/connection").catch(() => null),
+        ]);
+        state.config = cfg;
+        state.setupStatus = setup;
+        state.connection = conn;
+        renderSettingsPage();
+      }
+
+      function populateInstrumentSelectors() {
+        const options = [
+          { value: "BANKNIFTY|SPOT|BANKNIFTY-SPOT", label: "BANKNIFTY-SPOT" },
+          { value: "BANKNIFTY|FUTURES|BANKNIFTY-FUT", label: "BANKNIFTY-FUT" },
+          { value: "NIFTY|SPOT|NIFTY-SPOT", label: "NIFTY-SPOT" },
+          { value: "NIFTY|FUTURES|NIFTY-FUT", label: "NIFTY-FUT" },
+        ];
+        const seen = new Set(options.map((o) => o.value));
+        const seriesList = state.catalog?.series || [];
+        for (const s of seriesList) {
+          const inst = String(s.instrument || "");
+          if (!inst) continue;
+          const u = inst.startsWith("NIFTY") ? "NIFTY" : "BANKNIFTY";
+          const asset = inst.includes("-FUT") ? "FUTURES" : inst.endsWith("-EQ") ? "EQUITY" : inst.startsWith("MCX-") ? "COMMODITY" : "SPOT";
+          const val = `${u}|${asset}|${inst}`;
+          if (!seen.has(val)) {
+            seen.add(val);
+            options.push({ value: val, label: `${inst} (${s.bars || 0} bars)` });
+          }
+        }
+        for (const id of ["chart-instrument-select", "ms-instrument-select"]) {
+          const sel = $(id);
+          if (!sel) continue;
+          const cur = `${state.underlying}|${state.chartAsset}|${state.customInstrument || `${state.underlying}-${state.chartAsset === "FUTURES" ? "FUT" : "SPOT"}`}`;
+          sel.innerHTML = options.map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join("");
+          if ([...sel.options].some((o) => o.value === cur)) {
+            sel.value = cur;
+          }
+        }
+      }
+
+      /* ==================== HEADER RENDERER ==================== */
+      function renderHeader() {
+        const nowIst = new Intl.DateTimeFormat("en-IN", {
+          timeZone: "Asia/Kolkata",
+          day: "2-digit",
+          month: "short",
+          year: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false,
+        }).format(new Date()).toUpperCase();
+        const sessionPhase = state.marketSession?.state || "UNKNOWN";
+        if ($("hdr-session-text")) {
+          $("hdr-session-text").textContent = `${nowIst} · ${sessionPhase} · IST`;
+        }
+
+        const dbOk = state.health?.database_connected && state.health?.sqlite_integrity?.ok;
+        const streamState = String(state.connection?.ws_lifecycle_state || state.connection?.state || "UNKNOWN").toUpperCase();
+        const isLiveHealthy = dbOk && (streamState === "CONNECTED" || streamState === "STREAMING" || streamState === "HEALTHY");
+        const dot = $("hdr-conn-dot");
+        const txt = $("hdr-conn-text");
+        if (state.health?._error || !state.health) {
+          if (dot) dot.className = "status-dot error";
+          if (txt) txt.textContent = "DISCONNECTED";
+        } else if (isLiveHealthy) {
+          if (dot) dot.className = "status-dot healthy";
+          if (txt) txt.textContent = "LIVE CONNECTED";
+        } else if (dbOk) {
+          if (dot) dot.className = "status-dot warn";
+          if (txt) txt.textContent = "FEED DISCONNECTED";
+        } else {
+          if (dot) dot.className = "status-dot error";
+          if (txt) txt.textContent = "DEGRADED";
+        }
+
+        const logs = state.systemLogs?.logs || [];
+        const errCount = logs.filter((l) => String(l.level || "").toUpperCase() === "ERROR").length;
+        const badge = $("hdr-alert-badge");
+        if (badge) {
+          badge.textContent = String(errCount);
+          badge.classList.toggle("show", errCount > 0);
+        }
+      }
+
+      /* ==================== 4 MARKET OVERVIEW CARDS ==================== */
+      function resolveQuoteCard(targetInstrument, fallbackPrice, fallbackTs) {
+        const quotes = Array.isArray(state.marketData?.quotes) ? state.marketData.quotes : [];
+        const q = quotes.find((item) => String(item.instrument || "").toUpperCase() === targetInstrument);
+        const price = typeof q?.last_price === "number" ? q.last_price : (typeof fallbackPrice === "number" ? fallbackPrice : null);
+        const ts = q?.receive_time || q?.timestamp || fallbackTs || null;
+        const source = q?.source && q.source !== "SUBSCRIBED_NO_TICKS" ? q.source : (price != null ? "SQLITE_HISTORY" : null);
+        const freshness = String(q?.freshness_status || (price != null ? "HISTORICAL_RESEARCH" : "UNAVAILABLE")).toUpperCase();
+
+        if (state.loading) {
+          return { value: "—", provider: "Checking...", ts: "Checking...", conn: "LOADING", uiState: "LOADING", warning: "Fetching market feed..." };
+        }
+        if (state.marketData?._error) {
+          return { value: "UNKNOWN", provider: "UNKNOWN", ts: "UNKNOWN", conn: "FAILED", uiState: "FAILED", warning: "Market data endpoint unreachable" };
+        }
+        if (price === null) {
+          return { value: "UNKNOWN", provider: source || "UNKNOWN", ts: ts ? fmtIst(ts) : "UNKNOWN", conn: "DISCONNECTED", uiState: "UNKNOWN", warning: "Awaiting feed — no live or historical quote" };
+        }
+        if (freshness === "LIVE_FRESH") {
+          return { value: fmtNum(price), provider: source || "Angel One SmartAPI", ts: fmtIst(ts), conn: "CONNECTED", uiState: "HEALTHY", warning: null };
+        }
+        if (freshness === "LIVE_STALE" || freshness === "HISTORICAL_RESEARCH") {
+          const age = typeof q?.quote_age_seconds === "number" ? `${q.quote_age_seconds}s old` : "Historical / Delayed";
+          return { value: fmtNum(price), provider: source || "UNKNOWN", ts: fmtIst(ts), conn: freshness, uiState: "STALE", warning: `Stale / Historical data (${age})` };
+        }
+        return { value: fmtNum(price), provider: source || "UNKNOWN", ts: fmtIst(ts), conn: freshness, uiState: "DEGRADED", warning: "Feed status unconfirmed" };
+      }
+
+      function renderMarketCards() {
+        const spotFallback = state.analytics?.spot_ltp ?? null;
+        const bnfFallback = state.analytics?.underlying === "BANKNIFTY" ? spotFallback : null;
+        const ntyFallback = state.analytics?.underlying === "NIFTY" ? spotFallback : null;
+
+        const nifty = resolveQuoteCard("NIFTY-SPOT", ntyFallback, state.analytics?.freshness?.history_as_of);
+        const bnf = resolveQuoteCard("BANKNIFTY-SPOT", bnfFallback, state.analytics?.freshness?.history_as_of);
+        const vix = resolveQuoteCard("INDIA-VIX", state.analytics?.india_vix ?? null, null);
+
+        const giftRaw = state.externalFeeds?.gift_nifty;
+        let gift;
+        if (state.loading) {
+          gift = { value: "—", provider: "Checking...", ts: "Checking...", conn: "LOADING", uiState: "LOADING", warning: "Checking external feed..." };
+        } else if (state.externalFeeds?._error) {
+          gift = { value: "UNKNOWN", provider: "UNKNOWN", ts: "UNKNOWN", conn: "FAILED", uiState: "FAILED", warning: "External feeds endpoint error" };
+        } else if (!giftRaw || !giftRaw.available || giftRaw.ltp === null) {
+          gift = { value: "UNKNOWN", provider: giftRaw?.source || "UNKNOWN", ts: giftRaw?.updated_at ? fmtIst(giftRaw.updated_at) : "UNKNOWN", conn: "UNKNOWN", uiState: "UNKNOWN", warning: "Feed not confirmed" };
+        } else if (giftRaw.status === "STALE") {
+          gift = { value: fmtNum(giftRaw.ltp), provider: giftRaw.source || "External Feed", ts: fmtIst(giftRaw.updated_at), conn: "STALE", uiState: "STALE", warning: giftRaw.note || "GIFT NIFTY feed is stale" };
+        } else {
+          gift = { value: fmtNum(giftRaw.ltp), provider: giftRaw.source || "External Feed", ts: fmtIst(giftRaw.updated_at), conn: "OBSERVED", uiState: "HEALTHY", warning: null };
+        }
+
+        const bindCard = (prefix, d) => {
+          const valEl = $(`${prefix}-val`);
+          const provEl = $(`${prefix}-provider`);
+          const tsEl = $(`${prefix}-ts`);
+          const connEl = $(`${prefix}-conn`);
+          const stEl = $(`${prefix}-state`);
+          const warnEl = $(`${prefix}-warn`);
+          if (valEl) valEl.textContent = d.value;
+          if (provEl) provEl.textContent = d.provider;
+          if (tsEl) tsEl.textContent = d.ts;
+          if (connEl) connEl.textContent = d.conn;
+          setBadge(stEl, d.uiState, d.uiState);
+          if (warnEl) {
+            warnEl.style.display = d.warning ? "block" : "none";
+            warnEl.textContent = d.warning || "";
+          }
+        };
+
+        bindCard("mkt-nifty", nifty);
+        bindCard("mkt-bnf", bnf);
+        bindCard("mkt-vix", vix);
+        bindCard("mkt-gift", gift);
+      }
+
+      /* ==================== CHART + OVERLAYS + TOOLTIP ==================== */
+      function getVisibleBars() {
+        const all = Array.isArray(state.candles?.candles) ? state.candles.candles : [];
+        if (!all.length) return [];
+        const sliced = all.slice(-140);
+        if (state.replayMode === "REPLAY_SCRUB" && state.replayCursor != null) {
+          const count = Math.max(10, Math.min(sliced.length, state.replayCursor));
+          return sliced.slice(0, count);
+        }
+        return sliced;
+      }
+
+      function renderChart(canvasId, emptyId, emptyTitleId, emptyDetailId, tooltipId) {
+        const canvas = $(canvasId);
+        const emptyBox = $(emptyId);
+        const emptyTitle = $(emptyTitleId);
+        const emptyDetail = $(emptyDetailId);
+        if (!canvas) return;
+
+        const allBars = Array.isArray(state.candles?.candles) ? state.candles.candles : [];
+        const bars = getVisibleBars();
+
+        // Update Replay Slider bounds
+        const slider = $("chart-replay-slider");
+        if (slider && allBars.length) {
+          const maxLen = Math.min(140, allBars.length);
+          slider.min = String(Math.min(10, maxLen));
+          slider.max = String(maxLen);
+          if (state.replayCursor == null || state.replayCursor > maxLen) {
+            state.replayCursor = maxLen;
+          }
+          slider.value = String(state.replayCursor);
+          const lbl = $("chart-replay-label");
+          if (lbl && bars.length) {
+            lbl.textContent = `${bars.length}/${maxLen} · ${fmtIst(bars[bars.length - 1].timestamp)}`;
+          }
+        }
+
+        // Update mode badges (LIVE / DELAYED / HISTORICAL / UNKNOWN)
+        const modeTag = String(state.analytics?.freshness?.mode_tag || "UNKNOWN").toUpperCase();
+        const isStale = Boolean(state.marketData?.is_stale);
+        let chartMode = "UNKNOWN";
+        let chartModeState = "UNKNOWN";
+        if (state.replayMode === "REPLAY_SCRUB") {
+          chartMode = "HISTORICAL REPLAY";
+          chartModeState = "STALE";
+        } else if (!bars.length) {
+          chartMode = "NO_SAMPLE";
+          chartModeState = "NO_SAMPLE";
+        } else if (modeTag === "LIVE" && !isStale) {
+          chartMode = "LIVE";
+          chartModeState = "HEALTHY";
+        } else if (modeTag === "LIVE" && isStale) {
+          chartMode = "DELAYED";
+          chartModeState = "STALE";
+        } else if (modeTag === "HISTORICAL") {
+          chartMode = "HISTORICAL";
+          chartModeState = "STALE";
+        }
+        setBadge($("chart-mode-badge"), chartMode, chartModeState);
+        setBadge($("ms-mode-badge"), chartMode, chartModeState);
+        if ($("chart-bar-summary")) {
+          $("chart-bar-summary").textContent = `${bars.length} bars · ${state.candles?.instrument || state.underlying}`;
+        }
+        if ($("ms-bar-summary")) {
+          $("ms-bar-summary").textContent = `${bars.length} bars · ${state.candles?.instrument || state.underlying}`;
+        }
+
+        const lastBar = bars[bars.length - 1];
+        const ohlcText = lastBar
+          ? `O ${fmtNum(lastBar.open)} · H ${fmtNum(lastBar.high)} · L ${fmtNum(lastBar.low)} · C ${fmtNum(lastBar.close)}`
+          : "O — H — L — C —";
+        if ($("ov-chart-ohlc")) $("ov-chart-ohlc").textContent = ohlcText;
+        if ($("ms-chart-ohlc")) $("ms-chart-ohlc").textContent = ohlcText;
+
+        if (!bars.length) {
+          if (emptyBox) emptyBox.classList.add("show");
+          if (emptyTitle) emptyTitle.textContent = state.loading ? "LOADING" : "NO_SAMPLE";
+          if (emptyDetail) {
+            emptyDetail.textContent = state.loading
+              ? "Loading verified market candles..."
+              : `No verified candles available for ${state.candles?.instrument || state.underlying} (${state.timeframe}).`;
+          }
+          const ctx = canvas.getContext("2d");
+          if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+          state.chartHoverBoxesByCanvas[canvasId] = [];
+          return;
+        }
+        if (emptyBox) emptyBox.classList.remove("show");
+
+        const rect = canvas.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        const width = Math.max(300, Math.floor(rect.width));
+        const height = Math.max(240, Math.floor(rect.height));
+        canvas.width = width * dpr;
+        canvas.height = height * dpr;
+        const ctx = canvas.getContext("2d");
+        ctx.scale(dpr, dpr);
+
+        const padL = 12, padR = 64, padT = 16, padB = 26;
+        const volH = state.overlays.vol ? Math.floor((height - padT - padB) * 0.18) : 0;
+        const priceH = height - padT - padB - volH - (volH ? 8 : 0);
+        const plotW = width - padL - padR;
+
+        let minP = Infinity, maxP = -Infinity, maxV = 0;
+        for (const b of bars) {
+          const lo = Number(b.low ?? b.close);
+          const hi = Number(b.high ?? b.close);
+          const v = Number(b.volume ?? 0);
+          if (lo < minP) minP = lo;
+          if (hi > maxP) maxP = hi;
+          if (v > maxV) maxV = v;
+        }
+        if (!Number.isFinite(minP) || !Number.isFinite(maxP) || minP === maxP) {
+          minP = (lastBar?.close || 100) - 10;
+          maxP = (lastBar?.close || 100) + 10;
+        }
+        const pricePad = (maxP - minP) * 0.08;
+        minP -= pricePad;
+        maxP += pricePad;
+
+        const xForIdx = (i) => padL + ((i + 0.5) / bars.length) * plotW;
+        const yForPrice = (p) => padT + ((maxP - p) / (maxP - minP)) * priceH;
+
+        ctx.clearRect(0, 0, width, height);
+        ctx.fillStyle = "#0B1220";
+        ctx.fillRect(0, 0, width, height);
+
+        // Horizontal gridlines + price axis
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.12)";
+        ctx.fillStyle = "#94A3B8";
+        ctx.font = "11px Inter, sans-serif";
+        ctx.textAlign = "left";
+        for (let g = 0; g <= 4; g++) {
+          const p = minP + ((maxP - minP) * g) / 4;
+          const y = Math.round(yForPrice(p)) + 0.5;
+          ctx.beginPath();
+          ctx.moveTo(padL, y);
+          ctx.lineTo(width - padR, y);
+          ctx.stroke();
+          ctx.fillText(p.toFixed(1), width - padR + 6, y + 4);
+        }
+
+        const barTimeMap = new Map();
+        bars.forEach((b, idx) => barTimeMap.set(String(b.timestamp), idx));
+
+        const hoverBoxes = [];
+
+        // Structure Overlays: FVG & Order Blocks
+        const structure = state.analytics?.structure || {};
+        const zones = Array.isArray(structure.zones) ? structure.zones : [];
+        for (const z of zones) {
+          const zType = String(z.zone_type || "").toUpperCase();
+          const isFvg = zType.includes("FVG");
+          const isOb = zType.includes("OB");
+          if (isFvg && !state.overlays.fvg) continue;
+          if (isOb && !state.overlays.ob) continue;
+          if (!isFvg && !isOb) continue;
+
+          const startIdx = barTimeMap.has(String(z.time)) ? barTimeMap.get(String(z.time)) : 0;
+          const x1 = xForIdx(startIdx);
+          const x2 = width - padR;
+          const yTop = yForPrice(Number(z.upper));
+          const yBot = yForPrice(Number(z.lower));
+          const h = Math.max(4, yBot - yTop);
+          const isBull = zType.includes("BULL");
+          ctx.fillStyle = isBull ? "rgba(34, 197, 94, 0.12)" : "rgba(239, 68, 68, 0.12)";
+          ctx.strokeStyle = isBull ? "rgba(34, 197, 94, 0.45)" : "rgba(239, 68, 68, 0.45)";
+          ctx.fillRect(x1, yTop, x2 - x1, h);
+          ctx.strokeRect(x1, yTop, x2 - x1, h);
+          hoverBoxes.push({
+            x1, y1: yTop, x2, y2: yTop + h,
+            kind: zType,
+            timestamp: z.time || "UNKNOWN",
+            source: "DERIVED (E08 Zone Lifecycle)",
+            evidence: `${zType} [${fmtNum(Number(z.lower))} – ${fmtNum(Number(z.upper))}] · State: ${z.status || "ACTIVE"}`,
+          });
+        }
+
+        // Liquidity Levels (EQH / EQL / BSL / SSL / PDH / PDL)
+        if (state.overlays.liq) {
+          const liqs = Array.isArray(structure.liquidity_levels) ? structure.liquidity_levels : [];
+          ctx.setLineDash([4, 4]);
+          for (const lv of liqs.slice(-10)) {
+            const p = Number(lv.price ?? lv.level);
+            if (!Number.isFinite(p) || p < minP || p > maxP) continue;
+            const y = Math.round(yForPrice(p)) + 0.5;
+            ctx.strokeStyle = "#E8B940";
+            ctx.beginPath();
+            ctx.moveTo(padL, y);
+            ctx.lineTo(width - padR, y);
+            ctx.stroke();
+            ctx.fillStyle = "#E8B940";
+            ctx.fillText(String(lv.liquidity_type || lv.type || "LIQ"), padL + 4, y - 3);
+            hoverBoxes.push({
+              x1: padL, y1: y - 5, x2: width - padR, y2: y + 5,
+              kind: String(lv.liquidity_type || "LIQUIDITY"),
+              timestamp: lv.timestamp || lv.time || "UNKNOWN",
+              source: "DERIVED (E04/E06 Liquidity)",
+              evidence: `${lv.liquidity_type || "Level"} @ ${fmtNum(p)} · Touches: ${lv.touches ?? "--"}`,
+            });
+          }
+          ctx.setLineDash([]);
+        }
+
+        // Candlesticks & Volume
+        const candleW = Math.max(2, Math.min(12, Math.floor((plotW / bars.length) * 0.65)));
+        bars.forEach((b, i) => {
+          const x = xForIdx(i);
+          const o = Number(b.open ?? b.close);
+          const h = Number(b.high ?? b.close);
+          const l = Number(b.low ?? b.close);
+          const c = Number(b.close);
+          const bull = c >= o;
+          const color = bull ? "#22C55E" : "#EF4444";
+
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(x, yForPrice(h));
+          ctx.lineTo(x, yForPrice(l));
+          ctx.stroke();
+
+          const yO = yForPrice(o);
+          const yC = yForPrice(c);
+          const bodyTop = Math.min(yO, yC);
+          const bodyH = Math.max(1.5, Math.abs(yC - yO));
+          ctx.fillStyle = color;
+          ctx.fillRect(x - candleW / 2, bodyTop, candleW, bodyH);
+
+          if (state.overlays.vol && volH > 0 && maxV > 0) {
+            const v = Number(b.volume ?? 0);
+            const vh = (v / maxV) * volH;
+            const vy = height - padB - vh;
+            ctx.fillStyle = bull ? "rgba(34, 197, 94, 0.35)" : "rgba(239, 68, 68, 0.35)";
+            ctx.fillRect(x - candleW / 2, vy, candleW, vh);
+          }
+
+          hoverBoxes.push({
+            x1: x - Math.max(4, candleW),
+            y1: padT,
+            x2: x + Math.max(4, candleW),
+            y2: height - padB,
+            kind: "CANDLE",
+            timestamp: b.timestamp,
+            source: b.source || state.candles?.instrument || "OBSERVED",
+            evidence: `O ${fmtNum(o)} · H ${fmtNum(h)} · L ${fmtNum(l)} · C ${fmtNum(c)}${b.volume != null ? ` · Vol ${b.volume}` : ""}`,
+          });
+        });
+
+        // BOS & CHoCH markers
+        const breaks = Array.isArray(structure.breaks) ? structure.breaks : [];
+        for (const br of breaks) {
+          const ev = String(br.event || "").toUpperCase();
+          const isBos = ev.includes("BOS");
+          const isChoch = ev.includes("CHOCH");
+          if (isBos && !state.overlays.bos) continue;
+          if (isChoch && !state.overlays.choch) continue;
+          if (!isBos && !isChoch) continue;
+          const idx = barTimeMap.get(String(br.time));
+          if (idx == null) continue;
+          const x = xForIdx(idx);
+          const p = Number(br.price ?? br.reference);
+          if (!Number.isFinite(p)) continue;
+          const y = yForPrice(p);
+          const isBull = ev.includes("BULL");
+          ctx.fillStyle = isChoch ? "#E8B940" : isBull ? "#22C55E" : "#EF4444";
+          ctx.beginPath();
+          ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.font = "600 10px Inter, sans-serif";
+          ctx.fillText(isChoch ? "CHoCH" : "BOS", x + 6, y - 4);
+          hoverBoxes.unshift({
+            x1: x - 10, y1: y - 10, x2: x + 28, y2: y + 10,
+            kind: ev,
+            timestamp: br.time,
+            source: "DERIVED (E07 Structure Engine)",
+            evidence: `${ev} @ ${fmtNum(p)} (Ref: ${fmtNum(Number(br.reference))})`,
+          });
+        }
+
+        state.chartHoverBoxesByCanvas[canvasId] = hoverBoxes;
+
+        // Wire hover once
+        if (!canvas.dataset.hoverBound) {
+          canvas.dataset.hoverBound = "1";
+          const hoverTextId = canvasId === "ms-main-chart" ? "ms-chart-hover-text" : "ov-chart-hover-text";
+          canvas.addEventListener("mousemove", (evt) => {
+            const r = canvas.getBoundingClientRect();
+            const mx = evt.clientX - r.left;
+            const my = evt.clientY - r.top;
+            const boxes = state.chartHoverBoxesByCanvas[canvasId] || [];
+            const hit = boxes.find((box) => mx >= box.x1 && mx <= box.x2 && my >= box.y1 && my <= box.y2);
+            const tip = $(tooltipId);
+            if (!hit) {
+              if (tip) tip.classList.remove("show");
+              return;
+            }
+            if (tip) {
+              tip.innerHTML = `<strong>${esc(hit.kind)}</strong><br/>Time: ${esc(fmtIst(hit.timestamp))}<br/>Source: ${esc(hit.source)}<br/>Evidence: ${esc(hit.evidence)}`;
+              tip.classList.add("show");
+            }
+            if ($(hoverTextId)) {
+              $(hoverTextId).textContent = `${hit.kind} · ${fmtIst(hit.timestamp)} · ${hit.source} · ${hit.evidence}`;
+            }
+          });
+          canvas.addEventListener("mouseleave", () => {
+            const tip = $(tooltipId);
+            if (tip) tip.classList.remove("show");
+          });
+        }
+      }
+
+      /* ==================== SYSTEM HEALTH (6 SERVICES) ==================== */
+      function buildSystemHealthEntries() {
+        if (state.loading) {
+          return [
+            { name: "Angel One", detail: "Loading connection status...", state: "LOADING" },
+            { name: "Telegram", detail: "Loading alert delivery status...", state: "LOADING" },
+            { name: "SQLite", detail: "Checking database integrity...", state: "LOADING" },
+            { name: "LLM", detail: "Checking optional LLM config...", state: "LOADING" },
+            { name: "Market feed", detail: "Checking last received event...", state: "LOADING" },
+            { name: "Supervisor", detail: "Checking last diagnostic cycle...", state: "LOADING" },
+          ];
+        }
+
+        const conn = state.connection || {};
+        const angelConfigured = Boolean(conn.credentials_configured);
+        const wsState = String(conn.ws_lifecycle_state || conn.state || "NOT_CONFIGURED").toUpperCase();
+        const angelHealthy = angelConfigured && (wsState === "CONNECTED" || wsState === "STREAMING");
+        const angelEntry = {
+          name: "Angel One",
+          detail: `Auth: ${angelConfigured ? "Configured" : "Not configured"} · WS: ${wsState}`,
+          state: angelHealthy ? "HEALTHY" : angelConfigured ? "DEGRADED" : "FAILED",
+          label: angelHealthy ? "HEALTHY" : angelConfigured ? wsState : "DISCONNECTED",
+        };
+
+        const tgConfigured = Boolean(conn.telegram_configured);
+        const records = Array.isArray(state.alertLedger?.records) ? state.alertLedger.records : [];
+        const lastAlert = records[0] || null;
+        const tgPaused = Boolean(state.alertLedger?.paused);
+        const tgLastText = lastAlert ? `${lastAlert.state} (${fmtIst(lastAlert.created_at || lastAlert.sent_at)})` : "No deliveries recorded";
+        const tgState = !tgConfigured ? "UNKNOWN" : tgPaused ? "DEGRADED" : lastAlert?.state === "FAILED" ? "FAILED" : "HEALTHY";
+        const tgEntry = {
+          name: "Telegram",
+          detail: `${tgConfigured ? (tgPaused ? "Paused" : "Configured") : "Not connected"} · Last: ${tgLastText}`,
+          state: tgState,
+          label: tgConfigured ? (tgPaused ? "PAUSED" : tgState) : "NOT CONNECTED",
+        };
+
+        const dbConnected = Boolean(state.health?.database_connected);
+        const dbIntegrityOk = Boolean(state.health?.sqlite_integrity?.ok);
+        const writeErrors = Number(state.health?.db_write_error_count ?? 0);
+        const sqliteState = !dbConnected || !dbIntegrityOk ? "FAILED" : writeErrors > 0 ? "DEGRADED" : "HEALTHY";
+        const sqliteEntry = {
+          name: "SQLite",
+          detail: `${dbConnected ? "Connected" : "Offline"} · Integrity: ${dbIntegrityOk ? "OK" : "ERROR"} · Write errors: ${writeErrors}`,
+          state: sqliteState,
+          label: sqliteState,
+        };
+
+        const llm = state.setupStatus?.sections?.llm;
+        const llmEnabled = Boolean(llm?.enabled);
+        const llmState = !llm ? "UNKNOWN" : llmEnabled ? "HEALTHY" : "UNKNOWN";
+        const llmEntry = {
+          name: "LLM",
+          detail: llm
+            ? `Provider: ${llm.provider} · Model: ${llm.model || "None"} · ${llmEnabled ? "Enabled" : "Optional / Disabled"}`
+            : "UNKNOWN",
+          state: llmState,
+          label: llmEnabled ? "ENABLED" : "OPTIONAL",
+        };
+
+        const liveAsOf = state.marketData?.live_as_of || state.marketData?.source_as_of || null;
+        const ageSec = state.marketData?.age_seconds;
+        const tickCount = state.health?.tick_telemetry?.received_packets ?? 0;
+        let feedState = "UNKNOWN";
+        let feedLabel = "NO FEED";
+        if (state.marketData?.has_live_data && ageSec != null && ageSec <= 120) {
+          feedState = "HEALTHY";
+          feedLabel = "HEALTHY";
+        } else if (liveAsOf) {
+          feedState = "STALE";
+          feedLabel = "STALE";
+        } else {
+          feedState = "FAILED";
+          feedLabel = "DISCONNECTED";
+        }
+        const feedEntry = {
+          name: "Market feed",
+          detail: `Last event: ${liveAsOf ? fmtIst(liveAsOf) : "None"} · Age: ${ageSec != null ? `${ageSec}s` : "UNKNOWN"} · Packets: ${tickCount}`,
+          state: feedState,
+          label: feedLabel,
+        };
+
+        const sup = state.supervisor;
+        const supHealthy = Array.isArray(sup?.agents) ? sup.agents.filter((a) => a.status === "HEALTHY").length : 0;
+        const supTotal = sup?.agent_count ?? 0;
+        const supTime = sup?.audit_history?.[0]?.created_at || sup?.generated_at || null;
+        const supState = !sup ? "UNKNOWN" : sup.open_incidents_count > 0 ? "DEGRADED" : "HEALTHY";
+        const supEntry = {
+          name: "Supervisor",
+          detail: sup ? `Last cycle: ${fmtIst(supTime)} · Agents: ${supHealthy}/${supTotal} healthy` : "UNKNOWN",
+          state: supState,
+          label: sup ? supState : "UNKNOWN",
+        };
+
+        return [angelEntry, tgEntry, sqliteEntry, llmEntry, feedEntry, supEntry];
+      }
+
+      function renderSystemHealthRows(containerId, overallBadgeId) {
+        const container = $(containerId);
+        if (!container) return;
+        const rows = buildSystemHealthEntries();
+        container.innerHTML = rows
+          .map((r) => `
+            <div class="health-row">
+              <div class="health-row-left">
+                <span class="health-service-name">${esc(r.name)}</span>
+                <span class="health-service-detail">${esc(r.detail)}</span>
+              </div>
+              <span class="state-badge ${badgeClassForState(r.state)}">${esc(r.label || r.state)}</span>
+            </div>
+          `)
+          .join("");
+
+        if (overallBadgeId) {
+          const hasFail = rows.some((r) => r.state === "FAILED");
+          const hasDegraded = rows.some((r) => r.state === "DEGRADED" || r.state === "STALE");
+          const overall = state.loading ? "LOADING" : hasFail ? "DEGRADED" : hasDegraded ? "DEGRADED" : "HEALTHY";
+          setBadge($(overallBadgeId), overall, overall);
+        }
+      }
+
+      /* ==================== SCENARIO ENGINE (A-J) ==================== */
+      function buildScenarioRows() {
+        const catalogue = Array.isArray(state.scenarios?.scenario_catalogue) ? state.scenarios.scenario_catalogue : [];
+        const active = Array.isArray(state.scenarios?.active_candidates) ? state.scenarios.active_candidates : [];
+        const calibs = Array.isArray(state.scenarios?.probability_calibrations) ? state.scenarios.probability_calibrations : [];
+
+        const activeMap = new Map();
+        for (const c of active) activeMap.set(c.scenario_id, c);
+        const calMap = new Map();
+        for (const cl of calibs) calMap.set(cl.scenario_id, cl);
+
+        const rows = catalogue.map((def) => {
+          const hit = activeMap.get(def.scenario_id);
+          const cal = calMap.get(def.scenario_id);
+          const familyLetter = String(def.scenario_id || "").charAt(0).toUpperCase();
+          const supporting = hit?.supporting_evidence?.length
+            ? hit.supporting_evidence.map((e) => e.label || e.reason).join(", ")
+            : (def.trigger_events || []).join(", ") || "NONE";
+          const conflicting = hit?.contradictory_evidence?.length
+            ? hit.contradictory_evidence.map((e) => e.label || e.reason).join(", ")
+            : (def.contradiction_events || []).join(", ") || "NONE";
+          const coverage = cal
+            ? `${cal.sample_size} samples (${cal.probability_status})`
+            : hit?.evidence_completeness != null
+            ? `Completeness ${Math.round(hit.evidence_completeness * 100)}% (NO SAMPLE)`
+            : "NO SAMPLE";
+          const status = hit ? hit.lifecycle_state : "INACTIVE";
+          const uiState = hit
+            ? (hit.lifecycle_state === "CONFIRMED" ? "HEALTHY" : hit.lifecycle_state === "INVALIDATED" ? "FAILED" : "DEGRADED")
+            : "UNKNOWN";
+          return {
+            id: def.scenario_id,
+            familyLetter,
+            name: def.name,
+            status,
+            uiState,
+            supporting,
+            conflicting,
+            coverage,
+            invalidation: (def.invalidation_conditions || []).join("; ") || "UNKNOWN",
+            isActive: Boolean(hit),
+          };
+        });
+
+        // Sort active detections first, then A01..J12
+        rows.sort((a, b) => (b.isActive ? 1 : 0) - (a.isActive ? 1 : 0) || a.id.localeCompare(b.id));
+        return rows;
+      }
+
+      function renderScenarioTable(tbodyId, familyFilter, searchQuery, stateBadgeId) {
+        const tbody = $(tbodyId);
+        if (!tbody) return;
+        if (state.loading) {
+          setBadge($(stateBadgeId), "LOADING", "LOADING");
+          tbody.innerHTML = `<tr><td colspan="7">Loading A–J scenarios...</td></tr>`;
+          return;
+        }
+        const all = buildScenarioRows();
+        const q = String(searchQuery || "").trim().toUpperCase();
+        const filtered = all.filter((r) => {
+          if (familyFilter !== "ALL" && r.familyLetter !== familyFilter) return false;
+          if (q && !r.id.toUpperCase().includes(q) && !r.name.toUpperCase().includes(q)) return false;
+          return true;
+        });
+        const activeCount = all.filter((r) => r.isActive).length;
+        setBadge($(stateBadgeId), activeCount > 0 ? `${activeCount} ACTIVE` : "NO ACTIVE MATCH", activeCount > 0 ? "HEALTHY" : "UNKNOWN");
+
+        if (!filtered.length) {
+          tbody.innerHTML = `<tr><td colspan="7">NO_SAMPLE — No scenarios match current filter.</td></tr>`;
+          return;
+        }
+        tbody.innerHTML = filtered
+          .map((r) => `
+            <tr>
+              <td class="num"><strong>${esc(r.id)}</strong></td>
+              <td>${esc(r.name)}</td>
+              <td><span class="state-badge ${badgeClassForState(r.uiState)}">${esc(r.status)}</span></td>
+              <td>${esc(r.supporting)}</td>
+              <td>${esc(r.conflicting)}</td>
+              <td class="td-num">${esc(r.coverage)}</td>
+              <td>${esc(r.invalidation)}</td>
+            </tr>
+          `)
+          .join("");
+      }
+
+      /* ==================== PSYCHOLOGY ENGINE (6 CARDS) ==================== */
+      function renderPsychologyCards(containerId, badgeId) {
+        const container = $(containerId);
+        if (!container) return;
+        if (state.loading) {
+          setBadge($(badgeId), "LOADING", "LOADING");
+          container.innerHTML = `<div class="psy-card"><div class="psy-card-title">LOADING</div><div class="psy-card-body">Loading psychology metrics...</div></div>`;
+          return;
+        }
+
+        const p = state.psychology;
+        const an = state.analytics;
+        const insufficient = !p || p.data_quality === "UNAVAILABLE" || p.data_quality === "UNKNOWN";
+
+        const cards = [
+          {
+            title: "Liquidity behaviour",
+            status: p?.trap_psychology?.active_traps?.length || p?.big_player_behaviour?.observations?.length ? "HEALTHY" : "INSUFFICIENT DATA",
+            body: p?.trap_psychology?.active_traps?.length
+              ? p.trap_psychology.active_traps.slice(0, 2).map((t) => `${t.trap_type} (${t.lifecycle_stage}) @ ${fmtNum(t.reference_level)}`).join(" | ")
+              : p?.big_player_behaviour?.observations?.length
+              ? p.big_player_behaviour.observations.slice(0, 2).map((o) => o.summary || o.label).join(" | ")
+              : "INSUFFICIENT DATA — No liquidity trap or sweep observations for current bars.",
+          },
+          {
+            title: "Participation & volume context",
+            status: p?.candle_psychology?.metrics?.relative_volume != null || an?.futures_flow?.oi != null ? "HEALTHY" : "INSUFFICIENT DATA",
+            body: (() => {
+              const rvol = p?.candle_psychology?.metrics?.relative_volume;
+              const oi = an?.futures_flow?.oi;
+              if (rvol == null && oi == null) return "INSUFFICIENT DATA — Futures volume/OI or spot candle series unavailable.";
+              return `Rel Vol: ${rvol != null ? `${rvol}x` : "INSUFFICIENT DATA"} · Futures OI: ${oi != null ? oi.toLocaleString("en-IN") : "N/A"} (${an?.futures_flow?.oi_regime || "UNKNOWN"})`;
+            })(),
+          },
+          {
+            title: "Market regime",
+            status: an?.market_regime?.primary_regime && an.market_regime.primary_regime !== "UNKNOWN" ? "HEALTHY" : "INSUFFICIENT DATA",
+            body: an?.market_regime?.primary_regime
+              ? `Regime: ${an.market_regime.primary_regime} · HTF: ${an.market_regime.htf_trend || "UNKNOWN"}`
+              : "INSUFFICIENT DATA — Market regime cannot be classified without multi-bar candles.",
+          },
+          {
+            title: "Volatility state",
+            status: an?.volatility?.volatility_regime_state && an.volatility.volatility_regime_state !== "UNKNOWN" ? "HEALTHY" : "INSUFFICIENT DATA",
+            body: an?.volatility?.atr != null || an?.india_vix != null
+              ? `State: ${an?.volatility?.volatility_regime_state || "UNKNOWN"} · ATR: ${an?.volatility?.atr ?? "UNKNOWN"} · VIX: ${an?.india_vix ?? "UNKNOWN"}`
+              : "INSUFFICIENT DATA — Volatility ATR and India VIX unavailable.",
+          },
+          {
+            title: "Behavioural evidence",
+            status: p?.candle_psychology?.evidence_items?.length ? "HEALTHY" : "INSUFFICIENT DATA",
+            body: (() => {
+              const items = [
+                ...(p?.candle_psychology?.evidence_items || []),
+                ...(p?.chart_psychology?.evidence_items || []),
+              ];
+              if (!items.length) return "INSUFFICIENT DATA — No verified behavioural evidence items recorded.";
+              return items.slice(0, 2).map((i) => `[${i.provenance}] ${i.summary || i.label}`).join(" | ");
+            })(),
+          },
+          {
+            title: "Data limitations",
+            status: "DEGRADED",
+            body: (() => {
+              const lims = [
+                ...(p?.candle_psychology?.limitations || []),
+                ...(p?.big_player_behaviour?.limitations || []),
+                ...(p?.trap_psychology?.limitations || []),
+              ];
+              return lims.length ? lims.slice(0, 2).join(" · ") : "Candles measure OHLCV reaction only; participant identity is never inferred.";
+            })(),
+          },
+        ];
+
+        setBadge($(badgeId), insufficient ? "INSUFFICIENT DATA" : "AVAILABLE", insufficient ? "UNKNOWN" : "HEALTHY");
+        container.innerHTML = cards
+          .map((c) => {
+            const st = c.status === "HEALTHY" ? "HEALTHY" : c.status === "DEGRADED" ? "DEGRADED" : "UNKNOWN";
+            return `
+              <div class="psy-card">
+                <div class="psy-card-head">
+                  <span class="psy-card-title">${esc(c.title)}</span>
+                  <span class="state-badge ${badgeClassForState(st)}">${esc(c.status)}</span>
+                </div>
+                <div class="psy-card-body">${esc(c.body)}</div>
+              </div>
+            `;
+          })
+          .join("");
+      }
+
+      /* ==================== 37-ENGINE MONITOR (E00-E36) ==================== */
+      function mapEngineFilterKey(eng) {
+        const st = String(eng.status || "NOT_RUN").toUpperCase();
+        if (st === "PASS") return "HEALTHY";
+        if (st === "PARTIAL") return "DEGRADED";
+        if (st === "FAILED") return "FAILED";
+        return "NOT_STARTED";
+      }
+
+      function renderEnginesTable(tbodyId, filterKey, countsId) {
+        const tbody = $(tbodyId);
+        if (!tbody) return;
+        const list = Array.isArray(state.engines?.engines) ? state.engines.engines : [];
+        if (countsId) {
+          const healthy = list.filter((e) => mapEngineFilterKey(e) === "HEALTHY").length;
+          const deg = list.filter((e) => mapEngineFilterKey(e) === "DEGRADED").length;
+          const fail = list.filter((e) => mapEngineFilterKey(e) === "FAILED").length;
+          const notStarted = list.filter((e) => mapEngineFilterKey(e) === "NOT_STARTED").length;
+          $(countsId).textContent = `E00–E36 (${list.length}) · H:${healthy} · D:${deg} · F:${fail} · NS:${notStarted}`;
+        }
+        if (state.loading) {
+          tbody.innerHTML = `<tr><td colspan="7">Loading 37 engines...</td></tr>`;
+          return;
+        }
+        const filtered = list.filter((e) => filterKey === "ALL" || mapEngineFilterKey(e) === filterKey);
+        if (!filtered.length) {
+          tbody.innerHTML = `<tr><td colspan="7">No engines match filter: ${esc(filterKey)}</td></tr>`;
+          return;
+        }
+        tbody.innerHTML = filtered
+          .map((e) => {
+            const mapped = mapEngineFilterKey(e);
+            const label = mapped === "NOT_STARTED" ? "Not Started" : mapped === "HEALTHY" ? "Healthy" : mapped === "DEGRADED" ? "Degraded" : "Failed";
+            const uiState = mapped === "NOT_STARTED" ? "UNKNOWN" : mapped;
+            const open = state.expandedEngines.has(`${tbodyId}:${e.id}`);
+            return `
+              <tr>
+                <td><strong>${esc(e.id)}</strong> · ${esc(e.engine)}</td>
+                <td><span class="state-badge ${badgeClassForState(uiState)}">${esc(label)}</span></td>
+                <td class="num">${e.last_successful_execution ? esc(fmtIst(e.last_successful_execution)) : "UNKNOWN"}</td>
+                <td>${esc(e.input_availability || "UNKNOWN")} (${esc(e.input_freshness || "UNKNOWN")})</td>
+                <td>${esc(e.output_availability || "UNKNOWN")}</td>
+                <td class="td-num">${Number(e.failure_count ?? 0)}</td>
+                <td><button class="expand-row-btn" data-expand-engine="${esc(tbodyId)}:${esc(e.id)}" type="button">${open ? "Hide" : "Details"}</button></td>
+              </tr>
+              <tr class="diag-drawer-row ${open ? "open" : ""}">
+                <td colspan="7">
+                  <div class="diag-grid">
+                    <div><strong>Module:</strong> ${esc(e.module || "UNKNOWN")}</div>
+                    <div><strong>Category:</strong> ${esc(e.category || "UNKNOWN")}</div>
+                    <div><strong>Executions / Cache Hits:</strong> ${Number(e.execution_count ?? 0)} / ${Number(e.cache_hits ?? 0)}</div>
+                    <div><strong>Dependencies:</strong> ${esc((e.dependencies || []).join(", ") || "None")}</div>
+                    <div style="grid-column: 1 / -1;"><strong>Detail / Blocker:</strong> ${esc(e.error_or_blocker || e.detail || "No error recorded")}</div>
+                  </div>
+                </td>
+              </tr>
+            `;
+          })
+          .join("");
+      }
+
+      /* ==================== RESEARCH TRACKER ==================== */
+      function renderResearchTracker(containerId, badgeId) {
+        const container = $(containerId);
+        if (!container) return;
+        if (state.loading) {
+          setBadge($(badgeId), "LOADING", "LOADING");
+          container.innerHTML = `<div class="tracker-metric"><span class="tracker-label">LOADING</span><span class="tracker-value">—</span></div>`;
+          return;
+        }
+
+        const sim = state.paperEval;
+        const rep = state.replayAudit;
+        const obs = Number(sim?.sample_size ?? 0);
+        const invalidCount = Number(state.scenarios?.quarantine?.count ?? 0);
+        const calibs = Array.isArray(state.scenarios?.probability_calibrations) ? state.scenarios.probability_calibrations : [];
+        const calibratedCount = calibs.filter((c) => c.probability_status === "CALIBRATED").length;
+        const noSample = obs === 0;
+
+        setBadge($(badgeId), noSample ? "NO_SAMPLE" : "EVALUATED", noSample ? "NO_SAMPLE" : "HEALTHY");
+
+        const metrics = [
+          {
+            label: "Number of observations",
+            value: noSample ? "NO SAMPLE" : String(obs),
+            sub: noSample ? "0 resolved historical trades" : `${sim?.instrument || state.underlying} (${state.timeframe})`,
+          },
+          {
+            label: "Valid and invalid samples",
+            value: noSample ? "NO SAMPLE" : `${obs} valid / ${invalidCount} quarantined`,
+            sub: "Quarantined records excluded from evaluation",
+          },
+          {
+            label: "Historical expectancy",
+            value: noSample ? "NO SAMPLE" : `${fmtNum(sim?.expectancy ?? 0)} pts`,
+            sub: noSample ? "Requires >= 1 sample" : `Win rate: ${sim?.win_rate != null ? `${fmtNum(sim.win_rate * 100, 1)}%` : "UNKNOWN"}`,
+          },
+          {
+            label: "Drawdown statistics",
+            value: noSample ? "NO SAMPLE" : `${fmtNum(sim?.max_drawdown ?? 0)} pts`,
+            sub: noSample ? "Requires >= 1 sample" : `Profit factor: ${sim?.profit_factor ?? "UNKNOWN"}`,
+          },
+          {
+            label: "Calibration status",
+            value: calibs.length ? `${calibratedCount}/${calibs.length} calibrated` : "NO SAMPLE",
+            sub: calibratedCount > 0 ? "Empirical Wilson 95% CI active" : "Sample < 10 stays UNKNOWN",
+          },
+          {
+            label: "Evaluation period",
+            value: rep?.data_range?.from && rep?.data_range?.to
+              ? `${fmtIst(rep.data_range.from)} → ${fmtIst(rep.data_range.to)}`
+              : "NO SAMPLE",
+            sub: `Bars replayed: ${rep?.bars_replayed ?? 0}`,
+          },
+          {
+            label: "Sample sufficiency",
+            value: obs >= 30 ? "SUFFICIENT" : obs > 0 ? "INSUFFICIENT" : "NO SAMPLE",
+            sub: "Minimum 30 OOS samples recommended for calibration",
+          },
+        ];
+
+        container.innerHTML = metrics
+          .map((m) => `
+            <div class="tracker-metric">
+              <span class="tracker-label">${esc(m.label)}</span>
+              <span class="tracker-value">${esc(m.value)}</span>
+              <span class="tracker-sub">${esc(m.sub)}</span>
+            </div>
+          `)
+          .join("");
+      }
+
+      /* ==================== EVENT LOG / ALERT CENTRE ==================== */
+      function buildCombinedLogs() {
+        const sysLogs = Array.isArray(state.systemLogs?.logs) ? state.systemLogs.logs : [];
+        const alerts = Array.isArray(state.alertLedger?.records) ? state.alertLedger.records : [];
+        const rows = [];
+        for (const l of sysLogs) {
+          rows.push({
+            timestamp: l.timestamp || null,
+            service: l.category || "SYSTEM",
+            event: l.message || "Event",
+            severity: String(l.level || "INFO").toUpperCase(),
+            details: l.meta ? JSON.stringify(l.meta) : "—",
+          });
+        }
+        for (const a of alerts) {
+          const sev = String(a.state || "").toUpperCase() === "FAILED" ? "ERROR" : "INFO";
+          rows.push({
+            timestamp: a.created_at || a.sent_at || null,
+            service: a.channel || "TELEGRAM",
+            event: `Alert ${a.signal_id || ""} (${a.state || "UNKNOWN"})`,
+            severity: sev,
+            details: a.error || a.dedupe_key || "—",
+          });
+        }
+        rows.sort((a, b) => (Date.parse(b.timestamp || "") || 0) - (Date.parse(a.timestamp || "") || 0));
+        return rows;
+      }
+
+      function renderEventLogsTable(tbodyId, severityFilter, badgeId) {
+        const tbody = $(tbodyId);
+        if (!tbody) return;
+        if (state.loading) {
+          setBadge($(badgeId), "LOADING", "LOADING");
+          tbody.innerHTML = `<tr><td colspan="5">Loading system events...</td></tr>`;
+          return;
+        }
+        const all = buildCombinedLogs();
+        const filtered = all.filter((r) => severityFilter === "ALL" || r.severity === severityFilter);
+        const errCount = all.filter((r) => r.severity === "ERROR").length;
+        setBadge($(badgeId), `${all.length} EVENTS`, errCount > 0 ? "DEGRADED" : "HEALTHY");
+        if (!filtered.length) {
+          tbody.innerHTML = `<tr><td colspan="5">NO_SAMPLE — No events recorded for severity filter: ${esc(severityFilter)}.</td></tr>`;
+          return;
+        }
+        tbody.innerHTML = filtered
+          .slice(0, 100)
+          .map((r) => {
+            const st = r.severity === "ERROR" ? "FAILED" : r.severity === "WARN" ? "DEGRADED" : "HEALTHY";
+            return `
+              <tr>
+                <td class="num">${esc(fmtIst(r.timestamp))}</td>
+                <td>${esc(r.service)}</td>
+                <td>${esc(r.event)}</td>
+                <td><span class="state-badge ${badgeClassForState(st)}">${esc(r.severity)}</span></td>
+                <td>${esc(r.details)}</td>
+              </tr>
+            `;
+          })
+          .join("");
+      }
+
+      /* ==================== OTHER DEDICATED PAGES ==================== */
+      function renderMarketStructurePage() {
+        renderChart("ms-main-chart", "ms-chart-empty", "ms-chart-empty-title", "ms-chart-empty-detail", "ms-chart-tooltip");
+        const mtf = Array.isArray(state.analytics?.multi_timeframe) ? state.analytics.multi_timeframe : [];
+        const mtfTbody = $("ms-mtf-tbody");
+        if (mtfTbody) {
+          mtfTbody.innerHTML = mtf.length
+            ? mtf.map((r) => `<tr><td class="num"><strong>${esc(r.timeframe)}</strong></td><td>${esc(r.trend || "UNKNOWN")}</td><td>${esc(r.structure || "UNKNOWN")}</td><td class="td-num">${fmtNum(r.last_close)}</td><td class="td-num">${Number(r.bars ?? 0)}</td></tr>`).join("")
+            : `<tr><td colspan="5">NO_SAMPLE — No multi-timeframe bars loaded.</td></tr>`;
+        }
+        if ($("ms-mtf-status")) $("ms-mtf-status").textContent = `${mtf.length} timeframes`;
+
+        const zones = Array.isArray(state.analytics?.structure?.zones) ? state.analytics.structure.zones : [];
+        const liqs = Array.isArray(state.analytics?.structure?.liquidity_levels) ? state.analytics.structure.liquidity_levels : [];
+        const combined = [
+          ...zones.map((z) => ({ type: z.zone_type, label: "Zone", state: z.status || "ACTIVE", range: `${fmtNum(Number(z.lower))} – ${fmtNum(Number(z.upper))}`, ts: z.time })),
+          ...liqs.map((l) => ({ type: l.liquidity_type || "LIQ", label: "Liquidity", state: l.state || "ACTIVE", range: fmtNum(Number(l.price ?? l.level)), ts: l.timestamp || l.time })),
+        ];
+        if ($("ms-zones-count")) $("ms-zones-count").textContent = `${combined.length} levels`;
+        const zTbody = $("ms-zones-tbody");
+        if (zTbody) {
+          zTbody.innerHTML = combined.length
+            ? combined.slice(0, 80).map((item) => `<tr><td><strong>${esc(item.type)}</strong></td><td>${esc(item.label)}</td><td>${esc(item.state)}</td><td class="td-num">${esc(item.range)}</td><td class="num">${esc(fmtIst(item.ts))}</td></tr>`).join("")
+            : `<tr><td colspan="5">NO_SAMPLE — No FVG, Order Blocks, or Liquidity Levels detected yet.</td></tr>`;
+        }
+      }
+
+      function renderEngineMonitorPage() {
+        renderEnginesTable("pg-engines-tbody", state.engineFilter, "pg-eng-summary");
+        const sup = state.supervisor;
+        setBadge($("pg-sup-state"), sup ? (sup.open_incidents_count > 0 ? "DEGRADED" : "HEALTHY") : "UNKNOWN", sup ? (sup.open_incidents_count > 0 ? "DEGRADED" : "HEALTHY") : "UNKNOWN");
+        const supBox = $("pg-sup-summary");
+        if (supBox) {
+          if (!sup) {
+            supBox.innerHTML = `<div class="tracker-metric"><span class="tracker-label">Supervisor Status</span><span class="tracker-value">UNKNOWN</span></div>`;
+          } else {
+            const healthy = (sup.agents || []).filter((a) => a.status === "HEALTHY").length;
+            supBox.innerHTML = `
+              <div class="tracker-metric"><span class="tracker-label">Agents Healthy</span><span class="tracker-value">${healthy}/${sup.agent_count}</span></div>
+              <div class="tracker-metric"><span class="tracker-label">Open Incidents</span><span class="tracker-value">${sup.open_incidents_count ?? 0}</span></div>
+              <div class="tracker-metric"><span class="tracker-label">LLM Mode</span><span class="tracker-value">${esc(sup.llm_mode || "DETERMINISTIC_FALLBACK")}</span></div>
+              <div class="tracker-metric"><span class="tracker-label">Last Evaluated</span><span class="tracker-value">${esc(fmtIst(sup.generated_at))}</span></div>
+            `;
+          }
+        }
+      }
+
+      function renderScenarioLabPage() {
+        renderScenarioTable("pg-scenario-tbody", state.scenarioFamilyFilter, state.scenarioSearch, null);
+        const calibs = Array.isArray(state.scenarios?.probability_calibrations) ? state.scenarios.probability_calibrations : [];
+        const calBody = $("pg-scen-cal-tbody");
+        if (calBody) {
+          calBody.innerHTML = calibs.length
+            ? calibs.map((c) => `<tr><td><strong>${esc(c.scenario_id)}</strong></td><td class="td-num">${Number(c.sample_size ?? 0)}</td><td class="td-num">${c.calibrated_probability != null ? `${fmtNum(c.calibrated_probability * 100, 1)}%` : "UNKNOWN"}</td><td class="td-num">${c.wilson_low != null ? `${fmtNum(c.wilson_low * 100, 1)}–${fmtNum(c.wilson_high * 100, 1)}%` : "UNKNOWN"}</td><td>${esc(c.probability_status || "UNKNOWN")}</td></tr>`).join("")
+            : `<tr><td colspan="5">NO_SAMPLE — Calibration requires resolved outcomes.</td></tr>`;
+        }
+      }
+
+      function renderPsychologyLabPage() {
+        renderPsychologyCards("pg-psychology-cards", "pg-psy-state");
+        const obs = Array.isArray(state.psyHistory?.observations) ? state.psyHistory.observations : [];
+        const tbody = $("pg-psy-history-tbody");
+        if (tbody) {
+          tbody.innerHTML = obs.length
+            ? obs.map((o) => `<tr><td class="num">${esc(fmtIst(o.observationTime || o.eventTime))}</td><td>${esc(o.engineId)}</td><td>${esc(o.label)}</td><td>${esc(o.provenance)}</td><td>${esc(o.state)}</td><td>${esc(o.summary)}</td></tr>`).join("")
+            : `<tr><td colspan="6">NO_SAMPLE — No persisted psychology observations yet.</td></tr>`;
+        }
+      }
+
+      function renderResearchTrackerPage() {
+        renderResearchTracker("pg-research-tracker-grid", "pg-tracker-state");
+        const runs = Array.isArray(state.strategyRuns?.runs) ? state.strategyRuns.runs : [];
+        if ($("pg-runs-count")) $("pg-runs-count").textContent = `${runs.length} runs`;
+        const tbody = $("pg-runs-tbody");
+        if (tbody) {
+          tbody.innerHTML = runs.length
+            ? runs.map((r) => `<tr><td><strong>${esc(r.instrument)}</strong></td><td>${esc(r.timeframe)} · ${esc(r.variant)}</td><td class="td-num">${Number(r.sample_size ?? 0)}</td><td class="td-num">${r.sample_size ? fmtNum(r.expectancy) : "NO SAMPLE"}</td><td class="td-num">${r.sample_size && r.win_rate != null ? `${fmtNum(r.win_rate * 100, 1)}%` : "NO SAMPLE"}</td><td class="td-num">${r.sample_size ? fmtNum(r.max_drawdown) : "NO SAMPLE"}</td><td>${esc(r.status || "RECORDED")}</td></tr>`).join("")
+            : `<tr><td colspan="7">NO_SAMPLE — No saved historical evaluation runs yet.</td></tr>`;
+        }
+      }
+
+      function renderDataSourcesPage() {
+        renderSystemHealthRows("pg-ds-system-rows", "pg-ds-state");
+        const ext = state.externalFeeds;
+        if ($("pg-ext-summary")) $("pg-ext-summary").textContent = ext?.summary_status || "UNKNOWN";
+        const extRows = [];
+        if (ext?.gift_nifty) {
+          extRows.push({ name: "GIFT NIFTY", val: ext.gift_nifty.ltp != null ? fmtNum(ext.gift_nifty.ltp) : "UNKNOWN", prov: ext.gift_nifty.source || "UNKNOWN", status: ext.gift_nifty.status, ts: ext.gift_nifty.updated_at });
+        }
+        if (ext?.macro) {
+          for (const m of Object.values(ext.macro)) {
+            extRows.push({ name: m.label || m.key, val: m.value != null ? fmtNum(m.value) : "UNKNOWN", prov: m.source || "UNKNOWN", status: m.status, ts: m.updated_at });
+          }
+        }
+        const extBody = $("pg-ext-feeds-tbody");
+        if (extBody) {
+          extBody.innerHTML = extRows.length
+            ? extRows.map((r) => `<tr><td><strong>${esc(r.name)}</strong></td><td class="num">${esc(r.val)}</td><td>${esc(r.prov)}</td><td>${esc(r.status)}</td><td class="num">${esc(fmtIst(r.ts))}</td></tr>`).join("")
+            : `<tr><td colspan="5">UNKNOWN — External feeds unavailable.</td></tr>`;
+        }
+
+        const svcList = Array.isArray(state.systemServices?.services) ? state.systemServices.services : [];
+        if ($("pg-tick-summary")) {
+          const t = state.tickTelemetry?.counters || state.health?.tick_telemetry || {};
+          $("pg-tick-summary").textContent = `Rec: ${t.received_packets ?? 0} · Acc: ${t.accepted_ticks ?? 0} · Rej: ${t.rejected_ticks ?? 0}`;
+        }
+        const svcBody = $("pg-services-matrix-tbody");
+        if (svcBody) {
+          svcBody.innerHTML = svcList.length
+            ? svcList.map((s) => `<tr><td><strong>${esc(s.label)}</strong></td><td>${esc(s.state)}</td><td>${esc(s.missing_prerequisite || s.reason)}</td></tr>`).join("")
+            : `<tr><td colspan="3">Loading service matrix...</td></tr>`;
+        }
+      }
+
+      function renderSystemLogsPage() {
+        renderEventLogsTable("pg-event-log-tbody", state.logSeverityFilter, "pg-logs-state");
+        const ok = state.health?.sqlite_integrity?.ok;
+        const sizeMb = state.health?.sqlite_integrity?.size_bytes ? (state.health.sqlite_integrity.size_bytes / (1024 * 1024)).toFixed(2) : "--";
+        if ($("pg-db-integrity")) {
+          $("pg-db-integrity").textContent = `Integrity: ${ok ? "OK" : "UNKNOWN"} · Size: ${sizeMb} MB`;
+        }
+      }
+
+      function renderSettingsPage() {
+        const s = state.setupStatus?.sections;
+        setBadge($("set-angel-badge"), s?.angel_one?.configured ? "CONFIGURED" : "NOT CONFIGURED", s?.angel_one?.configured ? "HEALTHY" : "UNKNOWN");
+        setBadge($("set-tg-badge"), s?.telegram?.configured ? "CONFIGURED" : "NOT CONFIGURED", s?.telegram?.configured ? "HEALTHY" : "UNKNOWN");
+        if (s?.angel_one?.client_code_hint && $("set-angel-code") && !$("set-angel-code").value) {
+          $("set-angel-code").placeholder = `Saved: ${s.angel_one.client_code_hint}`;
+        }
+        if (s?.telegram?.chat_id_hint && $("set-tg-chat") && !$("set-tg-chat").value) {
+          $("set-tg-chat").placeholder = `Saved: ${s.telegram.chat_id_hint}`;
+        }
+        if (s?.llm) {
+          if ($("set-llm-provider")) $("set-llm-provider").value = s.llm.provider || "NONE";
+          if ($("set-llm-model") && s.llm.model) $("set-llm-model").value = s.llm.model;
+          if ($("set-llm-url") && s.llm.base_url) $("set-llm-url").value = s.llm.base_url;
+        }
+        const cfg = state.config;
+        if (cfg) {
+          if ($("set-cfg-version")) $("set-cfg-version").textContent = `Version: ${cfg.version || "--"}`;
+          if ($("cfg-swing")) $("cfg-swing").value = String(cfg.swing_lookback ?? 3);
+          if ($("cfg-eqtol")) $("cfg-eqtol").value = String(cfg.equal_level_tolerance ?? 0.0005);
+          if ($("cfg-disp")) $("cfg-disp").value = String(cfg.displacement_range_multiple ?? 1.5);
+          if ($("cfg-fvg")) $("cfg-fvg").value = String(cfg.fvg_min_gap ?? 0);
+          if ($("cfg-ob")) $("cfg-ob").value = String(cfg.ob_minimum_body ?? 0);
+          if ($("cfg-sweep")) $("cfg-sweep").value = String(cfg.sweep_followup_bars ?? 6);
+          if ($("cfg-skew")) $("cfg-skew").value = String(cfg.max_timestamp_skew_seconds ?? 120);
+          if ($("cfg-profile")) $("cfg-profile").value = String(cfg.threshold_profile ?? "STARTER");
+        }
+      }
+
+      function renderCurrentPage() {
+        if (state.page === "overview") {
+          renderMarketCards();
+          renderChart("ov-main-chart", "ov-chart-empty", "ov-chart-empty-title", "ov-chart-empty-detail", "ov-chart-tooltip");
+          renderSystemHealthRows("ov-system-health-rows", "sys-health-overall");
+          renderScenarioTable("ov-scenario-tbody", state.scenarioFamilyFilter, "", "ov-scen-state");
+          renderPsychologyCards("ov-psychology-cards", "ov-psy-state");
+          renderEnginesTable("ov-engines-tbody", state.engineFilter, "ov-eng-counts");
+          renderResearchTracker("ov-research-tracker-grid", "ov-tracker-state");
+          renderEventLogsTable("ov-event-log-tbody", state.logSeverityFilter, "ov-logs-state");
+        } else if (state.page === "market-structure") {
+          renderMarketStructurePage();
+        } else if (state.page === "engine-monitor") {
+          renderEngineMonitorPage();
+        } else if (state.page === "scenario-lab") {
+          renderScenarioLabPage();
+        } else if (state.page === "psychology-lab") {
+          renderPsychologyLabPage();
+        } else if (state.page === "research-tracker") {
+          renderResearchTrackerPage();
+        } else if (state.page === "data-sources") {
+          renderDataSourcesPage();
+        } else if (state.page === "system-logs") {
+          renderSystemLogsPage();
+        } else if (state.page === "settings") {
+          renderSettingsPage();
+        }
+      }
+
+      /* ==================== EVENT BINDINGS ==================== */
+      function wireEvents() {
+        // Navigation links (Header + Sidebar + Brand)
+        document.querySelectorAll("[data-nav-page]").forEach((btn) => {
+          btn.addEventListener("click", (e) => {
+            e.preventDefault();
+            const page = btn.getAttribute("data-nav-page");
+            if (page) switchPage(page);
+          });
+        });
+
+        $("btn-sidebar-collapse")?.addEventListener("click", () => {
+          state.sidebarCollapsed = !state.sidebarCollapsed;
+          savePrefs();
+          applySidebarState();
+          setTimeout(() => renderCurrentPage(), 160);
+        });
+
+        $("btn-mobile-menu")?.addEventListener("click", () => {
+          $("app-sidebar")?.classList.toggle("mobile-open");
+          $("sidebar-backdrop")?.classList.toggle("open");
+        });
+
+        $("sidebar-backdrop")?.addEventListener("click", () => {
+          $("app-sidebar")?.classList.remove("mobile-open");
+          $("sidebar-backdrop")?.classList.remove("open");
+        });
+
+        $("btn-hdr-notifications")?.addEventListener("click", () => {
+          if (state.page === "overview") {
+            $("ov-event-log-panel")?.scrollIntoView({ behavior: "smooth" });
+          } else {
+            switchPage("system-logs");
+          }
+        });
+
+        $("btn-hdr-refresh")?.addEventListener("click", () => loadAllOverviewData());
+        $("btn-sys-health-refresh")?.addEventListener("click", () => loadAllOverviewData());
+        $("btn-ov-logs-refresh")?.addEventListener("click", () => loadAllOverviewData());
+        $("btn-pg-eng-refresh")?.addEventListener("click", () => loadAllOverviewData());
+        $("btn-pg-ds-refresh")?.addEventListener("click", () => loadDataSourcesPage());
+        $("btn-pg-logs-refresh")?.addEventListener("click", () => loadAllOverviewData());
+
+        // Timeframe selectors
+        document.querySelectorAll("#chart-tf-group .seg-btn, #ms-tf-group .seg-btn").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const tf = btn.getAttribute("data-tf");
+            if (!tf) return;
+            state.timeframe = tf;
+            document.querySelectorAll("#chart-tf-group .seg-btn, #ms-tf-group .seg-btn").forEach((b) => {
+              b.classList.toggle("active", b.getAttribute("data-tf") === tf);
+            });
+            loadChartAndAnalytics();
+          });
+        });
+
+        // Instrument selectors
+        const onInstChange = (val) => {
+          const [u, a, inst] = String(val || "").split("|");
+          if (u) state.underlying = u;
+          if (a) state.chartAsset = a;
+          state.customInstrument = inst || "";
+          loadChartAndAnalytics();
+        };
+        $("chart-instrument-select")?.addEventListener("change", (e) => onInstChange(e.target.value));
+        $("ms-instrument-select")?.addEventListener("change", (e) => onInstChange(e.target.value));
+
+        // Overlay toggles (synced across Overview & Market Structure)
+        const overlayMap = {
+          "ov-toggle-bos": "bos",
+          "ov-toggle-choch": "choch",
+          "ov-toggle-fvg": "fvg",
+          "ov-toggle-ob": "ob",
+          "ov-toggle-liq": "liq",
+          "ov-toggle-vol": "vol",
+        };
+        const syncOverlayCheckboxes = () => {
+          Object.entries(overlayMap).forEach(([id, key]) => {
+            if ($(id)) $(id).checked = Boolean(state.overlays[key]);
+          });
+          document.querySelectorAll("[data-overlay-sync]").forEach((cb) => {
+            const key = cb.getAttribute("data-overlay-sync");
+            if (key) cb.checked = Boolean(state.overlays[key]);
+          });
+        };
+        Object.entries(overlayMap).forEach(([id, key]) => {
+          $(id)?.addEventListener("change", (e) => {
+            state.overlays[key] = Boolean(e.target.checked);
+            syncOverlayCheckboxes();
+            renderChart("ov-main-chart", "ov-chart-empty", "ov-chart-empty-title", "ov-chart-empty-detail", "ov-chart-tooltip");
+            if (state.page === "market-structure") {
+              renderChart("ms-main-chart", "ms-chart-empty", "ms-chart-empty-title", "ms-chart-empty-detail", "ms-chart-tooltip");
+            }
+          });
+        });
+        document.querySelectorAll("[data-overlay-sync]").forEach((cb) => {
+          cb.addEventListener("change", (e) => {
+            const key = cb.getAttribute("data-overlay-sync");
+            if (!key) return;
+            state.overlays[key] = Boolean(e.target.checked);
+            syncOverlayCheckboxes();
+            renderChart("ov-main-chart", "ov-chart-empty", "ov-chart-empty-title", "ov-chart-empty-detail", "ov-chart-tooltip");
+            renderChart("ms-main-chart", "ms-chart-empty", "ms-chart-empty-title", "ms-chart-empty-detail", "ms-chart-tooltip");
+          });
+        });
+
+        // Historical replay selector & controls
+        $("chart-replay-select")?.addEventListener("change", (e) => {
+          state.replayMode = e.target.value;
+          const bar = $("chart-replay-bar");
+          if (bar) bar.style.display = state.replayMode === "REPLAY_SCRUB" ? "flex" : "none";
+          if (state.replayMode !== "REPLAY_SCRUB" && state.replayTimer) {
+            clearInterval(state.replayTimer);
+            state.replayTimer = null;
+            if ($("btn-replay-play")) $("btn-replay-play").textContent = "Play";
+          }
+          renderChart("ov-main-chart", "ov-chart-empty", "ov-chart-empty-title", "ov-chart-empty-detail", "ov-chart-tooltip");
+        });
+        $("chart-replay-slider")?.addEventListener("input", (e) => {
+          state.replayCursor = Number(e.target.value);
+          renderChart("ov-main-chart", "ov-chart-empty", "ov-chart-empty-title", "ov-chart-empty-detail", "ov-chart-tooltip");
+        });
+        $("btn-replay-step-back")?.addEventListener("click", () => {
+          state.replayCursor = Math.max(10, Number(state.replayCursor || 20) - 1);
+          renderChart("ov-main-chart", "ov-chart-empty", "ov-chart-empty-title", "ov-chart-empty-detail", "ov-chart-tooltip");
+        });
+        $("btn-replay-step-fwd")?.addEventListener("click", () => {
+          const maxLen = Math.min(140, state.candles?.candles?.length || 140);
+          state.replayCursor = Math.min(maxLen, Number(state.replayCursor || 10) + 1);
+          renderChart("ov-main-chart", "ov-chart-empty", "ov-chart-empty-title", "ov-chart-empty-detail", "ov-chart-tooltip");
+        });
+        $("btn-replay-reset")?.addEventListener("click", () => {
+          state.replayCursor = Math.min(140, state.candles?.candles?.length || 140);
+          if (state.replayTimer) {
+            clearInterval(state.replayTimer);
+            state.replayTimer = null;
+          }
+          if ($("btn-replay-play")) $("btn-replay-play").textContent = "Play";
+          renderChart("ov-main-chart", "ov-chart-empty", "ov-chart-empty-title", "ov-chart-empty-detail", "ov-chart-tooltip");
+        });
+        $("btn-replay-play")?.addEventListener("click", () => {
+          if (state.replayTimer) {
+            clearInterval(state.replayTimer);
+            state.replayTimer = null;
+            $("btn-replay-play").textContent = "Play";
+            return;
+          }
+          const maxLen = Math.min(140, state.candles?.candles?.length || 140);
+          if ((state.replayCursor || maxLen) >= maxLen) state.replayCursor = Math.min(10, maxLen);
+          $("btn-replay-play").textContent = "Pause";
+          state.replayTimer = setInterval(() => {
+            if ((state.replayCursor || 0) >= maxLen) {
+              clearInterval(state.replayTimer);
+              state.replayTimer = null;
+              $("btn-replay-play").textContent = "Play";
+              return;
+            }
+            state.replayCursor += 1;
+            renderChart("ov-main-chart", "ov-chart-empty", "ov-chart-empty-title", "ov-chart-empty-detail", "ov-chart-tooltip");
+          }, 450);
+        });
+
+        // Engine filters & expandable diagnostics
+        document.querySelectorAll("[data-eng-filter]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            state.engineFilter = btn.getAttribute("data-eng-filter") || "ALL";
+            document.querySelectorAll("[data-eng-filter]").forEach((b) => {
+              b.classList.toggle("active", b.getAttribute("data-eng-filter") === state.engineFilter);
+            });
+            renderEnginesTable("ov-engines-tbody", state.engineFilter, "ov-eng-counts");
+            renderEnginesTable("pg-engines-tbody", state.engineFilter, "pg-eng-summary");
+          });
+        });
+
+        document.addEventListener("click", (e) => {
+          const btn = e.target.closest("[data-expand-engine]");
+          if (!btn) return;
+          const key = btn.getAttribute("data-expand-engine");
+          if (!key) return;
+          if (state.expandedEngines.has(key)) state.expandedEngines.delete(key);
+          else state.expandedEngines.add(key);
+          renderEnginesTable("ov-engines-tbody", state.engineFilter, "ov-eng-counts");
+          renderEnginesTable("pg-engines-tbody", state.engineFilter, "pg-eng-summary");
+        });
+
+        // Scenario filters
+        $("ov-scen-family-filter")?.addEventListener("change", (e) => {
+          state.scenarioFamilyFilter = e.target.value;
+          renderScenarioTable("ov-scenario-tbody", state.scenarioFamilyFilter, "", "ov-scen-state");
+        });
+        $("pg-scen-family")?.addEventListener("change", (e) => {
+          state.scenarioFamilyFilter = e.target.value;
+          renderScenarioTable("pg-scenario-tbody", state.scenarioFamilyFilter, state.scenarioSearch, null);
+        });
+        $("pg-scen-search")?.addEventListener("input", (e) => {
+          state.scenarioSearch = e.target.value;
+          renderScenarioTable("pg-scenario-tbody", state.scenarioFamilyFilter, state.scenarioSearch, null);
+        });
+
+        // Log severity filter
+        document.querySelectorAll("[data-sev]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            state.logSeverityFilter = btn.getAttribute("data-sev") || "ALL";
+            document.querySelectorAll("[data-sev]").forEach((b) => {
+              b.classList.toggle("active", b.getAttribute("data-sev") === state.logSeverityFilter);
+            });
+            renderEventLogsTable("ov-event-log-tbody", state.logSeverityFilter, "ov-logs-state");
+            renderEventLogsTable("pg-event-log-tbody", state.logSeverityFilter, "pg-logs-state");
+          });
+        });
+
+        // Page actions
+        $("btn-pg-sup-diagnose")?.addEventListener("click", () => {
+          apiPost("/supervisor/diagnose", { underlying: state.underlying })
+            .then((r) => { state.supervisor = r; renderEngineMonitorPage(); showToast("Supervisor diagnosis completed."); })
+            .catch((e) => showToast(e.message));
+        });
+        $("btn-pg-scen-batch")?.addEventListener("click", () => {
+          apiPost("/scenarios/run-batch")
+            .then((r) => { showToast(`Verified ${r.total_tested} scenarios.`); loadAllOverviewData(); })
+            .catch((e) => showToast(e.message));
+        });
+        $("btn-pg-psy-refresh")?.addEventListener("click", () => loadAllOverviewData());
+        $("btn-pg-psy-compare")?.addEventListener("click", () => {
+          apiGet(`/psychology/compare?underlying=${encodeURIComponent(state.underlying)}&tf=${encodeURIComponent(state.timeframe)}`)
+            .then(() => { showToast("Psychology OOS comparison completed."); loadAllOverviewData(); })
+            .catch((e) => showToast(e.message));
+        });
+        $("btn-pg-run-sim")?.addEventListener("click", () => {
+          apiPost("/strategy/run", { underlying: state.underlying, timeframe: state.timeframe, save: true })
+            .then(() => { showToast("Paper evaluation run saved."); loadAllOverviewData(); })
+            .catch((e) => showToast(e.message));
+        });
+        $("btn-pg-run-replay")?.addEventListener("click", () => loadAllOverviewData());
+        $("btn-pg-db-backup")?.addEventListener("click", () => {
+          apiPost("/system/backup").then((r) => showToast(`Backup created: ${r.backup_path}`)).catch((e) => showToast(e.message));
+        });
+        $("btn-pg-db-compact")?.addEventListener("click", () => {
+          apiPost("/system/compact").then((r) => showToast(`Compacted DB (${r.reclaimed_bytes} bytes reclaimed).`)).catch((e) => showToast(e.message));
+        });
+
+        // Settings actions
+        $("btn-set-save-angel")?.addEventListener("click", () => {
+          apiPost("/setup/angel-one", {
+            api_key: $("set-angel-key").value,
+            client_code: $("set-angel-code").value,
+            pin: $("set-angel-pin").value,
+            totp_secret: $("set-angel-totp").value,
+          })
+            .then((r) => {
+              $("set-angel-key").value = "";
+              $("set-angel-pin").value = "";
+              $("set-angel-totp").value = "";
+              $("set-angel-msg").textContent = r.message || "Saved encrypted Angel One credentials.";
+              showToast("Saved Angel One credentials.");
+              loadSettingsPage();
+            })
+            .catch((e) => { $("set-angel-msg").textContent = e.message; showToast(e.message); });
+        });
+        $("btn-set-test-angel")?.addEventListener("click", () => {
+          apiPost("/setup/test/angel_one", { live_login: false })
+            .then((r) => { $("set-angel-msg").textContent = r.message || "Credentials verified."; showToast(r.message); })
+            .catch((e) => { $("set-angel-msg").textContent = e.message; showToast(e.message); });
+        });
+        $("btn-set-start-stream")?.addEventListener("click", () => {
+          apiPost("/services/start").then((r) => { showToast(r.message || "Stream starting."); loadAllOverviewData(); }).catch((e) => showToast(e.message));
+        });
+        $("btn-set-stop-stream")?.addEventListener("click", () => {
+          apiPost("/services/stop").then((r) => { showToast(r.message || "Stream stopped."); loadAllOverviewData(); }).catch((e) => showToast(e.message));
+        });
+        $("btn-set-save-tg")?.addEventListener("click", () => {
+          apiPost("/setup/telegram", { bot_token: $("set-tg-token").value, chat_id: $("set-tg-chat").value })
+            .then(() => {
+              $("set-tg-token").value = "";
+              $("set-tg-msg").textContent = "Saved encrypted Telegram settings.";
+              showToast("Saved Telegram settings.");
+              loadSettingsPage();
+            })
+            .catch((e) => { $("set-tg-msg").textContent = e.message; showToast(e.message); });
+        });
+        $("btn-set-test-tg")?.addEventListener("click", () => {
+          apiPost("/setup/test/telegram", {})
+            .then((r) => { $("set-tg-msg").textContent = r.message || "Telegram OK."; showToast(r.message); })
+            .catch((e) => { $("set-tg-msg").textContent = e.message; showToast(e.message); });
+        });
+        $("btn-set-save-llm")?.addEventListener("click", () => {
+          apiPost("/setup/llm", {
+            provider: $("set-llm-provider").value,
+            api_key: $("set-llm-key").value,
+            model: $("set-llm-model").value,
+            base_url: $("set-llm-url").value,
+          })
+            .then(() => { $("set-llm-key").value = ""; showToast("Saved LLM configuration."); loadSettingsPage(); })
+            .catch((e) => showToast(e.message));
+        });
+        $("btn-set-test-llm")?.addEventListener("click", () => {
+          apiPost("/setup/test/llm", {})
+            .then((r) => showToast(r.message || "LLM check passed."))
+            .catch((e) => showToast(e.message));
+        });
+        $("btn-set-save-config")?.addEventListener("click", () => {
+          apiPost("/config", {
+            swing_lookback: Number($("cfg-swing").value),
+            equal_level_tolerance: Number($("cfg-eqtol").value),
+            displacement_range_multiple: Number($("cfg-disp").value),
+            fvg_min_gap: Number($("cfg-fvg").value),
+            ob_minimum_body: Number($("cfg-ob").value),
+            sweep_followup_bars: Number($("cfg-sweep").value),
+            max_timestamp_skew_seconds: Number($("cfg-skew").value),
+            threshold_profile: $("cfg-profile").value,
+          })
+            .then((r) => { showToast(`Saved config version ${r.version}`); loadSettingsPage(); })
+            .catch((e) => showToast(e.message));
+        });
+
+        window.addEventListener("resize", () => {
+          if (state.page === "overview") {
+            renderChart("ov-main-chart", "ov-chart-empty", "ov-chart-empty-title", "ov-chart-empty-detail", "ov-chart-tooltip");
+          } else if (state.page === "market-structure") {
+            renderChart("ms-main-chart", "ms-chart-empty", "ms-chart-empty-title", "ms-chart-empty-detail", "ms-chart-tooltip");
+          }
+        });
+      }
+
+      loadPrefs();
+      applySidebarState();
+      wireEvents();
+      switchPage(state.page);
+      loadAllOverviewData();
+      setInterval(() => {
+        if (!document.hidden) {
+          loadAllOverviewData();
+        }
+      }, 15000);
+    })();
+  </script>
+
+  <!-- Preserved Firebase Auth & Firestore Cloud Workspace Sync -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.4.0/firebase-app.js";
+    import {
+      getAuth,
+      GoogleAuthProvider,
+      signInWithPopup,
+      signOut,
+      onAuthStateChanged,
+    } from "https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js";
+    import {
+      getFirestore,
+      doc,
+      getDoc,
+      getDocs,
+      setDoc,
+      addDoc,
+      collection,
+      query,
+      orderBy,
+      limit,
+      serverTimestamp,
+    } from "https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js";
+
+    let firebaseAuth = null;
+    let firestoreDb = null;
+    let currentUser = null;
+
+    function showCloudError(msg) {
+      const el = document.getElementById("cloud-sync-error");
+      if (!el) return;
+      el.textContent = msg || "";
+      el.style.display = msg ? "block" : "none";
+    }
+
+    function updateAuthUi(user) {
+      const statusEl = document.getElementById("cloud-auth-status");
+      const signInBtn = document.getElementById("btn-cloud-signin");
+      const signOutBtn = document.getElementById("btn-cloud-signout");
+      const saveWsBtn = document.getElementById("btn-cloud-save-ws");
+      const loadWsBtn = document.getElementById("btn-cloud-load-ws");
+      const saveSnapBtn = document.getElementById("btn-cloud-save-snap");
+      const signedIn = Boolean(user);
+      if (statusEl) {
+        statusEl.textContent = signedIn ? (user.email || "Signed in") : "Signed out";
+        statusEl.className = "state-badge " + (signedIn ? "state-HEALTHY" : "state-UNKNOWN");
+      }
+      if (signInBtn) signInBtn.style.display = signedIn ? "none" : "inline-flex";
+      if (signOutBtn) signOutBtn.style.display = signedIn ? "inline-flex" : "none";
+      if (saveWsBtn) saveWsBtn.disabled = !signedIn;
+      if (loadWsBtn) loadWsBtn.disabled = !signedIn;
+      if (saveSnapBtn) saveSnapBtn.disabled = !signedIn;
+    }
+
+    async function loadSnapshots() {
+      const listEl = document.getElementById("cloud-snapshots-list");
+      if (!currentUser?.uid || !firestoreDb || !listEl) return;
+      try {
+        const q = query(collection(firestoreDb, "users", currentUser.uid, "snapshots"), orderBy("createdAt", "desc"), limit(10));
+        const snap = await getDocs(q);
+        if (snap.empty) {
+          listEl.textContent = "No saved cloud snapshots yet.";
+          return;
+        }
+        listEl.innerHTML = "";
+        snap.docs.forEach((d) => {
+          const item = d.data();
+          const row = document.createElement("div");
+          row.style.padding = "4px 0";
+          row.textContent = `${item.title || "Research Snapshot"} · ${item.underlying || "BANKNIFTY"} (${item.timeframe || "5m"})`;
+          listEl.appendChild(row);
+        });
+      } catch {
+        listEl.textContent = "Cloud snapshots unavailable.";
+      }
+    }
+
+    (async function initFirebaseSync() {
+      try {
+        const res = await fetch("/firebase-applet-config.json");
+        if (!res.ok) return;
+        const cfg = await res.json();
+        if (!cfg?.projectId || !cfg?.firestoreDatabaseId) return;
+        const app = initializeApp(cfg);
+        firebaseAuth = getAuth(app);
+        firestoreDb = getFirestore(app, cfg.firestoreDatabaseId);
+        const provider = new GoogleAuthProvider();
+
+        onAuthStateChanged(firebaseAuth, async (user) => {
+          currentUser = user;
+          updateAuthUi(user);
+          if (user) await loadSnapshots();
+        });
+
+        document.getElementById("btn-cloud-signin")?.addEventListener("click", async () => {
+          showCloudError("");
+          try { await signInWithPopup(firebaseAuth, provider); } catch { showCloudError("Sign-in cancelled or failed."); }
+        });
+        document.getElementById("btn-cloud-signout")?.addEventListener("click", async () => {
+          showCloudError("");
+          await signOut(firebaseAuth);
+        });
+        document.getElementById("btn-cloud-save-ws")?.addEventListener("click", async () => {
+          if (!currentUser?.uid || !firestoreDb) return;
+          const prefs = localStorage.getItem("bnf_ui_strict_prefs_v1") || "{}";
+          await setDoc(doc(firestoreDb, "users", currentUser.uid, "workspaces", "default"), {
+            ownerUid: currentUser.uid,
+            preferencesJson: prefs,
+            updatedAt: serverTimestamp(),
+          }, { merge: true });
+        });
+        document.getElementById("btn-cloud-load-ws")?.addEventListener("click", async () => {
+          if (!currentUser?.uid || !firestoreDb) return;
+          const snap = await getDoc(doc(firestoreDb, "users", currentUser.uid, "workspaces", "default"));
+          if (snap.exists() && snap.data()?.preferencesJson) {
+            localStorage.setItem("bnf_ui_strict_prefs_v1", snap.data().preferencesJson);
+            window.location.reload();
+          }
+        });
+        document.getElementById("btn-cloud-save-snap")?.addEventListener("click", async () => {
+          if (!currentUser?.uid || !firestoreDb) return;
+          await addDoc(collection(firestoreDb, "users", currentUser.uid, "snapshots"), {
+            ownerUid: currentUser.uid,
+            title: "BNF-AI Terminal Snapshot",
+            underlying: "BANKNIFTY",
+            timeframe: "5m",
+            createdAt: serverTimestamp(),
+          });
+          await loadSnapshots();
+        });
+      } catch {}
+    })();
+  </script>
+</body>
+</html>

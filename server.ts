@@ -1969,7 +1969,25 @@ function resolveBindHost(): string {
   return "0.0.0.0";
 }
 
-const PORT = Number(process.env.PORT === "8080" ? 3000 : (process.env.BNF_PORT || process.env.PORT || 3000));
+function parseValidPort(raw: string | undefined): number | null {
+  const trimmed = String(raw || "").trim();
+  if (!/^\d{1,5}$/.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) return null;
+  return parsed;
+}
+
+function resolveListenPort(): number {
+  const bnfPort = parseValidPort(process.env.BNF_PORT);
+  if (bnfPort !== null) return bnfPort;
+  const envPortRaw = String(process.env.PORT || "").trim();
+  if (envPortRaw === "8080") return 3000;
+  const envPort = parseValidPort(envPortRaw);
+  if (envPort !== null) return envPort;
+  return 3000;
+}
+
+const PORT = resolveListenPort();
 const HOST = resolveBindHost();
 const server = app.listen(PORT, HOST, () => {
   const nowIso = new Date().toISOString();

@@ -509,19 +509,25 @@ test("Task 3.2, 5.4 & Phase 13: Engine invocation provenance persists in SQLite,
     for (const k of added) delete store.mtfHistory[k];
   }
 
-  // Dashboard HTML parity check for Phase 13 controls
+  // Dashboard parity check for redesigned 7-workspace / 52-page institutional terminal controls
   const fs = await import("node:fs");
   const path = await import("node:path");
-  const html = fs.readFileSync(path.join(process.cwd(), "src", "dashboard.html"), "utf-8");
+  const uiBundle = [
+    fs.readFileSync(path.join(process.cwd(), "src", "dashboard.html"), "utf-8"),
+    fs.readFileSync(path.join(process.cwd(), "public", "ui", "core.js"), "utf-8"),
+    fs.readFileSync(path.join(process.cwd(), "public", "ui", "ws_command.js"), "utf-8"),
+    fs.readFileSync(path.join(process.cwd(), "public", "ui", "app.js"), "utf-8"),
+  ].join("\n");
   for (const marker of [
     "ws_lifecycle_state",
-    "btn-n500-eval-batch",
-    "health-entitlements-list",
-    "health-ledgers-list",
-    "/universe/nifty500/evaluate-batch",
-    "/db/ledgers",
+    "ov-main-chart",
+    "Four Research Families",
+    "Scenario Competition",
+    "Engine Execution",
+    "/system/services",
+    "/ticks/telemetry",
   ]) {
-    assert.ok(html.includes(marker), `Dashboard HTML must wire ${marker}`);
+    assert.ok(uiBundle.includes(marker), `Dashboard UI must wire ${marker}`);
   }
 });
 

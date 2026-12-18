@@ -1626,7 +1626,7 @@ test("Layer 14: Asset-aligned chart overlays, 300+ tested & confirmed scenarios 
   }
 });
 
-test("Layer 15: Scenario-to-Decision wiring, PDH/PDL & Traceable Chart Overlays, CPU Telemetry, and 15-Page Institutional Dashboard", () => {
+test("Layer 15: Scenario-to-Decision wiring, PDH/PDL & Traceable Chart Overlays, CPU Telemetry, and 7-Workspace / 52-Page Institutional Dashboard", async () => {
   const prevLiveSeries = [...store.liveSeries];
   const prevRawEvents = [...store.rawEvents];
   const prevBnfSpot = store.mtfHistory["BANKNIFTY-SPOT"]
@@ -1719,27 +1719,41 @@ test("Layer 15: Scenario-to-Decision wiring, PDH/PDL & Traceable Chart Overlays,
     assert.ok(typeof sysRes.cpu_metrics.load_avg_1m === "number");
     assert.ok(typeof sysRes.cpu_metrics.cpu_cores === "number" && sysRes.cpu_metrics.cpu_cores >= 1);
 
-    // 5. Institutional 15-page dashboard HTML checks (theme, 15 routes, panel layout prefs, zero order execution)
+    // 5. Institutional 7-workspace / 52-page dashboard checks (tokens, workspaces, 52 routes, preferences, zero order execution)
     const dashHtml = fs.readFileSync(path.join(process.cwd(), "src", "dashboard.html"), "utf8");
-    const requiredColors = ["#0B1018", "#151E2B", "#E8EDF5", "#18C58B", "#F05261", "#E8B84A", "#42A5F5"];
+    const uiCss = fs.readFileSync(path.join(process.cwd(), "public", "ui", "terminal.css"), "utf8");
+    const uiCore = fs.readFileSync(path.join(process.cwd(), "public", "ui", "core.js"), "utf8");
+    const uiCmd = fs.readFileSync(path.join(process.cwd(), "public", "ui", "ws_command.js"), "utf8");
+    const uiAll = dashHtml + "\n" + uiCss + "\n" + uiCore + "\n" + uiCmd;
+
+    const requiredColors = ["#0B1018", "#151E2B", "#1A2433", "#233044", "#E8EDF5", "#A6B4C8", "#42A5F5", "#18C58B", "#F05261", "#E8B84A"];
     for (const hex of requiredColors) {
-      assert.ok(dashHtml.includes(hex), `Dashboard must use exact palette color ${hex}`);
+      assert.ok(uiCss.includes(hex), `Dashboard CSS must use exact token color ${hex}`);
     }
-    const requiredTabs = [
-      "system-overview",
-      "overview", "monitor", "structure", "liquidity", "futures",
-      "options", "greeks", "orderflow", "auction", "scenarios",
-      "evidence", "replay", "paper", "health", "settings",
+    const requiredWorkspaces = [
+      "command-center",
+      "market-intelligence",
+      "research-intelligence",
+      "research-validation",
+      "market-universe",
+      "automation-supervision",
+      "platform-control",
     ];
-    for (const tab of requiredTabs) {
-      assert.ok(dashHtml.includes(`data-tab="${tab}"`), `Dashboard navigation missing page tab: ${tab}`);
+    for (const ws of requiredWorkspaces) {
+      assert.ok(dashHtml.includes(`id="ws-${ws}"`), `Dashboard missing workspace container: ws-${ws}`);
+      assert.ok(dashHtml.includes(`data-workspace="${ws}"`), `Dashboard navigation missing workspace trigger: ${ws}`);
     }
-    assert.ok(dashHtml.includes("taxonomy-modal"), "Dashboard must expose Evidence Taxonomy modal definitions");
-    assert.ok(dashHtml.includes('data-open-tab="scenarios"') && dashHtml.includes("card-link"), "System Overview cards must drill down to dedicated pages");
-    assert.ok(dashHtml.includes("btn-reconnect-feed"), "Live feed banner must include reconnect trigger");
-    assert.ok(dashHtml.includes("bnf_ui_prefs_v1") && dashHtml.includes("pref-panel-toggle"), "Dashboard must include panel visibility/layout prefs");
+    const { WORKSPACES } = await import("../public/ui/nav_registry.js");
+    const allPages = WORKSPACES.flatMap((w: { pages: Array<{ id: string }> }) => w.pages.map((p) => p.id));
+    assert.equal(allPages.length, 52, "BNF-AI terminal must define exact 52 pages across 7 workspaces");
+    for (const page of allPages) {
+      assert.ok(dashHtml.includes(`id="page-${page}"`), `Dashboard missing dedicated page container: page-${page}`);
+      assert.ok(dashHtml.includes(`data-nav-page="${page}"`), `Dashboard navigation missing page link: ${page}`);
+    }
+    assert.ok(uiCore.includes("bnf_ui_strict_prefs_v1"), "Dashboard must persist sidebar/page preferences");
+    assert.ok(uiAll.includes("NO SAMPLE") && uiAll.includes("INSUFFICIENT DATA"), "Dashboard must enforce NO SAMPLE and INSUFFICIENT DATA guards");
     assert.ok(dashHtml.includes("READ-ONLY"), "Dashboard must visibly enforce READ-ONLY label");
-    assert.ok(!/placeOrder|\/orders\b|modifyOrder|cancelOrder/i.test(dashHtml), "Dashboard must contain zero broker order-execution references");
+    assert.ok(!/placeOrder|\/orders\b|modifyOrder|cancelOrder/i.test(uiAll), "Dashboard must contain zero broker order-execution references");
 
     // 6. Mixed IST (+05:30) and UTC (Z) ascending timestamps must not trigger false-positive OUT_OF_ORDER
     const mixedTzQuality = evaluateQualityGate({
