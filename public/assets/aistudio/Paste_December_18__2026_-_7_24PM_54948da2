@@ -1,0 +1,1106 @@
+नई `BNF-AI-main (1)(5).zip` में एक महत्वपूर्ण अंतर मिला है: project में पहले से Windows one-click startup script, operations manager, configuration templates, psychology engines और Supervisor मौजूद हैं। इसलिए इसे शुरू से दोबारा बनाने की जरूरत नहीं है।
+
+लेकिन **one-click startup मौजूद होना और one-click पर सभी services का सही तरह configure होकर चलना अलग बातें हैं।**
+
+मैं implementation को पाँच हिस्सों में बाँट रहा हूँ:
+
+1. हर file और module की defect audit।
+2. Environment variables को न्यूनतम करके automatic configuration।
+3. Angel One, Telegram और optional LLM का unified setup।
+4. Single-click startup, data/calendar automation और recovery।
+5. End-to-end testing—market data से लेकर final research decision और outcome तक।
+
+एक तथ्य अभी स्पष्ट है: ZIP में `config/mcx_holidays_2026.json` है, लेकिन `2027` calendar file नहीं है। 2026 calendar खुद अपनी note में official MCX circulars से verification माँगता है। इसलिए उसे verified official calendar मानकर चलना सुरक्षित नहीं है।
+
+# **1. नई ZIP की वास्तविक स्थिति**
+
+Archive inventory completed
+
+`BNF-AI-main (1)(5).zip` में ये components हैं:
+
+| Component                             | Files |
+| ------------------------------------- | ----- |
+| TypeScript source                     | 60    |
+| Documentation                         | 29    |
+| JSON/configuration                    | 20    |
+| Tests                                 | 28+   |
+| Database backups                      | 4     |
+| PDFs                                  | 3     |
+| अन्य scripts, assets और configuration | शेष   |
+
+मैंने archive inventory, `.env.example`, `.gitignore`, `package.json`, Windows startup scripts, `scripts/bnf-ops.mjs`, `research.json`, MCX calendar, external-feed implementation, Supervisor और project की दूसरी-level audit report पढ़ी है।
+
+**एक सीमा साफ रखता हूँ:** यह complete archive inventory और महत्वपूर्ण source paths का audit है; अभी 60 TypeScript files की हर line, 28+ tests का हर assertion और सभी SQLite records का exhaustive manual review पूरा नहीं हुआ है। इसलिए मैं अभी इसे पूर्ण line-by-line certification नहीं कहूँगा। नीचे code/documentation में दर्ज defects और इस ZIP से प्रत्यक्ष रूप से दिखने वाली configuration समस्याएँ अलग-अलग बताऊँगा।
+
+## **1.1 सबसे बड़ी मौजूदा समस्याएँ**
+
+| Priority | समस्या                                                          | File                                        |
+| -------- | --------------------------------------------------------------- | ------------------------------------------- |
+| P0       | `.env` Git ignore नहीं है                                       | `.gitignore`                                |
+| P0       | Dashboard Origin/auth protection कमजोर होने की finding          | `server.ts`                                 |
+| P1       | Database errors silently swallow हो सकते हैं                    | `src/db.ts`                                 |
+| P1       | Angel One REST/Backfill errors silently swallow होने की finding | `src/smartapi.ts`                           |
+| P1       | गलत या incomplete OHLC validation                               | `src/smartapi.ts`                           |
+| P1       | Failed Telegram messages retry न होने की finding                | `src/smartapi.ts`, `src/db.ts`              |
+| P1       | Futures/options contract selection की unresolved defects        | `src/store.ts`                              |
+| P1       | Tick size हर instrument पर सही लागू नहीं                        | `src/store.ts`, `src/mcx_commodities.ts`    |
+| P1       | MCX tick-size conversion की defect                              | `src/mcx_commodities.ts`                    |
+| P1       | Missing evidence contract पर permissive fallback                | `src/evidence_modules.ts`                   |
+| P1       | MCX strategy suite में asset-class mapping की defect            | `src/store.ts`                              |
+| P1       | Paper simulation में zero-trade sample handling                 | `src/paper_sim.ts`, `src/replay_harness.ts` |
+| P2       | Historical replay window सीमित                                  | `src/store.ts`, `scripts/bnf-ops.mjs`       |
+| P2       | Dashboard कुछ zero-sample results को `0` दिखाता है              | `src/dashboard.html`                        |
+| P2       | Windows/Termux वास्तविक runtime acceptance अभी verified नहीं    | `deployment/*`                              |
+
+यह list `docs/SECOND_LEVEL_AUDIT.md` में दर्ज findings पर आधारित है। उस report में इन defects को confirmed कहा गया है, लेकिन इस ZIP पर प्रत्येक correction को स्वतंत्र रूप से reproduce करके pass/fail प्रमाणित नहीं किया है। `docs/FINAL_TECHNICAL_ACCEPTANCE_REPORT.md` में भी 135/135 tests passing का पुराना दावा है, साथ ही Windows और Termux runtime को `UNVERIFIED` बताया गया है।
+
+# **2. File-wise defect audit और correction plan**
+
+नीचे प्रत्येक file की responsibility, दर्ज problem और AI को क्या implement करना है, यह दिया है।
+
+## **2.1 Core data और database**
+
+| File path                | समस्या / audit target                                 | Required correction                                                                |
+| ------------------------ | ----------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `src/data_contract.ts`   | सभी source और quality states की consistency जाँचनी है | Common versioned data contracts; unknown/proxy distinction                         |
+| `src/db.ts`              | Silent SQLite exceptions की documented finding        | Write-error counter, last error, transaction result, rollback and health reporting |
+| `src/engines_core.ts`    | Core formulas और ATR consumers की dependency          | Formula tests, true-range consistency, no-lookahead                                |
+| `src/reconciliation.ts`  | REST/WS और Spot/Futures alignment                     | Timestamp skew, missing source, stale state और provenance                          |
+| `src/logger.ts`          | Structured logs और secret redaction                   | Credential redaction, rotation, incident correlation                               |
+| `src/universe_master.ts` | Universe and instrument provenance                    | Official/proxy classification, active contract validation                          |
+| `src/types.ts`           | Cross-module contract consistency                     | Nullable fields, explicit statuses, schema versions                                |
+
+**Database correction का नियम:** किसी write failure पर caller को fake success नहीं लौटाना है। हर write का वास्तविक status और error trace होना चाहिए।
+
+## **2.2 Market data और broker**
+
+| File path                                  | दर्ज समस्या / audit target                           | Required correction                                               |
+| ------------------------------------------ | ---------------------------------------------------- | ----------------------------------------------------------------- |
+| `src/smartapi.ts`                          | REST errors, backfill errors, Telegram retry         | Structured errors, timeout, retry queue, session lifecycle        |
+| `src/store.ts`                             | Contract resolution, signal compilation, MCX mapping | Exact instrument identity, asset-class isolation, candidate audit |
+| `src/mcx_commodities.ts`                   | Tick-size normalization, expiry resolution           | Contract metadata validation, expiry and tick-size tests          |
+| `src/external_feeds.ts`                    | Gift Nifty/macro feed external files पर निर्भर       | Provider adapters, scheduled refresh, freshness and provenance    |
+| `config/research.json`                     | Starter defaults और `USER_SUPPLIED` mapping          | Configuration schema, defaults, validation, approval status       |
+| `config/smartapi_instruments.example.json` | Example mapping                                      | Runtime broker-master mapping with validation                     |
+| `config/smartapi_tokens.example.json`      | Empty example                                        | Subscription manager से generated token list                      |
+
+## **2.3 Decision, psychology और research**
+
+| File path                      | Required audit / correction                                                              |
+| ------------------------------ | ---------------------------------------------------------------------------------------- |
+| `src/evidence_modules.ts`      | Missing data contract पर permissive fallback हटाना; asset-specific `NOT_SUPPORTED` rules |
+| `src/evidence_policy.ts`       | Evidence independence, correlation, unknown और unsupported states                        |
+| `src/psychology_engines.ts`    | Candle, chart, big-player और trap outputs का source and lifecycle                        |
+| `src/psychology_governance.ts` | Psychology evidence freshness, validation और independence                                |
+| `src/regime_engine.ts`         | Regime transitions और HTF/LTF consistency                                                |
+| `src/scenario_engine.ts`       | Scenario prerequisites, expiry, conflicts और candidate eligibility                       |
+| `src/scenario_evaluators.ts`   | Scenario-specific evidence and outcome rules                                             |
+| `src/decision_engine.ts`       | BUY/SELL/NO-TRADE/UNKNOWN trace                                                          |
+| `src/decision_governance.ts`   | Mandatory gates, evidence independence, abstention                                       |
+| `src/candidate_selection.ts`   | Cross-instrument candidate comparison, duplicates और correlated exposure                 |
+| `src/trade_plan.ts`            | Entry/SL/target mathematics और tick-size correctness                                     |
+| `src/threshold_profiles.ts`    | Calibration and threshold promotion rules                                                |
+
+इन modules में एक खास acceptance condition होनी चाहिए:
+
+**Psychology या scenario engine किसी signal को सीधे publish नहीं करेगा। हर candidate को data-quality, evidence, scenario, decision और mathematical gates pass करने होंगे।**
+
+## **2.4 Simulation और validation**
+
+| File path                               | Audit / correction                                                |
+| --------------------------------------- | ----------------------------------------------------------------- |
+| `src/paper_sim.ts`                      | True Range ATR, causal costs, outcomes, zero-sample reporting     |
+| `src/replay_harness.ts`                 | Chronological replay, split leakage और replay-window completeness |
+| `tests/no_lookahead.test.ts`            | Future-data leakage adversarial tests                             |
+| `tests/paper_sim_integrity.test.ts`     | SL/target collision, costs और fill assumptions                    |
+| `tests/psychology_intelligence.test.ts` | चारों psychology engines के tests                                 |
+| `tests/scenario_coverage.test.ts`       | सभी scenario prerequisites                                        |
+| `tests/audit_regressions.test.ts`       | पहले से fixed defects वापस न आएँ                                  |
+
+## **2.5 Server, Dashboard और startup**
+
+| File path                        | Problem / change                                                      |
+| -------------------------------- | --------------------------------------------------------------------- |
+| `server.ts`                      | Origin/auth, body-size limit, route security, automatic configuration |
+| `src/dashboard.html`             | Setup wizard, service health, delivery failures, NO_SAMPLE display    |
+| `src/supervisor.ts`              | वास्तविक LLM adapter, response validation और fallback                 |
+| `scripts/bnf-ops.mjs`            | Automatic setup, dependency checks, service lifecycle, recovery       |
+| `START-BNF-AI.bat`               | One-click entry point                                                 |
+| `deployment/windows/install.ps1` | Node/npm check और installation                                        |
+| `deployment/windows/run.ps1`     | Environment preparation और process startup                            |
+| `README.md`                      | Actual startup and configuration instructions                         |
+| `.env.example`                   | केवल compatibility fallback; सामान्य user setup के लिए नहीं           |
+| `.gitignore`                     | `.env`, secrets और generated credentials को ignore करना               |
+
+# **3. Environment variables पूरी तरह कम कैसे होंगे?**
+
+तुम्हारा desired setup यह है:
+
+**User को केवल तीन sections भरने होंगे**
+
+**Angel One**
+
+Required
+
+- API Key
+- Client ID
+- PIN/MPIN
+- TOTP setup secret
+
+**Telegram**
+
+Required for alerts
+
+- Bot Token
+- Chat ID
+
+**AI Provider**
+
+Optional
+
+- Provider selection
+- API key, if hosted provider
+- Ollama के लिए API key जरूरी नहीं
+
+बाकी सभी settings software स्वयं बनाएगा।
+
+## **3.1 Environment variable की जगह Setup Wizard**
+
+नई file:
+
+`src/setup_wizard.ts`
+
+नई Dashboard page:
+
+`src/dashboard.html` — Setup & Integrations section
+
+Setup Wizard का flow:
+
+\#chatgpt-mermaid-\_r_3gi\_{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:16px;fill:rgb(13, 13, 13);}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#chatgpt-mermaid-\_r_3gi\_ .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#chatgpt-mermaid-\_r_3gi\_ .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#chatgpt-mermaid-\_r_3gi\_ .error-icon{fill:rgb(243, 243, 243);}#chatgpt-mermaid-\_r_3gi\_ .error-text{fill:rgb(13, 13, 13);stroke:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_3gi\_ .edge-thickness-normal{stroke-width:1px;}#chatgpt-mermaid-\_r_3gi\_ .edge-thickness-thick{stroke-width:3.5px;}#chatgpt-mermaid-\_r_3gi\_ .edge-pattern-solid{stroke-dasharray:0;}#chatgpt-mermaid-\_r_3gi\_ .edge-thickness-invisible{stroke-width:0;fill:none;}#chatgpt-mermaid-\_r_3gi\_ .edge-pattern-dashed{stroke-dasharray:3;}#chatgpt-mermaid-\_r_3gi\_ .edge-pattern-dotted{stroke-dasharray:2;}#chatgpt-mermaid-\_r_3gi\_ .marker{fill:rgb(143, 143, 143);stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_3gi\_ .marker.cross{stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_3gi\_ svg{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:16px;}#chatgpt-mermaid-\_r_3gi\_ p{margin:0;}#chatgpt-mermaid-\_r_3gi\_ .label{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_3gi\_ .cluster-label text{fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_3gi\_ .cluster-label span{color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_3gi\_ .cluster-label span p{background-color:transparent;}#chatgpt-mermaid-\_r_3gi\_ .label text,#chatgpt-mermaid-\_r_3gi\_ span{fill:rgb(13, 13, 13);color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_3gi\_ .node rect,#chatgpt-mermaid-\_r_3gi\_ .node circle,#chatgpt-mermaid-\_r_3gi\_ .node ellipse,#chatgpt-mermaid-\_r_3gi\_ .node polygon,#chatgpt-mermaid-\_r_3gi\_ .node path{fill:rgb(222, 234, 251);stroke:rgb(83, 154, 248);stroke-width:1px;}#chatgpt-mermaid-\_r_3gi\_ .rough-node .label text,#chatgpt-mermaid-\_r_3gi\_ .node .label text,#chatgpt-mermaid-\_r_3gi\_ .image-shape .label,#chatgpt-mermaid-\_r_3gi\_ .icon-shape .label{text-anchor:middle;}#chatgpt-mermaid-\_r_3gi\_ .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#chatgpt-mermaid-\_r_3gi\_ .rough-node .label,#chatgpt-mermaid-\_r_3gi\_ .node .label,#chatgpt-mermaid-\_r_3gi\_ .image-shape .label,#chatgpt-mermaid-\_r_3gi\_ .icon-shape .label{text-align:center;}#chatgpt-mermaid-\_r_3gi\_ .node.clickable{cursor:pointer;}#chatgpt-mermaid-\_r_3gi\_ .root .anchor path{fill:rgb(143, 143, 143)!important;stroke-width:0;stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_3gi\_ .arrowheadPath{fill:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_3gi\_ .edgePath .path{stroke:rgb(143, 143, 143);stroke-width:1px;}#chatgpt-mermaid-\_r_3gi\_ .flowchart-link{stroke:rgb(143, 143, 143);fill:none;}#chatgpt-mermaid-\_r_3gi\_ .edgeLabel{background-color:rgb(252, 252, 252);text-align:center;}#chatgpt-mermaid-\_r_3gi\_ .edgeLabel p{background-color:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_3gi\_ .edgeLabel rect{opacity:0.5;background-color:rgb(252, 252, 252);fill:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_3gi\_ .labelBkg{background-color:rgba(252, 252, 252, 0.5);}#chatgpt-mermaid-\_r_3gi\_ .cluster rect{fill:rgb(243, 243, 243);stroke:rgba(0, 0, 0, 0.1);stroke-width:1px;}#chatgpt-mermaid-\_r_3gi\_ .cluster text{fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_3gi\_ .cluster span{color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_3gi\_ div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:12px;background:rgb(243, 243, 243);border:1px solid rgba(0, 0, 0, 0.1);border-radius:2px;pointer-events:none;z-index:100;}#chatgpt-mermaid-\_r_3gi\_ .flowchartTitleText{text-anchor:middle;font-size:18px;fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_3gi\_ rect.text{fill:none;stroke-width:0;}#chatgpt-mermaid-\_r_3gi\_ .icon-shape,#chatgpt-mermaid-\_r_3gi\_ .image-shape{background-color:rgb(252, 252, 252);text-align:center;}#chatgpt-mermaid-\_r_3gi\_ .icon-shape p,#chatgpt-mermaid-\_r_3gi\_ .image-shape p{background-color:rgb(252, 252, 252);padding:2px;}#chatgpt-mermaid-\_r_3gi\_ .icon-shape .label rect,#chatgpt-mermaid-\_r_3gi\_ .image-shape .label rect{opacity:0.5;background-color:rgb(252, 252, 252);fill:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_3gi\_ .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#chatgpt-mermaid-\_r_3gi\_ .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#chatgpt-mermaid-\_r_3gi\_ .node .neo-node{stroke:rgb(83, 154, 248);}#chatgpt-mermaid-\_r_3gi\_ [data-look="neo"].node rect,#chatgpt-mermaid-\_r_3gi\_ [data-look="neo"].cluster rect,#chatgpt-mermaid-\_r_3gi\_ [data-look="neo"].node polygon{stroke:url(#chatgpt-mermaid-\_r_3gi\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_3gi\_ [data-look="neo"].swimlane.cluster rect{filter:none;}#chatgpt-mermaid-\_r_3gi\_ [data-look="neo"].node path{stroke:url(#chatgpt-mermaid-\_r_3gi\_-gradient);stroke-width:1px;}#chatgpt-mermaid-\_r_3gi\_ [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_3gi\_ [data-look="neo"].node .neo-line path{stroke:rgb(83, 154, 248);filter:none;}#chatgpt-mermaid-\_r_3gi\_ [data-look="neo"].node circle{stroke:url(#chatgpt-mermaid-\_r_3gi\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_3gi\_ [data-look="neo"].node circle .state-start{fill:#000000;}#chatgpt-mermaid-\_r_3gi\_ [data-look="neo"].icon-shape .icon{fill:url(#chatgpt-mermaid-\_r_3gi\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_3gi\_ [data-look="neo"].icon-shape .icon-neo path{stroke:url(#chatgpt-mermaid-\_r_3gi\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_3gi\_ .node text{font-size:14px;font-weight:600;letter-spacing:normal;fill:rgb(0, 79, 153);}#chatgpt-mermaid-\_r_3gi\_ .edgeLabels text{font-size:13px;font-weight:600;letter-spacing:-0.08px;fill:rgb(0, 79, 153);}#chatgpt-mermaid-\_r_3gi\_ .node tspan[font-weight="normal"],#chatgpt-mermaid-\_r_3gi\_ .edgeLabels tspan[font-weight="normal"]{font-weight:600;}#chatgpt-mermaid-\_r_3gi\_ .edgeLabel .label rect{opacity:1;rx:13px;ry:13px;fill:rgb(245, 250, 255);stroke:rgb(206, 219, 229);stroke-width:1px;}#chatgpt-mermaid-\_r_3gi\_ .node rect,#chatgpt-mermaid-\_r_3gi\_ .node circle,#chatgpt-mermaid-\_r_3gi\_ .node ellipse,#chatgpt-mermaid-\_r_3gi\_ .node polygon,#chatgpt-mermaid-\_r_3gi\_ .node path{fill:rgb(229, 243, 255);stroke:rgba(0, 0, 0, 0.1);stroke-width:1px;}#chatgpt-mermaid-\_r_3gi\_ .node rect{rx:16px;ry:16px;}#chatgpt-mermaid-\_r_3gi\_ .mermaid-decision .label-container{fill:rgb(245, 250, 255);stroke:rgb(206, 219, 229);stroke-dasharray:2,2;}#chatgpt-mermaid-\_r_3gi\_ .edgePaths .flowchart-link{stroke:rgb(143, 143, 143);stroke-width:1px;stroke-linecap:round;stroke-linejoin:round;}#chatgpt-mermaid-\_r_3gi\_ .marker{fill:rgb(143, 143, 143);stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_3gi\_ :root{--mermaid-font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";}First application launchDetect Windows / Node / DiskCreate default directoriesCreate SQLite and runmigrationsRead existing credentialssecurelyAngel One configured?Show Angel One credentialformTest Angel One connectionTelegram configured?Show Telegram credential formTest TelegramAI enabled?Use deterministic SupervisorSelect Ollama / OpenAI /AnthropicTest provider and modelStore credentials securelyValidate all servicesCreate setup reportStart systemNoYesNoYesNoYes
+
+### **Credentials कहाँ store होंगी?**
+
+मेरी recommendation:
+
+- Windows पर Windows DPAPI के माध्यम से encrypt करके local secrets store।
+- SQLite में encrypted credential references या encrypted values।
+- API key को logs में कभी नहीं लिखना।
+- Dashboard पर secret दिखाने की जगह `Configured / Not Configured` status।
+- Credential update होने पर पुरानी value सुरक्षित रूप से replace करना।
+- `.env` को normal user workflow से हटाना; compatibility के लिए optional रखना।
+
+Windows DPAPI के लिए project में एक isolated `src/secrets_store.ts` बनाना होगा। इसका Windows implementation और fallback behavior अलग-अलग test होने चाहिए। Plain-text SQLite credentials स्वीकार नहीं होंगे।
+
+# **4. LLM integration — ChatGPT, Claude या Ollama**
+
+यहाँ एक महत्वपूर्ण तकनीकी बात है:
+
+**सिर्फ एक API key से सभी providers को पहचानना हमेशा संभव नहीं है।** इसलिए setup wizard में provider selection रखना होगा, लेकिन बाकी configuration automatic होगी।
+
+[File:ChatGPT-Logo.svg - Wikimedia Commons](https://images.openai.com/static-rsc-4/iIwQvt6lHcQFgj7BguLsxseHBBrUFkMcXG5YNkmFFW4lfJVJx4j903Vj6U7eh4G1RxYAM5rcotiwXgmy1bpDjVeUGauxGKEaWacWqJ6UawIltioycNX9Ru1jiDHQJ6b718nA6kh8GV93DvtXMfEhj4O5IYd7IWQ4fxKOZEoQ6CY?purpose=inline)
+
+**OpenAI / ChatGPT API**
+
+Provider selection + API key + automatic model discovery/validation where supported.
+
+Hosted API; internet required.
+
+[Bull Theory (@BullTheoryio) on X](https://images.openai.com/static-rsc-4/oKGxWNBt7fGvBVhXCj1CTv6SLDyoM6iYaL4pEMURc-RYZ4e-YKsqEkVDtejidr9h-1XfEvVRkIK2bJtp5pT399kk-eVfXcnvqvJu18PGx9wqoWX1kONWEnSth9Jthqef7EDVpeLogBpp8Vn0L8dUoZsJ2VecusLkcI8_MHSxEn8?purpose=inline)
+
+**Anthropic / Claude API**
+
+Provider selection + API key + provider-specific request adapter.
+
+Hosted API; internet required.
+
+[Ollama AI Integration in Unreal Engine - Local Chat Tutorial | Community tutorial](https://images.openai.com/static-rsc-4/8qPFd12ip3agsA9qy3mUalT4c9YwH8vAbENt59NQ6lNR0xbegiZ6AyUFe6ylpSQ0QlXd18p4MKo-Mt7_bqtr9Zu7kDxm74ffdIWrX3IloNwWvUJkQc6nXV8rKLBkzyh-kMNnHh1IAqgOKiR27c5_UZ1RDj2ZVjUnO18TeLt8PDM?purpose=inline)
+
+**Ollama**
+
+Local runtime detection + installed model discovery + local inference.
+
+Local model; API key not required by default.
+
+### **Required new files**
+
+| File                           | Responsibility                     |
+| ------------------------------ | ---------------------------------- |
+| `src/llm/provider_registry.ts` | Provider identity and capabilities |
+| `src/llm/openai_adapter.ts`    | OpenAI API                         |
+| `src/llm/anthropic_adapter.ts` | Claude API                         |
+| `src/llm/ollama_adapter.ts`    | Local Ollama API                   |
+| `src/llm/model_discovery.ts`   | Available models and validation    |
+| `src/llm/llm_router.ts`        | Provider selection and routing     |
+| `src/llm/response_schema.ts`   | Structured output validation       |
+| `src/secrets_store.ts`         | Encrypted credentials              |
+| `src/setup_wizard.ts`          | Setup and configuration management |
+
+### **LLM का exact काम**
+
+- Incident summary।
+- Data anomaly diagnosis।
+- Engine health diagnosis।
+- Psychology classification audit।
+- Evidence inconsistency detection।
+- Code correction proposal।
+- Test-case suggestions।
+- Human-readable reports।
+
+LLM को direct market decision, broker order, entry, SL, target या strategy threshold बदलने की अनुमति नहीं होगी।
+
+यदि LLM उपलब्ध नहीं है, तो deterministic Supervisor काम करता रहेगा।
+
+# **5. Database path, config path और folders automatic**
+
+अभी `scripts/bnf-ops.mjs` में कुछ paths पहले से automatic हैं:
+
+```
+ROOT/data
+ROOT/logs
+ROOT/exports
+ROOT/data/backups
+ROOT/data/bnf_research.sqlite
+```
+
+इसका अर्थ है कि database और logs के लिए user से path माँगने की जरूरत नहीं है।
+
+लेकिन application और operations script के बीच एक central path manager होना चाहिए, ताकि अलग-अलग files अपनी अलग default paths न बना दें।
+
+## **नई file:&#x20;**`src/app_paths.ts`
+
+यह सभी paths एक जगह बनाएगी।
+
+```
+interface AppPaths {
+  root: string;
+  config: string;
+  data: string;
+  logs: string;
+  backups: string;
+  exports: string;
+  database: string;
+  credentials: string;
+  cache: string;
+  imports: string;
+  history: string;
+}
+```
+
+Automatic defaults:
+
+```
+BNF-AI-main/
+│
+├── config/
+│   ├── research.json
+│   ├── calendars/
+│   ├── instruments/
+│   └── providers/
+│
+├── data/
+│   ├── bnf_research.sqlite
+│   ├── backups/
+│   ├── history/
+│   ├── imports/
+│   ├── cache/
+│   └── runtime/
+│
+├── logs/
+│   ├── application.log
+│   ├── market_data.log
+│   ├── supervisor.log
+│   └── errors.log
+│
+├── exports/
+│
+├── src/
+│
+├── tests/
+│
+├── START-BNF-AI.bat
+└── package.json
+```
+
+### **Rules**
+
+1. सभी directories first start पर create हों।
+2. Existing database मिले तो उसे overwrite न करें।
+3. SQLite WAL और SHM files को manually delete न करें।
+4. Backup startup से पहले verify हो।
+5. Database migration transactional हो।
+6. Migration fail होने पर original database सुरक्षित रहे।
+7. Disk-space shortage पर writes को silently successful न बताएं।
+8. Directory paths project root से resolve हों, current PowerShell directory से नहीं।
+
+# **6. MCX Calendar 2026 और 2027 — automatic solution**
+
+इस हिस्से में fake dates देना गलत होगा।
+
+## **6.1 2026**
+
+तुम्हारी ZIP में:
+
+`config/mcx_holidays_2026.json`
+
+पहले से मौजूद है। इसमें MCX के morning और evening session के अलग status हैं।
+
+MCX की official Trading Holidays page पर 2026 की entries दिखाई दे रही हैं। इस official page के अनुसार 2026 में 1 January, 26 January, Holi, Good Friday, 2 October और Christmas सहित अलग-अलग session closures हैं।&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://www.mcxindia.com\&sz=32)
+
+mcxindia.com
+
+
+
+लेकिन मौजूदा JSON की note खुद official circular verification की जरूरत बताती है। इसलिए AI को हर entry official source से compare करना होगा, सिर्फ file मौजूद होने के कारण verified नहीं कहना है।
+
+## **6.2 2027**
+
+Official calendar not verified as published
+
+18 December 2026 को MCX की official page पर उपलब्ध holiday table में 2026 entries दिखाई दे रही हैं; वहाँ 2027 का पूरा calendar नहीं मिला।&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://www.mcxindia.com\&sz=32)
+
+mcxindia.com
+
+
+
+इसलिए मैं अनुमान लगाकर 2027 की festival dates को official MCX holidays के रूप में नहीं डालूँगा।
+
+### **Automatic Calendar Manager**
+
+नई file:
+
+`src/calendar/calendar_manager.ts`
+
+नई file:
+
+`src/calendar/mcx_calendar_provider.ts`
+
+काम:
+
+1. Official MCX holiday page/circulars check करना।
+2. उपलब्ध official calendar download करना।
+3. Calendar year और exchange verify करना।
+4. Morning और evening session अलग parse करना।
+5. Source URL, retrieval timestamp और document identity save करना।
+6. Duplicate dates हटाना।
+7. Invalid dates reject करना।
+8. Existing calendar का versioned backup बनाना।
+9. New calendar को schema validation के बाद activate करना।
+10. Source unavailable या 2027 unpublished होने पर `NOT_PUBLISHED`/`UNKNOWN` status रखना।
+11. Calendar update के बाद session engine को notify करना।
+
+**Fallback:** सामान्य weekdays/weekends का calendar इस्तेमाल किया जा सकता है, लेकिन unpublished exchange holiday list को अनुमान से भरना नहीं है। जिस दिन exchange holiday status uncertain हो, commodity session को confirmed open नहीं मानना चाहिए।
+
+Official source: [MCX Trading Holidays](https://www.mcxindia.com/market-operations/trading-surveillance/trading-holidays?utm_source=chatgpt.com).
+
+# **7. GIFT NIFTY automatic feed — वास्तविक स्थिति**
+
+तुम्हारी `src/external_feeds.ts` में GIFT NIFTY feed को file input से पढ़ने का रास्ता है:
+
+`BNF_GIFT_NIFTY_FILE`
+
+इसका अर्थ है कि वर्तमान implementation स्वतः Angel One SmartAPI से GIFT NIFTY नहीं ला रहा।
+
+यहाँ दो अलग काम हैं:
+
+1. Data provider से GIFT NIFTY प्राप्त करना।
+2. उसे BNF-AI के validated feed format में convert करना।
+
+एक documented provider option Upstox है: उसकी global instrument list में GIFT NIFTY और global indicators उपलब्ध हैं। लेकिन उसके API access के लिए अलग provider authorization चाहिए; तुम्हारे Angel One credentials अपने आप उस authorization का विकल्प नहीं बनते।&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://upstox.com\&sz=32)
+
+Upstox Developer API+2
+
+
+
+### **Required architecture**
+
+नई files:
+
+```
+src/external/
+    gift_nifty_provider.ts
+    macro_provider.ts
+    provider_health.ts
+    provider_registry.ts
+```
+
+Feed flow:
+
+\#chatgpt-mermaid-\_r_3on\_{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:16px;fill:rgb(13, 13, 13);}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#chatgpt-mermaid-\_r_3on\_ .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#chatgpt-mermaid-\_r_3on\_ .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#chatgpt-mermaid-\_r_3on\_ .error-icon{fill:rgb(243, 243, 243);}#chatgpt-mermaid-\_r_3on\_ .error-text{fill:rgb(13, 13, 13);stroke:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_3on\_ .edge-thickness-normal{stroke-width:1px;}#chatgpt-mermaid-\_r_3on\_ .edge-thickness-thick{stroke-width:3.5px;}#chatgpt-mermaid-\_r_3on\_ .edge-pattern-solid{stroke-dasharray:0;}#chatgpt-mermaid-\_r_3on\_ .edge-thickness-invisible{stroke-width:0;fill:none;}#chatgpt-mermaid-\_r_3on\_ .edge-pattern-dashed{stroke-dasharray:3;}#chatgpt-mermaid-\_r_3on\_ .edge-pattern-dotted{stroke-dasharray:2;}#chatgpt-mermaid-\_r_3on\_ .marker{fill:rgb(143, 143, 143);stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_3on\_ .marker.cross{stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_3on\_ svg{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:16px;}#chatgpt-mermaid-\_r_3on\_ p{margin:0;}#chatgpt-mermaid-\_r_3on\_ .label{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_3on\_ .cluster-label text{fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_3on\_ .cluster-label span{color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_3on\_ .cluster-label span p{background-color:transparent;}#chatgpt-mermaid-\_r_3on\_ .label text,#chatgpt-mermaid-\_r_3on\_ span{fill:rgb(13, 13, 13);color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_3on\_ .node rect,#chatgpt-mermaid-\_r_3on\_ .node circle,#chatgpt-mermaid-\_r_3on\_ .node ellipse,#chatgpt-mermaid-\_r_3on\_ .node polygon,#chatgpt-mermaid-\_r_3on\_ .node path{fill:rgb(222, 234, 251);stroke:rgb(83, 154, 248);stroke-width:1px;}#chatgpt-mermaid-\_r_3on\_ .rough-node .label text,#chatgpt-mermaid-\_r_3on\_ .node .label text,#chatgpt-mermaid-\_r_3on\_ .image-shape .label,#chatgpt-mermaid-\_r_3on\_ .icon-shape .label{text-anchor:middle;}#chatgpt-mermaid-\_r_3on\_ .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#chatgpt-mermaid-\_r_3on\_ .rough-node .label,#chatgpt-mermaid-\_r_3on\_ .node .label,#chatgpt-mermaid-\_r_3on\_ .image-shape .label,#chatgpt-mermaid-\_r_3on\_ .icon-shape .label{text-align:center;}#chatgpt-mermaid-\_r_3on\_ .node.clickable{cursor:pointer;}#chatgpt-mermaid-\_r_3on\_ .root .anchor path{fill:rgb(143, 143, 143)!important;stroke-width:0;stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_3on\_ .arrowheadPath{fill:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_3on\_ .edgePath .path{stroke:rgb(143, 143, 143);stroke-width:1px;}#chatgpt-mermaid-\_r_3on\_ .flowchart-link{stroke:rgb(143, 143, 143);fill:none;}#chatgpt-mermaid-\_r_3on\_ .edgeLabel{background-color:rgb(252, 252, 252);text-align:center;}#chatgpt-mermaid-\_r_3on\_ .edgeLabel p{background-color:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_3on\_ .edgeLabel rect{opacity:0.5;background-color:rgb(252, 252, 252);fill:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_3on\_ .labelBkg{background-color:rgba(252, 252, 252, 0.5);}#chatgpt-mermaid-\_r_3on\_ .cluster rect{fill:rgb(243, 243, 243);stroke:rgba(0, 0, 0, 0.1);stroke-width:1px;}#chatgpt-mermaid-\_r_3on\_ .cluster text{fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_3on\_ .cluster span{color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_3on\_ div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:12px;background:rgb(243, 243, 243);border:1px solid rgba(0, 0, 0, 0.1);border-radius:2px;pointer-events:none;z-index:100;}#chatgpt-mermaid-\_r_3on\_ .flowchartTitleText{text-anchor:middle;font-size:18px;fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_3on\_ rect.text{fill:none;stroke-width:0;}#chatgpt-mermaid-\_r_3on\_ .icon-shape,#chatgpt-mermaid-\_r_3on\_ .image-shape{background-color:rgb(252, 252, 252);text-align:center;}#chatgpt-mermaid-\_r_3on\_ .icon-shape p,#chatgpt-mermaid-\_r_3on\_ .image-shape p{background-color:rgb(252, 252, 252);padding:2px;}#chatgpt-mermaid-\_r_3on\_ .icon-shape .label rect,#chatgpt-mermaid-\_r_3on\_ .image-shape .label rect{opacity:0.5;background-color:rgb(252, 252, 252);fill:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_3on\_ .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#chatgpt-mermaid-\_r_3on\_ .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#chatgpt-mermaid-\_r_3on\_ .node .neo-node{stroke:rgb(83, 154, 248);}#chatgpt-mermaid-\_r_3on\_ [data-look="neo"].node rect,#chatgpt-mermaid-\_r_3on\_ [data-look="neo"].cluster rect,#chatgpt-mermaid-\_r_3on\_ [data-look="neo"].node polygon{stroke:url(#chatgpt-mermaid-\_r_3on\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_3on\_ [data-look="neo"].swimlane.cluster rect{filter:none;}#chatgpt-mermaid-\_r_3on\_ [data-look="neo"].node path{stroke:url(#chatgpt-mermaid-\_r_3on\_-gradient);stroke-width:1px;}#chatgpt-mermaid-\_r_3on\_ [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_3on\_ [data-look="neo"].node .neo-line path{stroke:rgb(83, 154, 248);filter:none;}#chatgpt-mermaid-\_r_3on\_ [data-look="neo"].node circle{stroke:url(#chatgpt-mermaid-\_r_3on\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_3on\_ [data-look="neo"].node circle .state-start{fill:#000000;}#chatgpt-mermaid-\_r_3on\_ [data-look="neo"].icon-shape .icon{fill:url(#chatgpt-mermaid-\_r_3on\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_3on\_ [data-look="neo"].icon-shape .icon-neo path{stroke:url(#chatgpt-mermaid-\_r_3on\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_3on\_ .node text{font-size:14px;font-weight:600;letter-spacing:normal;fill:rgb(0, 79, 153);}#chatgpt-mermaid-\_r_3on\_ .edgeLabels text{font-size:13px;font-weight:600;letter-spacing:-0.08px;fill:rgb(0, 79, 153);}#chatgpt-mermaid-\_r_3on\_ .node tspan[font-weight="normal"],#chatgpt-mermaid-\_r_3on\_ .edgeLabels tspan[font-weight="normal"]{font-weight:600;}#chatgpt-mermaid-\_r_3on\_ .edgeLabel .label rect{opacity:1;rx:13px;ry:13px;fill:rgb(245, 250, 255);stroke:rgb(206, 219, 229);stroke-width:1px;}#chatgpt-mermaid-\_r_3on\_ .node rect,#chatgpt-mermaid-\_r_3on\_ .node circle,#chatgpt-mermaid-\_r_3on\_ .node ellipse,#chatgpt-mermaid-\_r_3on\_ .node polygon,#chatgpt-mermaid-\_r_3on\_ .node path{fill:rgb(229, 243, 255);stroke:rgba(0, 0, 0, 0.1);stroke-width:1px;}#chatgpt-mermaid-\_r_3on\_ .node rect{rx:16px;ry:16px;}#chatgpt-mermaid-\_r_3on\_ .mermaid-decision .label-container{fill:rgb(245, 250, 255);stroke:rgb(206, 219, 229);stroke-dasharray:2,2;}#chatgpt-mermaid-\_r_3on\_ .edgePaths .flowchart-link{stroke:rgb(143, 143, 143);stroke-width:1px;stroke-linecap:round;stroke-linejoin:round;}#chatgpt-mermaid-\_r_3on\_ .marker{fill:rgb(143, 143, 143);stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_3on\_ :root{--mermaid-font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";}Scheduled feed refreshProvider discovery /configured sourceFetch GIFT NIFTY quoteValidate symbol and markettimestampValid and fresh?UNKNOWN / STALENormalize observationPersist source and timestampE17 Intermarket ContextE20 Evidence GovernanceNoYes
+
+### **मेरा प्रस्ताव**
+
+- पहले Angel One के available instruments/quotes से GIFT NIFTY availability check हो।
+- यदि broker feed में GIFT NIFTY supported नहीं है, तो उसे supported दिखाना मना होगा।
+- दूसरा provider तभी use होगा जब उसकी authorization/configuration उपलब्ध हो।
+- Provider fail होने पर feed `UNKNOWN` रहेगी।
+- Dashboard में source, last update, latency और stale status दिखे।
+
+**तुम्हारी शर्त कि केवल Angel One और Telegram credentials देने हैं, उसके साथ GIFT NIFTY की guaranteed live availability संभव नहीं है जब तक Angel One उस instrument का supported feed नहीं देता।** अतिरिक्त paid feed को छिपाकर या fake source से यह समस्या हल नहीं की जा सकती।
+
+# **8. Single-click startup: सभी services कैसे चलेंगी?**
+
+तुम्हारी ZIP में पहले से:
+
+`START-BNF-AI.bat`
+
+मौजूद है। इसे हटाना नहीं है। इसे central orchestrator बनाना है।
+
+नया startup architecture:
+
+\#chatgpt-mermaid-\_r_3ou\_{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:16px;fill:rgb(13, 13, 13);}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#chatgpt-mermaid-\_r_3ou\_ .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#chatgpt-mermaid-\_r_3ou\_ .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#chatgpt-mermaid-\_r_3ou\_ .error-icon{fill:rgb(243, 243, 243);}#chatgpt-mermaid-\_r_3ou\_ .error-text{fill:rgb(13, 13, 13);stroke:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_3ou\_ .edge-thickness-normal{stroke-width:1px;}#chatgpt-mermaid-\_r_3ou\_ .edge-thickness-thick{stroke-width:3.5px;}#chatgpt-mermaid-\_r_3ou\_ .edge-pattern-solid{stroke-dasharray:0;}#chatgpt-mermaid-\_r_3ou\_ .edge-thickness-invisible{stroke-width:0;fill:none;}#chatgpt-mermaid-\_r_3ou\_ .edge-pattern-dashed{stroke-dasharray:3;}#chatgpt-mermaid-\_r_3ou\_ .edge-pattern-dotted{stroke-dasharray:2;}#chatgpt-mermaid-\_r_3ou\_ .marker{fill:rgb(143, 143, 143);stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_3ou\_ .marker.cross{stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_3ou\_ svg{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:16px;}#chatgpt-mermaid-\_r_3ou\_ p{margin:0;}#chatgpt-mermaid-\_r_3ou\_ .label{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_3ou\_ .cluster-label text{fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_3ou\_ .cluster-label span{color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_3ou\_ .cluster-label span p{background-color:transparent;}#chatgpt-mermaid-\_r_3ou\_ .label text,#chatgpt-mermaid-\_r_3ou\_ span{fill:rgb(13, 13, 13);color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_3ou\_ .node rect,#chatgpt-mermaid-\_r_3ou\_ .node circle,#chatgpt-mermaid-\_r_3ou\_ .node ellipse,#chatgpt-mermaid-\_r_3ou\_ .node polygon,#chatgpt-mermaid-\_r_3ou\_ .node path{fill:rgb(222, 234, 251);stroke:rgb(83, 154, 248);stroke-width:1px;}#chatgpt-mermaid-\_r_3ou\_ .rough-node .label text,#chatgpt-mermaid-\_r_3ou\_ .node .label text,#chatgpt-mermaid-\_r_3ou\_ .image-shape .label,#chatgpt-mermaid-\_r_3ou\_ .icon-shape .label{text-anchor:middle;}#chatgpt-mermaid-\_r_3ou\_ .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#chatgpt-mermaid-\_r_3ou\_ .rough-node .label,#chatgpt-mermaid-\_r_3ou\_ .node .label,#chatgpt-mermaid-\_r_3ou\_ .image-shape .label,#chatgpt-mermaid-\_r_3ou\_ .icon-shape .label{text-align:center;}#chatgpt-mermaid-\_r_3ou\_ .node.clickable{cursor:pointer;}#chatgpt-mermaid-\_r_3ou\_ .root .anchor path{fill:rgb(143, 143, 143)!important;stroke-width:0;stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_3ou\_ .arrowheadPath{fill:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_3ou\_ .edgePath .path{stroke:rgb(143, 143, 143);stroke-width:1px;}#chatgpt-mermaid-\_r_3ou\_ .flowchart-link{stroke:rgb(143, 143, 143);fill:none;}#chatgpt-mermaid-\_r_3ou\_ .edgeLabel{background-color:rgb(252, 252, 252);text-align:center;}#chatgpt-mermaid-\_r_3ou\_ .edgeLabel p{background-color:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_3ou\_ .edgeLabel rect{opacity:0.5;background-color:rgb(252, 252, 252);fill:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_3ou\_ .labelBkg{background-color:rgba(252, 252, 252, 0.5);}#chatgpt-mermaid-\_r_3ou\_ .cluster rect{fill:rgb(243, 243, 243);stroke:rgba(0, 0, 0, 0.1);stroke-width:1px;}#chatgpt-mermaid-\_r_3ou\_ .cluster text{fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_3ou\_ .cluster span{color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_3ou\_ div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:12px;background:rgb(243, 243, 243);border:1px solid rgba(0, 0, 0, 0.1);border-radius:2px;pointer-events:none;z-index:100;}#chatgpt-mermaid-\_r_3ou\_ .flowchartTitleText{text-anchor:middle;font-size:18px;fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_3ou\_ rect.text{fill:none;stroke-width:0;}#chatgpt-mermaid-\_r_3ou\_ .icon-shape,#chatgpt-mermaid-\_r_3ou\_ .image-shape{background-color:rgb(252, 252, 252);text-align:center;}#chatgpt-mermaid-\_r_3ou\_ .icon-shape p,#chatgpt-mermaid-\_r_3ou\_ .image-shape p{background-color:rgb(252, 252, 252);padding:2px;}#chatgpt-mermaid-\_r_3ou\_ .icon-shape .label rect,#chatgpt-mermaid-\_r_3ou\_ .image-shape .label rect{opacity:0.5;background-color:rgb(252, 252, 252);fill:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_3ou\_ .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#chatgpt-mermaid-\_r_3ou\_ .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#chatgpt-mermaid-\_r_3ou\_ .node .neo-node{stroke:rgb(83, 154, 248);}#chatgpt-mermaid-\_r_3ou\_ [data-look="neo"].node rect,#chatgpt-mermaid-\_r_3ou\_ [data-look="neo"].cluster rect,#chatgpt-mermaid-\_r_3ou\_ [data-look="neo"].node polygon{stroke:url(#chatgpt-mermaid-\_r_3ou\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_3ou\_ [data-look="neo"].swimlane.cluster rect{filter:none;}#chatgpt-mermaid-\_r_3ou\_ [data-look="neo"].node path{stroke:url(#chatgpt-mermaid-\_r_3ou\_-gradient);stroke-width:1px;}#chatgpt-mermaid-\_r_3ou\_ [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_3ou\_ [data-look="neo"].node .neo-line path{stroke:rgb(83, 154, 248);filter:none;}#chatgpt-mermaid-\_r_3ou\_ [data-look="neo"].node circle{stroke:url(#chatgpt-mermaid-\_r_3ou\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_3ou\_ [data-look="neo"].node circle .state-start{fill:#000000;}#chatgpt-mermaid-\_r_3ou\_ [data-look="neo"].icon-shape .icon{fill:url(#chatgpt-mermaid-\_r_3ou\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_3ou\_ [data-look="neo"].icon-shape .icon-neo path{stroke:url(#chatgpt-mermaid-\_r_3ou\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_3ou\_ .node text{font-size:14px;font-weight:600;letter-spacing:normal;fill:rgb(0, 79, 153);}#chatgpt-mermaid-\_r_3ou\_ .edgeLabels text{font-size:13px;font-weight:600;letter-spacing:-0.08px;fill:rgb(0, 79, 153);}#chatgpt-mermaid-\_r_3ou\_ .node tspan[font-weight="normal"],#chatgpt-mermaid-\_r_3ou\_ .edgeLabels tspan[font-weight="normal"]{font-weight:600;}#chatgpt-mermaid-\_r_3ou\_ .edgeLabel .label rect{opacity:1;rx:13px;ry:13px;fill:rgb(245, 250, 255);stroke:rgb(206, 219, 229);stroke-width:1px;}#chatgpt-mermaid-\_r_3ou\_ .node rect,#chatgpt-mermaid-\_r_3ou\_ .node circle,#chatgpt-mermaid-\_r_3ou\_ .node ellipse,#chatgpt-mermaid-\_r_3ou\_ .node polygon,#chatgpt-mermaid-\_r_3ou\_ .node path{fill:rgb(229, 243, 255);stroke:rgba(0, 0, 0, 0.1);stroke-width:1px;}#chatgpt-mermaid-\_r_3ou\_ .node rect{rx:16px;ry:16px;}#chatgpt-mermaid-\_r_3ou\_ .mermaid-decision .label-container{fill:rgb(245, 250, 255);stroke:rgb(206, 219, 229);stroke-dasharray:2,2;}#chatgpt-mermaid-\_r_3ou\_ .edgePaths .flowchart-link{stroke:rgb(143, 143, 143);stroke-width:1px;stroke-linecap:round;stroke-linejoin:round;}#chatgpt-mermaid-\_r_3ou\_ .marker{fill:rgb(143, 143, 143);stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_3ou\_ :root{--mermaid-font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";}Double-click START-BNF-AI.batPreflight checksDetect Node.js 22+Create missing directoriesValidate configurationUnlock credentialsVerify SQLite and migrationsCheck Ollama / LLM providerStart local API serverInitialize market-dataconnectorAngel One authenticationInstrument master refreshWebSocket subscriptionHistorical backfillData quality and health gatesStart research enginesStart psychology and scenarioenginesStart paper trackerStart Telegram notificationsStart AI SupervisorOpen Dashboard
+
+### **Startup dependency order**
+
+| Order | Service             | Failure behavior                       |
+| ----- | ------------------- | -------------------------------------- |
+| 1     | Node/preflight      | Stop if unsupported                    |
+| 2     | App paths           | Create or report error                 |
+| 3     | Secrets             | Prompt if required                     |
+| 4     | SQLite              | Stop if integrity/migration fails      |
+| 5     | LLM                 | Optional; deterministic fallback       |
+| 6     | Server              | Start only on loopback                 |
+| 7     | Angel One           | Report authentication failure          |
+| 8     | Instrument master   | Block unresolved instruments           |
+| 9     | WebSocket           | Retry with bounded backoff             |
+| 10    | Historical backfill | Mark partial if incomplete             |
+| 11    | Data-quality gates  | No valid data, no live research        |
+| 12    | Research engines    | Start only when dependencies are valid |
+| 13    | Paper tracker       | Start after signal contracts           |
+| 14    | Telegram            | Retry delivery separately              |
+| 15    | Supervisor          | Monitor all components                 |
+| 16    | Dashboard           | Display actual service states          |
+
+### **Startup की महत्वपूर्ण correction**
+
+एक ही process में सभी services start कर देना पर्याप्त नहीं है।
+
+हर service की अलग state machine होनी चाहिए:
+
+- `NOT_STARTED`
+- `STARTING`
+- `HEALTHY`
+- `DEGRADED`
+- `FAILED`
+- `STOPPING`
+
+Dashboard पर service का status तभी `HEALTHY` होना चाहिए जब उसका वास्तविक health check pass हो।
+
+अगर Angel One login fail हो, तो Dashboard, SQLite और local Supervisor फिर भी चल सकते हैं, लेकिन system को `LIVE_DATA_UNAVAILABLE` दिखाना चाहिए।
+
+# **9. AI को implement करवाने का exact sequence**
+
+AI coding agent को एक ही prompt देकर पूरा project बदलने नहीं देना है। इस ZIP में पहले से बहुत सारी functionality है। इसलिए हर phase में existing code reuse करना अनिवार्य होगा।
+
+| Phase | Implementation                             | Files                                                                                                     |
+| ----- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| 0     | Full file inventory and source audit       | All 163 archive entries                                                                                   |
+| 1     | Defect reproduction and baseline tests     | `tests/*`, `docs/*`                                                                                       |
+| 2     | Security and credential storage            | `.gitignore`, `src/secrets_store.ts`, `server.ts`                                                         |
+| 3     | Central path manager                       | `src/app_paths.ts`, `scripts/bnf-ops.mjs`                                                                 |
+| 4     | Automatic configuration manager            | `src/config_manager.ts`, `config/*`                                                                       |
+| 5     | Setup Wizard                               | `src/setup_wizard.ts`, `src/dashboard.html`                                                               |
+| 6     | Angel One integration hardening            | `src/smartapi.ts`, `src/store.ts`                                                                         |
+| 7     | Telegram integration hardening             | `src/smartapi.ts`, `src/telegram_validator.ts`, `src/db.ts`                                               |
+| 8     | LLM provider framework                     | `src/llm/*`, `src/supervisor.ts`                                                                          |
+| 9     | Automatic MCX calendars                    | `src/calendar/*`, `src/mcx_commodities.ts`                                                                |
+| 10    | GIFT NIFTY provider framework              | `src/external/*`, `src/external_feeds.ts`                                                                 |
+| 11    | Market-data and database corrections       | `src/db.ts`, `src/smartapi.ts`, `src/engines_core.ts`                                                     |
+| 12    | Instrument/Futures/Options/MCX corrections | `src/store.ts`, `src/universe_master.ts`, `src/mcx_commodities.ts`                                        |
+| 13    | Evidence and psychology governance         | `src/evidence_modules.ts`, `src/evidence_policy.ts`, `src/psychology_*`                                   |
+| 14    | Decision and trade-plan corrections        | `src/decision_engine.ts`, `src/decision_governance.ts`, `src/trade_plan.ts`, `src/candidate_selection.ts` |
+| 15    | Simulation and calibration corrections     | `src/paper_sim.ts`, `src/replay_harness.ts`, `src/threshold_profiles.ts`                                  |
+| 16    | Dashboard integration                      | `src/dashboard.html`, `server.ts`                                                                         |
+| 17    | One-click orchestration                    | `START-BNF-AI.bat`, `deployment/windows/*`, `scripts/bnf-ops.mjs`                                         |
+| 18    | Full regression and acceptance             | `tests/*`, `docs/*`                                                                                       |
+
+## **9.1 प्रत्येक Phase का mandatory approval protocol**
+
+AI को हर phase में:
+
+1. Existing file पढ़नी है।
+2. Exact function locate करना है।
+3. Current behavior explain करना है।
+4. Defect reproduce करना है।
+5. Proposed changes की file list देनी है।
+6. तुमसे approval लेना है।
+7. अलग development copy में code बदलना है।
+8. Focused tests चलाने हैं।
+9. Full regression चलानी है।
+10. Before/after diff देना है।
+11. Actual test logs देना है।
+12. अगले phase से पहले acceptance लेना है।
+
+किसी भी phase में tests fail हों तो अगले dependent phase में नहीं जाना है।
+
+# **10. Gemini को देने वाला final master implementation prompt**
+
+यह सबसे महत्वपूर्ण हिस्सा है। इसे latest ZIP `BNF-AI-main (1)(5).zip` के साथ देना। पुराने implementation prompts को अलग रखकर इसी को master contract बनाना।
+
+# BNF-AI — MASTER REPOSITORY AUDIT, AUTOMATIC CONFIGURATION AND ONE-CLICK SYSTEM IMPLEMENTATION CONTRACT
+
+## 1. PROJECT OBJECTIVE
+
+Improve the existing BNF-AI repository without rewriting its architecture.
+
+The final product must provide:
+
+- One-click Windows startup.
+- Automatic directory and database management.
+- Automatic configuration generation.
+- Angel One SmartAPI integration.
+- Telegram integration.
+- Optional OpenAI, Anthropic or Ollama LLM integration.
+- Automatic official exchange calendar refresh.
+- Automatic external-feed discovery and provider management where authorized.
+- Complete market-data lineage.
+- Deterministic research and decision processing.
+- Psychology intelligence.
+- Paper lifecycle and independent validation.
+- Central AI Supervisor.
+- Honest dashboard and operational health reporting.
+
+The system is research-only and paper-validation-only. Do not add broker order execution.
+
+## 2. ABSOLUTE DEVELOPMENT RULES
+
+1. Preserve the original repository and ZIP.
+2. Create a separate development branch/copy.
+3. Read files before modifying them.
+4. Do not invent market data, APIs, holidays, credentials or provider capabilities.
+5. Do not silently change existing strategy rules.
+6. Do not delete or weaken tests.
+7. Do not overwrite historical records.
+8. Do not report a feature complete without executed tests and runtime evidence.
+9. Do not fabricate build/test results.
+10. Never expose credentials in logs, reports, screenshots or dashboard responses.
+11. Do not create duplicate modules when existing functionality can be reused.
+12. Do not start all phases at once.
+
+## 3. PHASE 0 — COMPLETE SOURCE AUDIT
+
+Read all repository files and the three original PDFs.
+
+Create:
+
+- FILE_INVENTORY.md
+- REQUIREMENTS_TRACEABILITY.md
+- SOURCE_DEPENDENCY_GRAPH.md
+- FUNCTION_CALL_GRAPH.md
+- DATABASE_ACCESS_MAP.md
+- API_FLOW_MAP.md
+- DEFECT_REGISTER.md
+- CONFIGURATION_MAP.md
+- OPEN_DECISIONS.md
+
+For every file report its responsibility, imports, exports, callers, database access, API access, tests, defects and dependencies.
+
+Do not claim complete line-by-line review when any relevant file has not been read.
+
+STOP after Phase 0 and request approval.
+
+## 4. PHASE 1 — REPRODUCE ALL EXISTING DEFECTS
+
+Use `docs/SECOND_LEVEL_AUDIT.md`, `docs/FINAL_TECHNICAL_ACCEPTANCE_REPORT.md` and all existing tests.
+
+Independently reproduce every documented defect.
+
+For each finding record:
+
+- Finding ID.
+- File and function.
+- Current behavior.
+- Reproduction steps.
+- Actual result.
+- Expected result.
+- Root cause.
+- Severity.
+- Correction.
+- Regression test.
+
+Do not assume a documented previous fix is still present or correct.
+
+## 5. PHASE 2 — SECURITY AND SECRETS
+
+Remove the requirement for ordinary users to manually maintain many environment variables.
+
+Implement `src/secrets_store.ts`.
+
+Windows requirements:
+
+- Windows DPAPI-backed encrypted secret storage.
+- No plaintext credentials in SQLite.
+- No plaintext credentials in logs.
+- No credentials in generated reports.
+- Dashboard displays configured/not-configured status only.
+- Secure credential replacement.
+- Secret-store integrity and recovery behavior.
+
+Add `.env` to `.gitignore`.
+
+Retain backward-compatible `.env` loading only as an optional migration path.
+
+## 6. PHASE 3 — CENTRAL PATH MANAGER
+
+Create `src/app_paths.ts`.
+
+Automatically determine project root and create:
+
+- config
+- data
+- logs
+- backups
+- exports
+- cache
+- imports
+- history
+- runtime
+
+Automatically configure:
+
+- SQLite path
+- Configuration path
+- Calendar paths
+- Instrument paths
+- Log paths
+- Backup paths
+- Export paths
+
+Do not require users to set BNF_CONFIG, BNF_DB_PATH, BNF_RISK_SETTINGS, BNF_MCX_HOLIDAYS_FILE, BNF_GIFT_NIFTY_FILE or BNF_MACRO_FEED_FILE.
+
+Use deterministic defaults.
+
+Never overwrite existing databases or user configuration.
+
+All path resolution must be confined to the project workspace unless a deliberately approved external location is configured.
+
+## 7. PHASE 4 — AUTOMATIC CONFIGURATION MANAGER
+
+Create `src/config_manager.ts`.
+
+It must:
+
+- Load existing configuration.
+- Validate schema and version.
+- Create missing default configuration.
+- Migrate old configuration safely.
+- Preserve user overrides.
+- Validate instrument maps.
+- Validate risk settings.
+- Validate calendars.
+- Record configuration provenance.
+- Generate a configuration health report.
+
+Starter thresholds must remain explicitly marked as starter/unvalidated.
+
+Do not silently promote starter values to verified strategy settings.
+
+## 8. PHASE 5 — SETUP WIZARD
+
+Create `src/setup_wizard.ts` and a Dashboard setup page.
+
+The user should only need to enter:
+
+A. Angel One:
+
+- API key
+- Client ID
+- PIN
+- TOTP secret
+
+B. Telegram:
+
+- Bot token
+- Chat ID
+
+C. Optional LLM:
+
+- Provider selection: OpenAI / Anthropic / Ollama
+- API key for hosted providers
+- Ollama requires no API key by default.
+
+All remaining configuration must be automatic.
+
+The wizard must validate credentials without exposing them.
+
+It must offer connection tests, status and clear errors.
+
+If a required service is unavailable, show the exact missing prerequisite.
+
+## 9. PHASE 6 — ANGEL ONE
+
+Inspect and harden:
+
+- `src/smartapi.ts`
+- `src/store.ts`
+- `server.ts`
+
+Implement:
+
+- Authentication validation.
+- TOTP generation.
+- Session management.
+- Instrument master download.
+- Instrument identity validation.
+- Subscription management.
+- WebSocket lifecycle.
+- REST fallback.
+- Historical backfill.
+- Reconnect.
+- Gap detection.
+- Stale data handling.
+- Error telemetry.
+- Secure credential handling.
+
+Do not send broker orders.
+
+## 10. PHASE 7 — TELEGRAM
+
+Implement:
+
+- Token/chat validation.
+- Health test.
+- Alert queue.
+- Timeout.
+- HTTP 429 retry_after.
+- Bounded retry.
+- Duplicate suppression.
+- Failed delivery persistence.
+- Delivery status in Dashboard.
+
+Do not mark failed delivery as successful.
+
+## 11. PHASE 8 — UNIVERSAL OPTIONAL LLM FRAMEWORK
+
+Create:
+
+- `src/llm/provider_registry.ts`
+- `src/llm/openai_adapter.ts`
+- `src/llm/anthropic_adapter.ts`
+- `src/llm/ollama_adapter.ts`
+- `src/llm/model_discovery.ts`
+- `src/llm/llm_router.ts`
+- `src/llm/response_schema.ts`
+
+Provider behavior:
+
+OpenAI:
+
+- Secure API key.
+- Supported API endpoint.
+- Model validation.
+- Timeout and structured response validation.
+
+Anthropic:
+
+- Secure API key.
+- Provider-specific headers and request format.
+- Model validation.
+- Timeout and structured response validation.
+
+Ollama:
+
+- Detect local service.
+- Discover installed models.
+- Allow model selection.
+- Validate `/api/generate` or supported API endpoint.
+- Do not require an API key by default.
+
+Never assume the three providers use identical request formats.
+
+Never infer a provider solely from an API-key prefix.
+
+The Setup Wizard must explicitly identify the provider.
+
+If no LLM is configured, use deterministic fallback.
+
+If a provider fails, report failure honestly.
+
+LLM must not directly alter trading decisions, risk parameters, historical results or broker state.
+
+## 12. PHASE 9 — MCX CALENDAR MANAGER
+
+Create:
+
+- `src/calendar/calendar_manager.ts`
+- `src/calendar/mcx_calendar_provider.ts`
+
+Use official MCX source and circulars.
+
+Automatically:
+
+- Check for new yearly calendars.
+- Download official source documents.
+- Parse morning and evening sessions separately.
+- Validate dates and calendar year.
+- Store source URL, retrieval time and source document identity.
+- Maintain version history.
+- Preserve previous valid calendar.
+- Notify dependent session engines.
+
+If official 2027 data is unavailable, return NOT_PUBLISHED or UNKNOWN.
+
+Do not fabricate festival dates or special sessions.
+
+Do not treat an estimated calendar as an official exchange calendar.
+
+## 13. PHASE 10 — GIFT NIFTY AND EXTERNAL FEEDS
+
+Create:
+
+- `src/external/gift_nifty_provider.ts`
+- `src/external/macro_provider.ts`
+- `src/external/provider_health.ts`
+- `src/external/provider_registry.ts`
+
+First check Angel One's documented instrument and quote capabilities.
+
+If GIFT NIFTY is not supported by the configured broker feed, do not pretend it is available.
+
+Support additional provider adapters only when credentials and legal/technical access are configured.
+
+Do not silently scrape or fabricate data.
+
+Track:
+
+- Provider.
+- Instrument.
+- Source timestamp.
+- Receive timestamp.
+- Latency.
+- Freshness.
+- Data quality.
+- Provider availability.
+
+If unavailable, keep the feature UNKNOWN.
+
+## 14. PHASE 11 — DATA, DATABASE AND MARKET INTELLIGENCE CORRECTIONS
+
+Reproduce and correct every applicable finding from:
+
+- `src/db.ts`
+- `src/smartapi.ts`
+- `src/store.ts`
+- `src/mcx_commodities.ts`
+- `src/engines_core.ts`
+- `src/evidence_modules.ts`
+- `src/evidence_policy.ts`
+
+Specifically verify:
+
+- Silent database write errors.
+- Malformed OHLC.
+- Stream lifecycle.
+- Instrument expiry.
+- Option contract selection.
+- Futures resolution.
+- MCX tick size.
+- Asset-class isolation.
+- Missing evidence contracts.
+- Historical chronology.
+- No-lookahead.
+
+## 15. PHASE 12 — DECISION, PSYCHOLOGY AND TRADE PLAN
+
+Audit:
+
+- `src/psychology_engines.ts`
+- `src/psychology_governance.ts`
+- `src/scenario_engine.ts`
+- `src/decision_engine.ts`
+- `src/decision_governance.ts`
+- `src/candidate_selection.ts`
+- `src/trade_plan.ts`
+
+Enforce:
+
+- Evidence provenance.
+- Freshness.
+- Independence.
+- Scenario prerequisites.
+- Contradiction handling.
+- Candidate selection.
+- Asset-class isolation.
+- Correct tick-size.
+- Expiry validity.
+- Risk geometry.
+- Entry/SL/target mathematical validation.
+
+Do not add arbitrary strategy thresholds.
+
+## 16. PHASE 13 — PAPER SIMULATION AND VALIDATION
+
+Audit and correct:
+
+- `src/paper_sim.ts`
+- `src/replay_harness.ts`
+- `src/threshold_profiles.ts`
+- `src/scenario_evaluators.ts`
+
+Validate:
+
+- True Range ATR.
+- Causal cost model.
+- Fill assumptions.
+- Gap exits.
+- SL/target collision.
+- Outcome attribution.
+- Unique-bar coverage.
+- Zero-sample reporting.
+- Walk-forward split boundaries.
+- Embargo.
+- No-lookahead.
+- Untouched OOS.
+
+Do not claim profitability or accuracy without empirical evidence.
+
+## 17. PHASE 14 — SINGLE-CLICK ORCHESTRATOR
+
+Keep `START-BNF-AI.bat` as the only normal user startup action.
+
+It must:
+
+1. Check Node version.
+2. Create directories.
+3. Validate setup.
+4. Unlock secrets.
+5. Verify database.
+6. Run safe migrations.
+7. Detect optional LLM.
+8. Start API server.
+9. Authenticate Angel One.
+10. Refresh instrument master.
+11. Start WebSocket.
+12. Backfill history.
+13. Validate data.
+14. Start research engines.
+15. Start paper tracking.
+16. Start Telegram.
+17. Start Supervisor.
+18. Open Dashboard.
+
+Implement service-specific health states.
+
+If one optional service fails, unrelated services may continue in degraded mode.
+
+If critical data or database integrity fails, live research eligibility must remain blocked.
+
+Implement graceful shutdown, bounded retries, crash recovery and PID/lock protection.
+
+## 18. PHASE 15 — TESTING AND ACCEPTANCE
+
+Run:
+
+- TypeScript build.
+- Lint.
+- All unit tests.
+- All integration tests.
+- Security tests.
+- Database restore tests.
+- Angel One mocked authentication tests.
+- Telegram mocked delivery tests.
+- LLM provider tests.
+- Calendar parser tests.
+- External feed tests.
+- End-to-end startup tests.
+
+Perform actual Windows runtime testing.
+
+Measure RAM, CPU, disk, database size and startup time on the target machine.
+
+Do not claim Windows runtime verified from Linux static checks.
+
+## 19. REQUIRED FINAL REPORT
+
+Produce:
+
+- Complete file inventory.
+- File-wise defect register.
+- Before/after code diffs.
+- Automatic configuration map.
+- Credential security design.
+- Provider integration report.
+- MCX calendar source and status.
+- GIFT NIFTY source and status.
+- Complete data-flow diagram.
+- Service startup diagram.
+- Database integrity report.
+- Test execution logs.
+- Windows runtime results.
+- Remaining blockers.
+- Rollback procedure.
+
+Every item must be VERIFIED, PARTIAL, BLOCKED or UNVERIFIED.
+
+## 20. DEVELOPMENT CONTROL
+
+Start with Phase 0 only.
+
+Do not modify source files until the Phase 0 report is submitted and approved.
+
+After approval, implement one phase at a time.
+
+Never skip tests or approval gates.
+
+Never claim completion without reproducible evidence.
+
+# **11. MCX और GIFT NIFTY के बारे में अंतिम वास्तविक स्थिति**
+
+| Feature          | अभी क्या verified है                            | आगे क्या होगा                                          |
+| ---------------- | ----------------------------------------------- | ------------------------------------------------------ |
+| MCX 2026         | Official page पर 2026 holiday table उपलब्ध      | Existing JSON का official comparison                   |
+| MCX 2027         | Official page पर 2027 table अभी नहीं दिखी       | Automatic publication watcher                          |
+| GIFT NIFTY       | Existing project file-feed adapter              | Broker capability check और authorized provider adapter |
+| USDINR/DXY/Crude | External input framework मौजूद                  | Provider availability के अनुसार                        |
+| Database paths   | `bnf-ops.mjs` में defaults मौजूद                | Central path manager                                   |
+| Config paths     | कुछ files में defaults और environment overrides | Config manager                                         |
+| Telegram         | Existing dispatch framework                     | Setup Wizard और retry corrections                      |
+| LLM              | Basic Supervisor URL probe                      | Proper provider-specific adapters                      |
+
+MCX official source: [Trading holidays](https://www.mcxindia.com/market-operations/trading-surveillance/trading-holidays?utm_source=chatgpt.com). उसके current page पर 2026 table दिख रही है।&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://www.mcxindia.com\&sz=32)
+
+mcxindia.com
+
+
+
+GIFT NIFTY के लिए documented provider विकल्प में Upstox Global Instruments और Market Data Feed शामिल हैं, लेकिन उसके लिए अलग authorization आवश्यक है।&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://upstox.com\&sz=32)
+
+Upstox Developer API+1
+
+
+
+# **12. अंतिम acceptance criteria**
+
+तुम्हारे project को तब तक complete नहीं मानना है जब तक:
+
+- User को सामान्यतः `.env` edit न करनी पड़े।
+- केवल Angel One और Telegram credentials Setup Wizard में माँगे जाएँ।
+- LLM optional हो और provider-specific implementation सही हो।
+- Ollama बिना API key के चल सके।
+- ChatGPT और Claude के लिए अलग provider adapters हों।
+- Database और configuration paths automatic हों।
+- MCX calendar official source से update हो।
+- Unpublished calendar को अनुमान से न भरा जाए।
+- GIFT NIFTY source, timestamp और freshness दिखे।
+- सभी services का वास्तविक health state दिखे।
+- One-click startup से पूरा orchestration हो।
+- Failed service पर system झूठा healthy status न दिखाए।
+- Credentials encrypted हों।
+- सभी existing defects reproduce और correct किए जाएँ।
+- Psychology और decision pipeline का end-to-end trace हो।
+- सभी tests वास्तव में execute हों।
+- Windows 8GB machine पर actual runtime test हो।
+- Original database और source files सुरक्षित रहें।
+
+**मेरी सबसे महत्वपूर्ण recommendation:** इस project में अभी एक और नया AI model या strategy जोड़ने से पहले automatic configuration, source integrity, database error handling, security और service orchestration ठीक कराओ। इनकी reliability के बिना बड़ा AI Supervisor भी गलत data और गलत status पर काम करेगा।
+
+इस plan में implementation का क्रम स्पष्ट है: पहले audit, फिर controlled corrections, फिर automation, फिर end-to-end acceptance। કોઈ phase केवल documentation लिख देने से complete नहीं होगा।

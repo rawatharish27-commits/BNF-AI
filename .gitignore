@@ -1,4 +1,14 @@
+.env
+.env.local
 credentials.env
+data/secrets.enc.json
+data/secrets*.json
+data/.secrets.key
+data/*.key
+data/runtime/
+data/cache/
+data/imports/
+config/providers/
 config/smartapi_tokens.json
 config/smartapi_instruments.json
 data/live_ticks.jsonl
@@ -31,3 +41,4 @@ dist/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+

@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { db } from "./db.js";
+import { llmRouter, type LlmRouterDiagnosisResult } from "./llm/llm_router.js";
 import { buildValidatedTradePlan, validateTradePlanMath } from "./trade_plan.js";
 import { validateTelegramAlertPayload } from "./telegram_validator.js";
 import type {
@@ -48,6 +49,8 @@ export interface SupervisorDiagnosisContext {
   ramBudgetMb: number;
   quarantinedCount: number;
   dbWriteErrors: number;
+  wsState?: string;
+  restState?: string;
   decisionReport?: AdaptiveDecisionReport | null;
   candidateSelectedCount?: number;
   candidateDuplicateCount?: number;
@@ -357,35 +360,28 @@ export class CentralAiSupervisor {
       db.upsertSupervisorProposal(prop);
     }
 
-    const llmUrl = process.env.BNF_LOCAL_LLM_URL || "";
-    let llmMode: SupervisorStatusReport["llm_mode"] = "DETERMINISTIC_FALLBACK";
-    if (llmUrl) {
-      try {
-        const ctrl = new AbortController();
-        const t = setTimeout(() => ctrl.abort(), 1200);
-        const r = await fetch(llmUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ prompt: `Summarize ${detectedIncidents.length} incidents`, stream: false }),
-          signal: ctrl.signal,
-        });
-        clearTimeout(t);
-        if (r.ok) llmMode = "LOCAL_LLM";
-      } catch {
-        llmMode = "DETERMINISTIC_FALLBACK";
-      }
-    }
+    const diagResult = await llmRouter.summarizeSupervisorDiagnosis({
+      underlying: ctx.underlying,
+      open_incidents_count: detectedIncidents.length,
+      open_incident_titles: detectedIncidents.slice(0, 8).map((i) => i.title),
+      proposals_count: proposedImprovements.length,
+      unhealthy_agents: agents.filter((a) => a.status !== "HEALTHY").map((a) => `${a.name}:${a.status}`),
+      sqlite_ok: ctx.sqliteOk,
+      ws_state: ctx.wsState ?? (ctx.dataHealthy ? "CONNECTED" : "DEGRADED"),
+      rest_state: ctx.restState ?? "UNKNOWN",
+    });
+    const llmMode: SupervisorStatusReport["llm_mode"] = diagResult.llm_mode;
 
     this.logAudit({
       actor: "CENTRAL_AI_SUPERVISOR",
       action: "DIAGNOSE_17_AGENTS",
       permission_level: "LEVEL_1_READ_ONLY",
       target: ctx.underlying,
-      result: "SUCCESS",
-      detail: `Scanned 17 agents (${detectedIncidents.length} incidents, ${proposedImprovements.length} proposals, mode=${llmMode})`,
+      result: diagResult.error ? "WARN" : "SUCCESS",
+      detail: `Scanned 17 agents (${detectedIncidents.length} incidents, ${proposedImprovements.length} proposals, mode=${llmMode}, provider=${diagResult.provider}${diagResult.error ? `, note=${diagResult.error}` : ""})`,
     });
 
-    return this.getStatusReport(agents, llmMode);
+    return this.getStatusReport(agents, llmMode, diagResult);
   }
 
   runSelfHeal(
@@ -672,9 +668,18 @@ export class CentralAiSupervisor {
 
   getStatusReport(
     precomputedAgents?: SupervisorAgentHealth[],
-    llmMode: SupervisorStatusReport["llm_mode"] = process.env.BNF_LOCAL_LLM_URL ? "LOCAL_LLM" : "DETERMINISTIC_FALLBACK"
+    llmMode?: SupervisorStatusReport["llm_mode"],
+    llmDiag?: LlmRouterDiagnosisResult | null
   ): SupervisorStatusReport {
     const nowIso = new Date().toISOString();
+    const pub = llmRouter.getPublicStatus();
+    const resolvedMode: SupervisorStatusReport["llm_mode"] =
+      llmMode ??
+      (pub.enabled
+        ? pub.provider === "OLLAMA"
+          ? "LOCAL_LLM"
+          : "HOSTED_LLM"
+        : "DETERMINISTIC_FALLBACK");
     const agents: SupervisorAgentHealth[] =
       precomputedAgents ??
       SUPERVISOR_17_AGENTS.map((spec) => ({
@@ -692,7 +697,21 @@ export class CentralAiSupervisor {
       generated_at: nowIso,
       agent_count: agents.length,
       production_mutation_blocked: true,
-      llm_mode: llmMode,
+      llm_mode: resolvedMode,
+      llm_provider: llmDiag?.provider ?? pub.provider,
+      llm_model: llmDiag?.model ?? pub.model,
+      llm_error: llmDiag?.error ?? null,
+      llm_diagnosis_summary: llmDiag?.structured
+        ? {
+            incident_summary: llmDiag.structured.incident_summary,
+            anomaly_diagnosis: llmDiag.structured.anomaly_diagnosis,
+            engine_health_notes: llmDiag.structured.engine_health_notes,
+            psychology_audit_notes: llmDiag.structured.psychology_audit_notes,
+            evidence_inconsistencies: llmDiag.structured.evidence_inconsistencies,
+            suggested_checks: llmDiag.structured.suggested_checks,
+            rejected_mutation_directives: llmDiag.structured.rejected_mutation_directives,
+          }
+        : null,
       agents,
       open_incidents: db.loadSupervisorIncidents(100).filter((i) => i.status === "OPEN"),
       proposals: db.loadSupervisorProposals(100),

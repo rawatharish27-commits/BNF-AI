@@ -2,7 +2,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { appPaths, ensureAppDirectories } from "./app_paths.js";
+import { ensureAndMigrateConfig, getConfigHealthReport } from "./config_manager.js";
 import { db, type ResearchDatabase } from "./db.js";
+import { secretsStore, type SecretKeyName } from "./secrets_store.js";
 import {
   ALL_ENGINE_CONTRACTS,
   assessBarCompleteness,
@@ -189,11 +192,11 @@ import type {
   VolatilitySkewPoint,
 } from "./types.js";
 
-export const ROOT = process.cwd();
-export const DATA_DIR = path.join(ROOT, "data");
-export const EXPORTS_DIR = path.join(ROOT, "exports");
-export const DOTENV_FILE = path.join(ROOT, ".env");
-export const CREDENTIALS_FILE = path.join(ROOT, "credentials.env");
+export const ROOT = appPaths.root;
+export const DATA_DIR = appPaths.data;
+export const EXPORTS_DIR = appPaths.exports;
+export const DOTENV_FILE = appPaths.dotenv;
+export const CREDENTIALS_FILE = appPaths.credentialsEnv;
 
 function hydrateProcessEnvFromFile(filePath: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -230,9 +233,7 @@ function hydrateProcessEnvFromFile(filePath: string): Record<string, string> {
 hydrateProcessEnvFromFile(DOTENV_FILE);
 hydrateProcessEnvFromFile(CREDENTIALS_FILE);
 
-export const RISK_SETTINGS_FILE = process.env.BNF_RISK_SETTINGS
-  ? path.resolve(ROOT, process.env.BNF_RISK_SETTINGS)
-  : path.join(DATA_DIR, "risk_settings.json");
+export const RISK_SETTINGS_FILE = appPaths.riskSettings;
 
 export const MAX_RAW_EVENTS = 15000;
 export const MAX_DEPTH_EVENTS = 1000;
@@ -407,12 +408,12 @@ const STARTER_CONSTITUENT_STOCKS = [
 ];
 
 export function loadConfig(): ResearchConfig {
-  const cfgPath = process.env.BNF_CONFIG
-    ? path.resolve(ROOT, process.env.BNF_CONFIG)
-    : path.join(ROOT, "config/research.json");
+  const cfgPath = appPaths.researchConfig;
+  const isCustomFile = path.resolve(cfgPath) !== path.resolve(ROOT, "config/research.json");
   const loaded = safeReadJson<Partial<ResearchConfig>>(cfgPath);
+  const autoBase = !isCustomFile ? ensureAndMigrateConfig(appPaths).config : DEFAULT_CONFIG;
   const override = db.getKv<Partial<ResearchConfig>>("research_config_override") || {};
-  const prelim = { ...DEFAULT_CONFIG, ...(loaded || {}), ...override };
+  const prelim = { ...autoBase, ...(loaded || {}), ...override };
   const { configured } = loadHolidays(prelim);
   const merged: ResearchConfig = {
     ...prelim,
@@ -474,9 +475,9 @@ export function updateResearchConfig(input: Record<string, unknown>): ResearchCo
   }
 
   db.setKv("research_config_override", nextOverride);
-  if (!process.env.BNF_CONFIG) {
+  if (path.resolve(appPaths.researchConfig) === path.resolve(ROOT, "config/research.json")) {
     try {
-      const cfgPath = path.join(ROOT, "config/research.json");
+      const cfgPath = appPaths.researchConfig;
       const existingFileCfg = safeReadJson<Record<string, unknown>>(cfgPath) || {};
       const mergedFileCfg = { ...existingFileCfg, ...nextOverride };
       safePrivateWrite(cfgPath, JSON.stringify(mergedFileCfg, null, 2) + "\n");
@@ -1812,11 +1813,21 @@ class MemoryStore {
   }
 
   private hydrateFromEnvAndFiles() {
+    ensureAppDirectories(appPaths);
     const dotEnv = parseLocalEnvFile(DOTENV_FILE);
     const fileEnv = parseLocalEnvFile(CREDENTIALS_FILE);
-    const dbCreds = db.getKv<Partial<CredentialsMap>>("credentials_local") || {};
+    const legacyDbCreds = db.getKv<Partial<CredentialsMap>>("credentials_local") || {};
+    secretsStore.migrateLegacyCredentials({
+      legacyKvCredentials: legacyDbCreds,
+      purgeLegacyKv: () => db.deleteKv("credentials_local"),
+    });
     for (const key of ENV_KEYS) {
-      const val = process.env[key] || dotEnv[key] || fileEnv[key] || dbCreds[key];
+      const val =
+        secretsStore.getSecret(key as SecretKeyName) ||
+        process.env[key] ||
+        dotEnv[key] ||
+        fileEnv[key] ||
+        legacyDbCreds[key];
       if (val) {
         this.credentials[key] = val;
         process.env[key] = val;
@@ -2790,22 +2801,25 @@ class MemoryStore {
   }
 
   saveCredentials(input: Partial<CredentialsMap>): void {
+    const secretUpdates: Partial<Record<SecretKeyName, string | null>> = {};
     for (const k of ENV_KEYS) {
       if (input[k] !== undefined && input[k] !== "") {
         this.credentials[k] = input[k];
         process.env[k] = input[k];
+        secretUpdates[k as SecretKeyName] = input[k]!;
       } else if (input[k] === "" && (k === "BNF_TELEGRAM_BOT_TOKEN" || k === "BNF_TELEGRAM_CHAT_ID")) {
         delete this.credentials[k];
         delete process.env[k];
+        secretUpdates[k as SecretKeyName] = "";
       }
     }
-    const lines = ["# Local Angel One settings; excluded from Git."];
-    for (const key of ENV_KEYS) {
-      const val = this.getCred(key);
-      lines.push(`${key}=${JSON.stringify(val)}`);
-    }
-    safePrivateWrite(CREDENTIALS_FILE, lines.join("\n") + "\n");
-    db.setKv("credentials_local", this.credentials);
+    secretsStore.saveSecrets(secretUpdates);
+    // Security policy: never store plaintext credentials in SQLite kv_state
+    db.deleteKv("credentials_local");
+  }
+
+  getConfigHealth() {
+    return getConfigHealthReport(appPaths, this.riskSettings);
   }
 
   updateRiskSettings(payload: unknown): RiskSettings {
@@ -11427,6 +11441,7 @@ class MemoryStore {
       rootDir: ROOT,
       config: cfg,
       inMemoryPayload: this.externalFeedPayload,
+      instrumentMap: this.instrumentMap,
     });
   }
 

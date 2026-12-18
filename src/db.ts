@@ -44,13 +44,11 @@ import type {
   UnderlyingPriceReconciliation,
 } from "./types.js";
 
-const ROOT = process.cwd();
-const DATA_DIR = path.join(ROOT, "data");
-const rawEnvDb = process.env.BNF_DB_PATH?.trim();
-export const DB_PATH =
-  rawEnvDb && rawEnvDb.toLowerCase() !== "true" && rawEnvDb.toLowerCase() !== "false"
-    ? path.resolve(ROOT, rawEnvDb)
-    : path.join(DATA_DIR, "bnf_research.sqlite");
+import { appPaths, ensureAppDirectories } from "./app_paths.js";
+
+const ROOT = appPaths.root;
+const DATA_DIR = appPaths.data;
+export const DB_PATH = appPaths.database;
 
 export class ResearchDatabase {
   private db: DatabaseSync | null = null;
@@ -87,6 +85,7 @@ export class ResearchDatabase {
 
   private connect(): void {
     try {
+      ensureAppDirectories();
       fs.mkdirSync(path.dirname(this.dbPath), { recursive: true });
       const db = new DatabaseSync(this.dbPath);
       db.exec(`
@@ -987,6 +986,15 @@ export class ResearchDatabase {
       return JSON.parse(row.value_json) as T;
     } catch {
       return null;
+    }
+  }
+
+  deleteKv(key: string): void {
+    if (!this.db) return;
+    try {
+      this.db.prepare("DELETE FROM kv_state WHERE key = ?").run(key);
+    } catch (err) {
+      this.recordDbError("deleteKv", err);
     }
   }
 

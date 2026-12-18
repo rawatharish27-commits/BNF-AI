@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
+import { appPaths } from "./app_paths.js";
 
-const ROOT = process.cwd();
-const LOG_DIR = path.join(ROOT, "logs");
-const LOG_FILE = path.join(LOG_DIR, "bnf_terminal.log");
+const ROOT = appPaths.root;
+const LOG_DIR = appPaths.logs;
+const LOG_FILE = appPaths.terminalLog;
 const MAX_LOG_BYTES = 512 * 1024;
 const MAX_RING_ENTRIES = 250;
 
@@ -14,6 +15,9 @@ const SECRET_KEYS = [
   "ANGEL_TOTP_SECRET",
   "BNF_TELEGRAM_BOT_TOKEN",
   "BNF_TELEGRAM_CHAT_ID",
+  "LLM_OPENAI_API_KEY",
+  "LLM_ANTHROPIC_API_KEY",
+  "LLM_OLLAMA_API_KEY",
   "api_key",
   "pin",
   "totp_secret",
@@ -41,8 +45,17 @@ export function redactSecrets(input: unknown): unknown {
   if (typeof input === "string") {
     let out = input
       .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [REDACTED]")
-      .replace(/bot\d+:[A-Za-z0-9_-]{20,}/gi, "bot[REDACTED]");
-    for (const envKey of ["ANGEL_API_KEY", "ANGEL_PIN", "ANGEL_TOTP_SECRET", "BNF_TELEGRAM_BOT_TOKEN"]) {
+      .replace(/bot\d+:[A-Za-z0-9_-]{20,}/gi, "bot[REDACTED]")
+      .replace(/sk-[A-Za-z0-9_-]{16,}/g, "sk-[REDACTED]");
+    for (const envKey of [
+      "ANGEL_API_KEY",
+      "ANGEL_PIN",
+      "ANGEL_TOTP_SECRET",
+      "BNF_TELEGRAM_BOT_TOKEN",
+      "LLM_OPENAI_API_KEY",
+      "LLM_ANTHROPIC_API_KEY",
+      "LLM_OLLAMA_API_KEY",
+    ]) {
       const secretVal = process.env[envKey];
       if (secretVal && secretVal.length >= 4) {
         out = out.split(secretVal).join("[REDACTED]");

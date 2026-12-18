@@ -434,6 +434,23 @@ The **Adaptive Multi-Scenario Decision Engine** upgrades the analytical architec
 
 #### Phase 11 — Implementation Safety & Acceptance Verification (`[x]` Complete)
 - **Objectives**: Comprehensive verification ensuring code integrity, strict read-only guarantees, and regression avoidance:
-  - Execution of **55 automated tests across all 7 suites** (`tests/blueprint.test.ts`, `tests/adaptive_engine.test.ts`, `tests/scenario_coverage.test.ts`, `tests/decision_governance.test.ts`, `tests/phase_c_regressions.test.ts`, `tests/phase_d_e.test.ts`, `tests/phase_f_replay.test.ts`).
-  - TypeScript strict compilation (`npm run build`) and linting (`npm run lint`) verification, **37/37 engines `PASS`**, SQLite WAL `integrity_check: ok`.
+  - Execution of automated unit & integration suites (`npm test`), TypeScript strict compilation (`npm run build`), linting (`npm run lint`), **37/37 engines `PASS`**, SQLite WAL `integrity_check: ok`.
   - Enforced read-only safety guard (`order_execution: false`): zero broker order placement or live execution routes.
+
+---
+
+## 9. Automatic Setup, Encrypted Secrets, Optional LLM & External Calendar Architecture
+
+### A. Zero-Manual-Config One-Click Setup & Encrypted Secret Storage
+- **Automatic Paths & Config (`src/app_paths.ts`, `src/config_manager.ts`)**: All `config/{calendars,instruments,providers}`, `data/{backups,history,imports,cache,runtime}`, `logs`, and `exports` directories initialize automatically on startup without touching user-modified JSON or existing SQLite WAL files. Starter thresholds stay flagged `starter_thresholds_unvalidated: true` until empirical walk-forward validation passes.
+- **Encrypted Secret Store (`src/secrets_store.ts`)**: Credentials entered via the **Settings -> Setup & Integrations Wizard** are persisted encrypted (`WINDOWS_DPAPI` via Windows DPAPI on `win32` hosts; `AES_256_GCM` local envelope fallback on Linux/Termux) in `data/secrets.enc.json` (gitignored), migrating and purging any legacy plaintext `credentials_local` entries from SQLite.
+- **3-Section Minimal Setup Wizard (`src/setup_wizard.ts`)**:
+  1. **Section A — Angel One SmartAPI**: `api_key`, `client_code`, `pin`, `totp_secret` + live auth & ScripMaster test (`/setup/angel-one`, `/setup/test/angel_one`).
+  2. **Section B — Telegram Alerts (Optional)**: `bot_token`, `chat_id` + `getMe` connectivity test (`/setup/telegram`, `/setup/test/telegram`).
+  3. **Section C — AI Supervisor LLM (Optional)**: Explicit provider selector (`NONE | OPENAI | ANTHROPIC | OLLAMA`), `base_url`, `model` discovery (`/llm/discover`), and optional `api_key` (not required for local Ollama). Falls back cleanly to deterministic rule-based diagnostics (`DETERMINISTIC_FALLBACK`) if disabled or unreachable, with zero ability to alter trading signals.
+- **16-Service State Machine Matrix (`GET /system/services`)**: Tracks `NOT_STARTED | STARTING | HEALTHY | DEGRADED | FAILED | STOPPING` across Config, Secrets Store, SQLite, Express HTTP, SmartAPI Auth/Master/WebSocket, History Backfill, Quality Gate, Engines (`E00-E36`), Paper Sim, Telegram, Supervisor, MCX Calendar, LLM Router, and External Feeds in **System Health**.
+
+### B. Official MCX Calendar Automation & Honest GIFT NIFTY Capability
+- **MCX Calendar Manager (`src/calendar/*`)**: Verifies `2026` trading/settlement holiday sessions (`morning_closed` vs `evening_closed`) against official MCX holiday disclosures (`GET /calendar/mcx/status`, `POST /calendar/mcx/refresh`), creates versioned backups before updating, and reports `2027` strictly as `NOT_PUBLISHED` / `UNKNOWN` when official circulars are unavailable (never fabricating holiday dates).
+- **External Provider Framework (`src/external/*`)**: Explicitly probes Angel One `OpenAPIScripMaster` for GIFT NIFTY (`checkAngelOneGiftNiftyCapability` -> `supported: false` when absent) and supports optional user-authorized Upstox/file feed adapters (`GET /external-feeds/providers`, `POST /external-feeds/upstox/refresh`). Missing feeds remain strictly `UNKNOWN`.
+- **Windows Runtime Note**: `START-BNF-AI.bat` and `deployment/windows/*.ps1` are statically verified alongside `scripts/bnf-ops.mjs` and mock DPAPI unit tests; live execution on a physical Windows host should be verified on the target Windows machine (`UNVERIFIED_ON_WINDOWS_HOST` inside this Linux container).

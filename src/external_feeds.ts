@@ -1,6 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { EvidenceLabel, ResearchConfig } from "./types.js";
+import { checkAngelOneGiftNiftyCapability, type BrokerGiftNiftyCapability } from "./external/gift_nifty_provider.js";
+import { evaluateMacroProviderHealth } from "./external/macro_provider.js";
+import { buildProviderObservationHealth, type ProviderObservationHealth } from "./external/provider_health.js";
+import { getExternalProviderRegistryList, type ExternalProviderDescriptor } from "./external/provider_registry.js";
+import type { EvidenceLabel, InstrumentMeta, ResearchConfig } from "./types.js";
 
 export type ExternalMacroKey = "USDINR" | "DXY" | "US10Y" | "CRUDE" | "FII_DII";
 
@@ -62,6 +66,12 @@ export interface ExternalFeedsSnapshot {
   unknown_count: number;
   summary_status: "ALL_UNKNOWN" | "PARTIAL_OBSERVED" | "OBSERVED";
   non_fabrication_policy: string;
+  angel_one_gift_nifty_capability?: BrokerGiftNiftyCapability;
+  provider_registry?: ExternalProviderDescriptor[];
+  provider_health?: {
+    gift_nifty: ProviderObservationHealth;
+    macro: Record<ExternalMacroKey, ProviderObservationHealth>;
+  };
 }
 
 export interface ExternalFeedsIngestPayload {
@@ -244,6 +254,7 @@ export function buildExternalFeedsSnapshot(params: {
   rootDir: string;
   config?: Partial<ResearchConfig>;
   inMemoryPayload?: ExternalFeedsIngestPayload | null;
+  instrumentMap?: Record<string, InstrumentMeta> | null;
   nowMs?: number;
   staleAfterSeconds?: number;
 }): ExternalFeedsSnapshot {
@@ -252,11 +263,14 @@ export function buildExternalFeedsSnapshot(params: {
   const cfg = params.config || {};
 
   // 1. GIFT NIFTY Adapter (external config file or explicit in-memory adapter payload; NEVER fabricated)
-  const fileGiftPath = process.env.BNF_GIFT_NIFTY_FILE || null;
+  const rawGiftEnv = String(process.env.BNF_GIFT_NIFTY_FILE || "").trim();
+  const fileGiftPath = rawGiftEnv && !["true", "false"].includes(rawGiftEnv.toLowerCase()) ? rawGiftEnv : null;
   const fileGiftRaw = fileGiftPath ? readConfinedJson(params.rootDir, fileGiftPath) : null;
+  const rawMacroEnv = String(process.env.BNF_MACRO_FEED_FILE || "").trim();
+  const fileMacroPath = rawMacroEnv && !["true", "false"].includes(rawMacroEnv.toLowerCase()) ? rawMacroEnv : null;
   const mergedInput = sanitizeExternalIngestPayload({
     gift_nifty: params.inMemoryPayload?.gift_nifty ?? fileGiftRaw,
-    macro: params.inMemoryPayload?.macro ?? (process.env.BNF_MACRO_FEED_FILE ? readConfinedJson(params.rootDir, process.env.BNF_MACRO_FEED_FILE) : null),
+    macro: params.inMemoryPayload?.macro ?? (fileMacroPath ? readConfinedJson(params.rootDir, fileMacroPath) : null),
     event_calendar: params.inMemoryPayload?.event_calendar ?? null,
   });
 
@@ -379,6 +393,24 @@ export function buildExternalFeedsSnapshot(params: {
     (calState.available ? 1 : 0);
   const totalAdapters = 1 + macroVals.length + 1;
 
+  const brokerCapability = checkAngelOneGiftNiftyCapability(params.instrumentMap);
+  const giftProviderHealth = buildProviderObservationHealth({
+    provider: giftState.source || (brokerCapability.supported ? "ANGEL_ONE_SMARTAPI" : "NOT_CONFIGURED"),
+    instrument: "GIFT_NIFTY",
+    sourceTimestamp: giftState.updated_at,
+    receiveTimestamp: giftState.available ? new Date(nowMs).toISOString() : null,
+    staleAfterSeconds: staleAfter,
+    nowMs,
+    availability: !giftState.updated_at
+      ? brokerCapability.supported
+        ? "NOT_CONFIGURED"
+        : "UNSUPPORTED_BY_BROKER"
+      : giftState.status === "STALE"
+      ? "STALE"
+      : "AVAILABLE",
+    error: giftState.available ? null : giftState.note,
+  });
+
   return {
     checked_at: new Date(nowMs).toISOString(),
     gift_nifty: giftState,
@@ -393,5 +425,11 @@ export function buildExternalFeedsSnapshot(params: {
         ? "PARTIAL_OBSERVED"
         : "ALL_UNKNOWN",
     non_fabrication_policy: "Unconfigured external feeds strictly return UNKNOWN (null value); zero values fabricated.",
+    angel_one_gift_nifty_capability: brokerCapability,
+    provider_registry: getExternalProviderRegistryList(),
+    provider_health: {
+      gift_nifty: giftProviderHealth,
+      macro: evaluateMacroProviderHealth(macro, nowMs, staleAfter * 24),
+    },
   };
 }

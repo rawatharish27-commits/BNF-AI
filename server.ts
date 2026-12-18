@@ -2,6 +2,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import express, { type Request, type Response } from "express";
+import { mcxCalendarManager } from "./src/calendar/calendar_manager.js";
 import { db } from "./src/db.js";
 import {
   ALL_ENGINE_CONTRACTS,
@@ -9,6 +10,10 @@ import {
   CODE_VERSION,
   evaluateQualityGate,
 } from "./src/engines_core.js";
+import { fetchUpstoxGiftNiftyQuote } from "./src/external/gift_nifty_provider.js";
+import { llmRouter } from "./src/llm/llm_router.js";
+import { LLM_PROVIDER_REGISTRY, normalizeLlmProviderId } from "./src/llm/provider_registry.js";
+import { setupWizard } from "./src/setup_wizard.js";
 import {
   ASSET_FRESHNESS_POLICIES,
   TIMEFRAME_FRESHNESS_POLICIES,
@@ -50,6 +55,7 @@ import type {
   CredentialsMap,
   Nifty500MemberRecord,
   ProvisionalReviewStatus,
+  RawRow,
   ResearchExecutionVariant,
   SignalLifecycleStage,
   TimeframeKey,
@@ -1099,6 +1105,36 @@ app.get("/external-feeds", (_req, res) => {
   res.json(store.getExternalFeedsStatus());
 });
 
+app.get("/external-feeds/providers", (_req, res) => {
+  const snap = store.getExternalFeedsStatus();
+  res.json({
+    checked_at: snap.checked_at,
+    angel_one_gift_nifty_capability: snap.angel_one_gift_nifty_capability,
+    providers: snap.provider_registry || [],
+    health: snap.provider_health || null,
+    gift_nifty: snap.gift_nifty,
+  });
+});
+
+app.post("/external-feeds/upstox/refresh", async (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  const token = String(req.body?.access_token || process.env.UPSTOX_ACCESS_TOKEN || "").trim();
+  const result = await fetchUpstoxGiftNiftyQuote({ accessToken: token });
+  if (!result.ok || !result.quote) {
+    return res.status(400).json({ ok: false, health: result.health, error: result.health.error });
+  }
+  const snap = store.ingestExternalFeeds({
+    gift_nifty: {
+      ltp: result.quote.ltp,
+      prev_close: result.quote.prev_close,
+      change_pct: result.quote.change_pct,
+      updated_at: result.quote.updated_at,
+      source: result.quote.source,
+    },
+  });
+  return res.json({ ok: true, health: result.health, external_feeds: snap });
+});
+
 app.post("/external-feeds/ingest", (req, res) => {
   if (!requireDashboardRequest(req, res)) return;
   res.json(store.ingestExternalFeeds(req.body));
@@ -1107,6 +1143,117 @@ app.post("/external-feeds/ingest", (req, res) => {
 app.post("/external-feeds/clear", (req, res) => {
   if (!requireDashboardRequest(req, res)) return;
   res.json(store.clearExternalFeeds());
+});
+
+app.get("/calendar/mcx/status", (_req, res) => {
+  res.json(mcxCalendarManager.getStatusReport());
+});
+
+app.post("/calendar/mcx/refresh", async (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  const rawYear = Number(req.body?.year ?? req.query.year ?? 2026);
+  const year = Number.isInteger(rawYear) && rawYear >= 2025 && rawYear <= 2035 ? rawYear : 2026;
+  const out = await mcxCalendarManager.refreshFromOfficialSource({ year });
+  if (out.activated) {
+    store.invalidateEngineCaches(false);
+  }
+  return res.json({
+    ...out,
+    calendar_status: mcxCalendarManager.getStatusReport(),
+  });
+});
+
+app.get("/config/health", (_req, res) => {
+  res.json(store.getConfigHealth());
+});
+
+app.get("/setup/status", (_req, res) => {
+  res.json({
+    ...setupWizard.getStatusReport(),
+    llm_providers: Object.values(LLM_PROVIDER_REGISTRY),
+  });
+});
+
+app.post("/setup/angel-one", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  const result = setupWizard.saveAngelOneConfig(req.body || {});
+  if (!result.ok) {
+    return res.status(400).json(result);
+  }
+  store.saveCredentials({
+    ANGEL_API_KEY: process.env.ANGEL_API_KEY || "",
+    ANGEL_CLIENT_CODE: process.env.ANGEL_CLIENT_CODE || "",
+    ANGEL_PIN: process.env.ANGEL_PIN || "",
+    ANGEL_TOTP_SECRET: process.env.ANGEL_TOTP_SECRET || "",
+  });
+  logEvent("AUDIT", "SETUP_WIZARD", "Saved encrypted Angel One credentials (secrets masked)");
+  return res.json(result);
+});
+
+app.post("/setup/telegram", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  const result = setupWizard.saveTelegramConfig(req.body || {});
+  if (!result.ok) {
+    return res.status(400).json(result);
+  }
+  store.saveCredentials({
+    BNF_TELEGRAM_BOT_TOKEN: process.env.BNF_TELEGRAM_BOT_TOKEN || "",
+    BNF_TELEGRAM_CHAT_ID: process.env.BNF_TELEGRAM_CHAT_ID || "",
+  });
+  logEvent("AUDIT", "SETUP_WIZARD", result.configured ? "Saved encrypted Telegram alert credentials" : "Cleared Telegram alert credentials");
+  return res.json(result);
+});
+
+app.post("/setup/llm", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  const result = setupWizard.saveLlmConfig(req.body || {});
+  if (!result.ok) {
+    return res.status(400).json(result);
+  }
+  logEvent("AUDIT", "SETUP_WIZARD", `Updated optional LLM provider config: ${result.settings?.provider || "NONE"}`);
+  return res.json(result);
+});
+
+app.post("/setup/test/:service", async (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  const svc = String(req.params.service || "").toLowerCase();
+  if (svc === "angel_one") {
+    const out = await setupWizard.testAngelOneConnection({
+      loginCheckFn: req.body?.live_login === true
+        ? async () => {
+            try {
+              const s = await ensureSession(true);
+              return { ok: s.validated, message: `Angel One live SmartAPI login verified (${s.source}).`, details: s };
+            } catch (err) {
+              return { ok: false, message: err instanceof Error ? err.message : "Angel One login failed." };
+            }
+          }
+        : undefined,
+    });
+    return res.status(out.ok ? 200 : 400).json(out);
+  }
+  if (svc === "telegram") {
+    const out = await setupWizard.testTelegramConnection();
+    return res.status(out.ok ? 200 : 400).json(out);
+  }
+  if (svc === "llm") {
+    const out = await setupWizard.testLlmConnection();
+    return res.status(out.ok ? 200 : 400).json(out);
+  }
+  return res.status(400).json({ detail: "Unsupported service. Expected angel_one | telegram | llm." });
+});
+
+app.post("/llm/discover", async (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+  const provider = body.provider !== undefined ? normalizeLlmProviderId(body.provider) : undefined;
+  const disc = await llmRouter.discoverModels({
+    provider,
+    api_key: typeof body.api_key === "string" ? body.api_key : undefined,
+    base_url: typeof body.base_url === "string" ? body.base_url : undefined,
+    selected_model: typeof body.model === "string" ? body.model : undefined,
+  });
+  return res.json(disc);
 });
 
 app.post("/scenarios/provisional/review", (req, res) => {
@@ -1207,6 +1354,44 @@ app.post("/library/seed", (req, res) => {
 
 app.get("/system/resources", (_req, res) => {
   res.json(store.getSystemResources());
+});
+
+app.get("/system/services", (_req, res) => {
+  const dbHealth = db.ping();
+  const integrity = db.integrityCheck();
+  const engines = buildEngineReport();
+  const alertRecords = db.loadAlertLedger(50);
+  const sup = store.getSupervisorStatus("BANKNIFTY");
+  const histCandles = store.historyPayload?.candles?.length ?? 0;
+  const firstTimestamp = store.liveLatest[0]?.timestamp;
+  const qualityGate = evaluateQualityGate({
+    rows: store.liveLatest as unknown as RawRow[],
+    lastQuoteIso: typeof firstTimestamp === "string" ? firstTimestamp : null,
+    lastDepthIso: store.depthEvents[0]?.timestamp ?? null,
+    hasGreeks: Array.isArray(store.greeksSnapshot?.contracts) && (store.greeksSnapshot.contracts as unknown[]).length > 0,
+  });
+
+  res.json(
+    setupWizard.evaluateServiceHealthMatrix({
+      sqliteConnected: dbHealth.connected,
+      sqliteIntegrityOk: integrity.ok,
+      sqliteError: dbHealth.last_error,
+      serverListening: true,
+      angelSessionActive: store.hasActiveSession(),
+      instrumentMasterCount: Object.keys(store.instrumentMap || {}).length,
+      wsState: wsLifecycleMachine.getState(),
+      historyAvailable: histCandles > 0 || db.listAvailableHistorySeries().length > 0,
+      historyBarCount: histCandles,
+      qualityGateReady: qualityGate.overall_state === "HEALTHY" && store.streamRunning,
+      engineHealthyCount: engines.counts?.PASS ?? 0,
+      engineTotalCount: ALL_ENGINE_CONTRACTS.length,
+      paperReady: histCandles >= 30 || db.listAvailableHistorySeries().length > 0,
+      telegramPaused: store.alertsPaused,
+      telegramFailedCount: alertRecords.filter((a) => String(a.state || "").toUpperCase() === "FAILED").length,
+      supervisorAgentsHealthy: sup.agents.filter((a) => a.status === "HEALTHY").length,
+      supervisorAgentsTotal: sup.agent_count,
+    })
+  );
 });
 
 app.get("/system/capabilities", (_req, res) => {

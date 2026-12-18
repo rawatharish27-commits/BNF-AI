@@ -1961,6 +1961,14 @@
 
           <div class="panel section-gap">
             <div class="panel-head">
+              <h2 class="panel-title">16-Service Startup &amp; Runtime State Machines</h2>
+              <span class="panel-meta mono" id="health-services-banner">Checking...</span>
+            </div>
+            <div id="health-services-matrix-list" class="divider-list"></div>
+          </div>
+
+          <div class="panel section-gap">
+            <div class="panel-head">
               <h2 class="panel-title">Integration Health &amp; Read-Only Safety Guard Matrix</h2>
               <div style="display:flex; gap:8px; align-items:center;">
                 <span class="tag-info mono">order_execution: false</span>
@@ -2096,6 +2104,95 @@
             <div id="cloud-snapshots-list" class="mono" style="font-size:11.5px; color:var(--text-secondary);">Sign in to view saved research snapshots.</div>
           </div>
 
+          <div class="panel section-gap" id="setup-wizard-panel">
+            <div class="panel-head">
+              <h2 class="panel-title">Setup &amp; Integrations Wizard (Minimal 3-Section Configuration · Encrypted Local Secrets)</h2>
+              <span class="panel-meta mono" id="setup-live-banner">Checking setup status...</span>
+            </div>
+            <div id="setup-summary-strip" class="metric-strip" style="margin-bottom:12px;"></div>
+            <div class="grid-3" style="gap:12px;">
+              <div class="panel" style="background:var(--bg-canvas); border:1px solid var(--border); padding:12px;">
+                <div class="panel-head" style="margin-bottom:8px;">
+                  <strong style="font-size:12.5px;">A. Angel One SmartAPI (Required for Live Feed)</strong>
+                  <span class="mono" style="font-size:11px;" id="wiz-angel-badge">--</span>
+                </div>
+                <div class="form-grid" style="grid-template-columns:1fr; gap:8px;">
+                  <div><label class="field-label" for="wiz-angel-key">API Key</label><input id="wiz-angel-key" class="input" type="password" placeholder="Enter new API Key to save/replace" /></div>
+                  <div><label class="field-label" for="wiz-angel-code">Client ID</label><input id="wiz-angel-code" class="input" type="text" placeholder="Client Code" /></div>
+                  <div><label class="field-label" for="wiz-angel-pin">PIN / MPIN</label><input id="wiz-angel-pin" class="input" type="password" placeholder="4-8 digit PIN" /></div>
+                  <div><label class="field-label" for="wiz-angel-totp">TOTP Base32 Secret</label><input id="wiz-angel-totp" class="input" type="password" placeholder="Base32 TOTP secret" /></div>
+                </div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:10px;">
+                  <button id="btn-wiz-save-angel" class="btn btn-primary btn-sm" type="button">Save Encrypted</button>
+                  <button id="btn-wiz-test-angel" class="btn btn-sm" type="button">Test Credentials</button>
+                </div>
+                <div id="wiz-angel-msg" class="mono" style="font-size:11px; color:var(--text-secondary); margin-top:6px;"></div>
+              </div>
+
+              <div class="panel" style="background:var(--bg-canvas); border:1px solid var(--border); padding:12px;">
+                <div class="panel-head" style="margin-bottom:8px;">
+                  <strong style="font-size:12.5px;">B. Telegram Research Alerts</strong>
+                  <span class="mono" style="font-size:11px;" id="wiz-tg-badge">--</span>
+                </div>
+                <div class="form-grid" style="grid-template-columns:1fr; gap:8px;">
+                  <div><label class="field-label" for="wiz-tg-token">Bot Token</label><input id="wiz-tg-token" class="input" type="password" placeholder="123456:ABC..." /></div>
+                  <div><label class="field-label" for="wiz-tg-chat">Chat ID</label><input id="wiz-tg-chat" class="input" type="text" placeholder="-100... or numeric ID" /></div>
+                </div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:10px;">
+                  <button id="btn-wiz-save-tg" class="btn btn-primary btn-sm" type="button">Save Telegram</button>
+                  <button id="btn-wiz-test-tg" class="btn btn-sm" type="button">Test Bot</button>
+                </div>
+                <div id="wiz-tg-msg" class="mono" style="font-size:11px; color:var(--text-secondary); margin-top:6px;"></div>
+              </div>
+
+              <div class="panel" style="background:var(--bg-canvas); border:1px solid var(--border); padding:12px;">
+                <div class="panel-head" style="margin-bottom:8px;">
+                  <strong style="font-size:12.5px;">C. Optional AI / LLM Provider</strong>
+                  <span class="mono" style="font-size:11px;" id="wiz-llm-badge">--</span>
+                </div>
+                <div class="form-grid" style="grid-template-columns:1fr; gap:8px;">
+                  <div>
+                    <label class="field-label" for="wiz-llm-provider">Provider (Read-Only Supervisor Summary Only)</label>
+                    <select id="wiz-llm-provider" class="select">
+                      <option value="NONE">Disabled (Deterministic Supervisor Only)</option>
+                      <option value="OLLAMA">Ollama (Local Runtime — No Key Needed)</option>
+                      <option value="OPENAI">OpenAI / ChatGPT API</option>
+                      <option value="ANTHROPIC">Anthropic / Claude API</option>
+                    </select>
+                  </div>
+                  <div><label class="field-label" for="wiz-llm-key">API Key (Hosted Providers Only)</label><input id="wiz-llm-key" class="input" type="password" placeholder="Not required for Ollama" /></div>
+                  <div><label class="field-label" for="wiz-llm-url">Base URL (optional)</label><input id="wiz-llm-url" class="input" type="text" placeholder="Auto default" /></div>
+                  <div><label class="field-label" for="wiz-llm-model">Model (optional / discovered)</label><input id="wiz-llm-model" class="input" type="text" placeholder="Auto-select or enter model" /></div>
+                </div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:10px;">
+                  <button id="btn-wiz-save-llm" class="btn btn-primary btn-sm" type="button">Save LLM</button>
+                  <button id="btn-wiz-discover-llm" class="btn btn-sm" type="button">Discover Models</button>
+                  <button id="btn-wiz-test-llm" class="btn btn-sm" type="button">Test Provider</button>
+                </div>
+                <div id="wiz-llm-msg" class="mono" style="font-size:11px; color:var(--text-secondary); margin-top:6px;"></div>
+              </div>
+            </div>
+            <div class="grid-2" style="margin-top:12px; gap:12px;">
+              <div class="panel" style="background:var(--bg-canvas); border:1px solid var(--border); padding:10px;">
+                <div class="panel-head" style="margin-bottom:6px;">
+                  <strong style="font-size:12px;">MCX Official Calendar Automation (2026 &amp; 2027)</strong>
+                  <div style="display:flex; gap:6px;">
+                    <button id="btn-mcx-refresh-2026" class="btn btn-sm" type="button">Verify 2026</button>
+                    <button id="btn-mcx-refresh-2027" class="btn btn-sm" type="button">Check 2027</button>
+                  </div>
+                </div>
+                <div id="wiz-mcx-cal-status" class="mono" style="font-size:11px; color:var(--text-secondary);">Loading MCX calendar status...</div>
+              </div>
+              <div class="panel" style="background:var(--bg-canvas); border:1px solid var(--border); padding:10px;">
+                <div class="panel-head" style="margin-bottom:6px;">
+                  <strong style="font-size:12px;">GIFT NIFTY &amp; External Feed Provider Capability</strong>
+                  <span class="mono" style="font-size:11px;" id="wiz-ext-summary">--</span>
+                </div>
+                <div id="wiz-ext-provider-status" class="mono" style="font-size:11px; color:var(--text-secondary);">Checking external providers...</div>
+              </div>
+            </div>
+          </div>
+
           <div class="grid-2 section-gap">
             <div class="panel">
               <div class="panel-head">
@@ -2103,7 +2200,7 @@
                 <span class="panel-meta" id="ops-conn-status">Status checking...</span>
               </div>
               <div class="form-grid">
-                <div><label class="field-label" for="cred-key">API Key</label><input id="cred-key" class="input" type="password" placeholder="Stored locally only" /></div>
+                <div><label class="field-label" for="cred-key">API Key</label><input id="cred-key" class="input" type="password" placeholder="Stored encrypted locally" /></div>
                 <div><label class="field-label" for="cred-code">Client Code</label><input id="cred-code" class="input" type="text" placeholder="Client ID" /></div>
                 <div><label class="field-label" for="cred-pin">MPIN / PIN</label><input id="cred-pin" class="input" type="password" /></div>
                 <div><label class="field-label" for="cred-totp">TOTP Base32 Secret</label><input id="cred-totp" class="input" type="password" /></div>
@@ -3062,7 +3159,7 @@
             state.supervisorData = supRes;
             renderSupervisorWorkspace();
           } else if (tab === "health") {
-            const [eng, res, logs, qual, hlth, strm, ledger, adec, tickTelem, tickRej, stPolicy, n500Cov, dbLedgers, mktData] = await Promise.all([
+            const [eng, res, logs, qual, hlth, strm, ledger, adec, tickTelem, tickRej, stPolicy, n500Cov, dbLedgers, mktData, svcMatrix] = await Promise.all([
               apiGet("/engines"),
               apiGet("/system/resources"),
               apiGet("/system/logs"),
@@ -3077,6 +3174,7 @@
               apiGet("/universe/nifty500/coverage").catch(() => null),
               apiGet("/db/ledgers").catch(() => null),
               apiGet("/market-data").catch(() => null),
+              apiGet("/system/services").catch(() => null),
             ]);
             state.engines = eng;
             state.tickTelemetry = tickTelem;
@@ -3084,18 +3182,21 @@
             state.storagePolicy = stPolicy;
             state.nifty500Coverage = n500Cov;
             state.dbLedgers = dbLedgers;
-            renderHealthWorkspace({ eng, res, logs, qual, hlth, strm, ledger, adec, tickTelem, tickRej, stPolicy, n500Cov, dbLedgers, mktData });
+            renderHealthWorkspace({ eng, res, logs, qual, hlth, strm, ledger, adec, tickTelem, tickRej, stPolicy, n500Cov, dbLedgers, mktData, svcMatrix });
           } else if (tab === "settings") {
-            const [cfg, conn, hist, ledger, scen] = await Promise.all([
+            const [cfg, conn, hist, ledger, scen, setupStat, mcxCalStat, extProv] = await Promise.all([
               apiGet("/config"),
               apiGet("/connection"),
               apiGet("/history"),
               apiGet("/alerts/ledger"),
               state.scenarios ? Promise.resolve(state.scenarios) : apiGet(`/scenarios?underlying=${state.underlying}&tf=${effectiveTf}`),
+              apiGet("/setup/status").catch(() => null),
+              apiGet("/calendar/mcx/status").catch(() => null),
+              apiGet("/external-feeds/providers").catch(() => null),
             ]);
             state.alertsPaused = Boolean(ledger.paused);
             state.scenarios = scen;
-            renderSettingsWorkspace({ cfg, conn, hist });
+            renderSettingsWorkspace({ cfg, conn, hist, setupStat, mcxCalStat, extProv });
           }
         } catch (err) {
           showToast(err.message || "Tab refresh failed.");
@@ -5051,6 +5152,18 @@
           </div>
         `).join("");
 
+        if (svcMatrix && $("health-services-matrix-list")) {
+          $("health-services-banner").textContent = `${svcMatrix.overall_live_status} · ${svcMatrix.healthy_count} HEALTHY / ${svcMatrix.degraded_count} DEGRADED / ${svcMatrix.failed_count} FAILED / ${svcMatrix.not_started_count} NOT_STARTED`;
+          $("health-services-matrix-list").innerHTML = (svcMatrix.services || []).map((s) => `
+            <div style="display:flex; justify-content:space-between; gap:10px; align-items:center; font-size:11.5px;">
+              <div>
+                <strong>#${s.order} ${esc(s.label)}</strong> ${s.optional ? '<span class="tag-muted">(opt)</span>' : ""}
+                <div style="font-size:11px; color:var(--text-secondary);">${esc(s.reason)}${s.missing_prerequisite ? ` · Missing: ${esc(s.missing_prerequisite)}` : ""}</div>
+              </div>
+              <span class="mono ${s.state === "HEALTHY" ? "tag-bull" : s.state === "FAILED" ? "tag-bear" : s.state === "DEGRADED" ? "tag-warn" : "tag-muted"}">${esc(s.state)}</span>
+            </div>
+          `).join("");
+        }
         const tt = tickTelem || {};
         $("health-tick-meta").textContent = `Last packet: ${fmtTime(tt.last_packet_at)} · Last accepted: ${fmtTime(tt.last_accepted_at)} · Depth Claimed: ${Boolean(n500Cov?.subscription?.depth_entitlement_claimed)}`;
         $("health-tick-telemetry-strip").innerHTML = `
@@ -5511,7 +5624,7 @@
       }
 
       // Page 15: Settings
-      function renderSettingsWorkspace({ cfg, conn, hist }) {
+      function renderSettingsWorkspace({ cfg, conn, hist, setupStat, mcxCalStat, extProv }) {
         $("ops-cfg-hash").textContent = `v${cfg.version} · ${String(cfg.config_hash || "").slice(0, 10)}`;
         const cfgBindings = [
           ["cfg-swing", cfg.swing_lookback], ["cfg-eqtol", cfg.equal_level_tolerance], ["cfg-disp", cfg.displacement_range_multiple],
@@ -5528,6 +5641,40 @@
         $("ops-decisions-list").innerHTML = decs.map((o) => `
           <div style="display:flex; justify-content:space-between; gap:10px; font-size:11.5px;"><span><strong>${esc(o.id)}</strong> · ${esc(o.decision)}: ${esc(o.resolution)}</span><span class="${biasClass(o.status)}">${esc(o.status)}</span></div>
         `).join("");
+
+        if (setupStat && $("setup-summary-strip")) {
+          const s = setupStat.sections || {};
+          $("setup-live-banner").textContent = `${setupStat.live_status_banner} · Store: ${setupStat.secrets_integrity?.backend || "--"} (${setupStat.secrets_integrity?.status || "--"})`;
+          $("setup-summary-strip").innerHTML = `
+            <div class="metric-cell"><span class="metric-label">Angel One Feed</span><span class="metric-val ${s.angel_one?.configured ? "tag-bull" : "tag-warn"}">${s.angel_one?.configured ? "Configured" : "Not Configured"}</span><span class="metric-sub">${esc(s.angel_one?.client_code_hint || "No raw secrets shown")}</span></div>
+            <div class="metric-cell"><span class="metric-label">Telegram Alerts</span><span class="metric-val ${s.telegram?.configured ? "tag-bull" : "tag-muted"}">${s.telegram?.configured ? "Configured" : "Not Configured"}</span><span class="metric-sub">${esc(s.telegram?.chat_id_hint || "Optional alerts")}</span></div>
+            <div class="metric-cell"><span class="metric-label">Optional LLM</span><span class="metric-val tag-info">${esc(s.llm?.mode_label || "DETERMINISTIC_ONLY")}</span><span class="metric-sub">${s.llm?.provider === "OLLAMA" ? "No API key needed" : s.llm?.api_key_configured ? "Key configured (masked)" : "Deterministic fallback"}</span></div>
+            <div class="metric-cell"><span class="metric-label">Config &amp; Starter</span><span class="metric-val ${setupStat.config_health?.status === "INVALID" ? "tag-bear" : "tag-warn"}">${esc(setupStat.config_health?.status || "DEGRADED")}</span><span class="metric-sub">${setupStat.config_health?.starter_thresholds_unvalidated ? "Starter thresholds unvalidated" : "Validated"}</span></div>
+          `;
+          $("wiz-angel-badge").textContent = s.angel_one?.configured ? "Configured" : "Not Configured";
+          $("wiz-tg-badge").textContent = s.telegram?.configured ? "Configured" : "Not Configured";
+          $("wiz-llm-badge").textContent = s.llm?.provider || "NONE";
+          if ($("wiz-llm-provider") && document.activeElement !== $("wiz-llm-provider")) $("wiz-llm-provider").value = s.llm?.provider || "NONE";
+          if ($("wiz-llm-url") && document.activeElement !== $("wiz-llm-url")) $("wiz-llm-url").value = s.llm?.base_url || "";
+          if ($("wiz-llm-model") && document.activeElement !== $("wiz-llm-model")) $("wiz-llm-model").value = s.llm?.model || "";
+        }
+        if (mcxCalStat && $("wiz-mcx-cal-status")) {
+          const y26 = mcxCalStat.years?.y2026;
+          const y27 = mcxCalStat.years?.y2027;
+          $("wiz-mcx-cal-status").innerHTML = `
+            <div><strong>2026:</strong> ${esc(y26?.status || "UNKNOWN")} (${fmtInt(y26?.holiday_count || 0)} entries) · ${esc(y26?.note || "")}</div>
+            <div style="margin-top:4px;"><strong>2027:</strong> <span class="tag-warn">${esc(y27?.status || "NOT_PUBLISHED")}</span> · ${esc(y27?.note || "")}</div>
+          `;
+        }
+        if (extProv && $("wiz-ext-provider-status")) {
+          const cap = extProv.angel_one_gift_nifty_capability;
+          const gn = extProv.gift_nifty;
+          $("wiz-ext-summary").textContent = gn?.status || "UNKNOWN";
+          $("wiz-ext-provider-status").innerHTML = `
+            <div><strong>Angel One GIFT NIFTY:</strong> ${cap?.supported ? "SUPPORTED" : "NOT_SUPPORTED_BY_BROKER"} — ${esc(cap?.reason || "")}</div>
+            <div style="margin-top:4px;"><strong>Active Feed:</strong> ${esc(gn?.status || "UNKNOWN")} · Source: ${esc(gn?.source || "NONE")} · Freshness: ${esc(extProv.health?.gift_nifty?.freshness || "UNKNOWN")}</div>
+          `;
+        }
       }
 
       // Event Bindings
@@ -5728,6 +5875,70 @@
         ob_minimum_body: Number($("cfg-ob").value), sweep_followup_bars: Number($("cfg-sweep").value),
         max_timestamp_skew_seconds: Number($("cfg-skew").value), threshold_profile: $("cfg-profile").value,
       }).then((u) => { dirtyConfigInputs.clear(); showToast(`Saved config version ${u.version}`); loadTabData("settings"); }).catch((e) => showToast(e.message)));
+
+      $("btn-wiz-save-angel")?.addEventListener("click", () => apiPost("/setup/angel-one", {
+        api_key: $("wiz-angel-key").value,
+        client_code: $("wiz-angel-code").value,
+        pin: $("wiz-angel-pin").value,
+        totp_secret: $("wiz-angel-totp").value,
+      }).then((r) => {
+        $("wiz-angel-msg").textContent = r.ok ? "Encrypted credentials saved cleanly." : (r.errors || []).join("; ");
+        showToast("Angel One credentials saved in encrypted store.");
+        loadTabData("settings");
+      }).catch((e) => { $("wiz-angel-msg").textContent = e.message; showToast(e.message); }));
+
+      $("btn-wiz-test-angel")?.addEventListener("click", () => apiPost("/setup/test/angel_one", { live_login: false })
+        .then((r) => { $("wiz-angel-msg").textContent = r.message; showToast(r.message); })
+        .catch((e) => { $("wiz-angel-msg").textContent = e.message; showToast(e.message); }));
+
+      $("btn-wiz-save-tg")?.addEventListener("click", () => apiPost("/setup/telegram", {
+        bot_token: $("wiz-tg-token").value,
+        chat_id: $("wiz-tg-chat").value,
+      }).then((r) => {
+        $("wiz-tg-msg").textContent = r.ok ? "Encrypted Telegram settings saved." : (r.errors || []).join("; ");
+        showToast("Telegram settings saved.");
+        loadTabData("settings");
+      }).catch((e) => { $("wiz-tg-msg").textContent = e.message; showToast(e.message); }));
+
+      $("btn-wiz-test-tg")?.addEventListener("click", () => apiPost("/setup/test/telegram", {})
+        .then((r) => { $("wiz-tg-msg").textContent = r.message; showToast(r.message); })
+        .catch((e) => { $("wiz-tg-msg").textContent = e.message; showToast(e.message); }));
+
+      $("btn-wiz-save-llm")?.addEventListener("click", () => apiPost("/setup/llm", {
+        provider: $("wiz-llm-provider").value,
+        api_key: $("wiz-llm-key").value,
+        base_url: $("wiz-llm-url").value,
+        model: $("wiz-llm-model").value,
+      }).then((r) => {
+        $("wiz-llm-msg").textContent = r.ok ? `LLM saved (${r.settings?.provider || "NONE"}).` : (r.errors || []).join("; ");
+        showToast("LLM provider settings saved.");
+        loadTabData("settings");
+      }).catch((e) => { $("wiz-llm-msg").textContent = e.message; showToast(e.message); }));
+
+      $("btn-wiz-discover-llm")?.addEventListener("click", () => apiPost("/llm/discover", {
+        provider: $("wiz-llm-provider").value,
+        api_key: $("wiz-llm-key").value,
+        base_url: $("wiz-llm-url").value,
+        model: $("wiz-llm-model").value,
+      }).then((r) => {
+        if (r.recommended_model && !$("wiz-llm-model").value) $("wiz-llm-model").value = r.recommended_model;
+        $("wiz-llm-msg").textContent = r.reachable
+          ? `Discovered ${r.discovered_models?.length || 0} model(s): ${(r.discovered_models || []).slice(0, 6).join(", ")}`
+          : `Unreachable: ${r.error || "Check endpoint/key"}`;
+        showToast($("wiz-llm-msg").textContent);
+      }).catch((e) => { $("wiz-llm-msg").textContent = e.message; showToast(e.message); }));
+
+      $("btn-wiz-test-llm")?.addEventListener("click", () => apiPost("/setup/test/llm", {})
+        .then((r) => { $("wiz-llm-msg").textContent = r.message; showToast(r.message); })
+        .catch((e) => { $("wiz-llm-msg").textContent = e.message; showToast(e.message); }));
+
+      $("btn-mcx-refresh-2026")?.addEventListener("click", () => apiPost("/calendar/mcx/refresh", { year: 2026 })
+        .then((r) => { showToast(r.result?.note || "MCX 2026 check completed."); loadTabData("settings"); })
+        .catch((e) => showToast(e.message)));
+
+      $("btn-mcx-refresh-2027")?.addEventListener("click", () => apiPost("/calendar/mcx/refresh", { year: 2027 })
+        .then((r) => { showToast(r.result?.note || "MCX 2027 check completed."); loadTabData("settings"); })
+        .catch((e) => showToast(e.message)));
 
       $("btn-conn-save-start").addEventListener("click", () => apiPost("/connection/start", {
         save_locally: true, api_key: $("cred-key").value, client_code: $("cred-code").value, pin: $("cred-pin").value,

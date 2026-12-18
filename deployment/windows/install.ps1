@@ -13,7 +13,7 @@ if ($NodeMajor -lt 22) {
   exit 1
 }
 
-Write-Host "[BNF-AI Windows] Installing dependencies, checking storage permissions & preserving .env/SQLite..."
+Write-Host "[BNF-AI Windows] Installing dependencies, initializing config/data directories & preserving existing DB/secrets..."
 node scripts/bnf-ops.mjs install
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-Write-Host "[BNF-AI Windows] Setup complete. Run START-BNF-AI.bat or deployment\windows\run.ps1."
+Write-Host "[BNF-AI Windows] Setup complete. Double-click START-BNF-AI.bat (or run deployment\windows\run.ps1) and enter keys in the UI Setup Wizard."

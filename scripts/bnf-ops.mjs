@@ -11,9 +11,12 @@ import { fileURLToPath } from "node:url";
 const ROOT = process.cwd();
 const IS_WIN = process.platform === "win32";
 const DATA_DIR = path.join(ROOT, "data");
+const CONFIG_DIR = path.join(ROOT, "config");
 const EXPORTS_DIR = path.join(ROOT, "exports");
 const LOGS_DIR = path.join(ROOT, "logs");
 const DB_PATH = path.join(DATA_DIR, "bnf_research.sqlite");
+const SECRETS_FILE = path.join(DATA_DIR, "secrets.enc.json");
+const RESEARCH_CONFIG_FILE = path.join(CONFIG_DIR, "research.json");
 const BACKUP_DIR = path.join(DATA_DIR, "backups");
 const PID_FILE = path.join(DATA_DIR, "bnf.pid");
 const LOG_FILE = path.join(LOGS_DIR, "bnf_terminal.log");
@@ -24,6 +27,32 @@ const LOCKFILE_PATH = path.join(ROOT, "package-lock.json");
 const BUN_LOCKFILE_PATH = path.join(ROOT, "bun.lock");
 const DEFAULT_MAX_LOG_BYTES = 5 * 1024 * 1024;
 const MOBILE_RAM_BUDGET_MB = 4096;
+
+const WORKSPACE_DIRS = [
+  CONFIG_DIR,
+  path.join(CONFIG_DIR, "calendars"),
+  path.join(CONFIG_DIR, "instruments"),
+  path.join(CONFIG_DIR, "providers"),
+  DATA_DIR,
+  BACKUP_DIR,
+  path.join(DATA_DIR, "history"),
+  path.join(DATA_DIR, "imports"),
+  path.join(DATA_DIR, "cache"),
+  path.join(DATA_DIR, "runtime"),
+  LOGS_DIR,
+  EXPORTS_DIR,
+];
+
+export function ensureWorkspaceDirectories(dirs = WORKSPACE_DIRS) {
+  const created = [];
+  for (const dir of dirs) {
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+      created.push(dir);
+    }
+  }
+  return created;
+}
 
 export function loadDotEnv(envFile = ENV_FILE) {
   if (!fs.existsSync(envFile)) return;
@@ -198,9 +227,9 @@ function resolveInstallArgs() {
 }
 
 function openDashboardWhenReady(url) {
-  const deadline = Date.now() + 25_000;
+  const deadline = Date.now() + 30_000;
   const poll = () => {
-    const req = http.get(`${url}/health`, (res) => {
+    const req = http.get(`${url}/system/services`, (res) => {
       res.resume();
       if (res.statusCode && res.statusCode < 400) {
         try {
@@ -230,20 +259,21 @@ function openDashboardWhenReady(url) {
 
 async function cmdInstall() {
   checkNodeVersion();
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.mkdirSync(LOGS_DIR, { recursive: true });
-  fs.mkdirSync(EXPORTS_DIR, { recursive: true });
-  fs.mkdirSync(BACKUP_DIR, { recursive: true });
+  ensureWorkspaceDirectories();
   const storage = checkStoragePermissions();
   if (!storage.ok) {
     console.error("[BNF-AI] Storage permission check failed:", JSON.stringify(storage.directories));
     process.exit(1);
   }
-  const envResult = ensureEnvWithoutOverwrite();
-  if (envResult.created) {
-    console.log("[BNF-AI] Created starter .env from .env.example — fill ANGEL_* credentials to enable live auto-connect.");
+  if (process.env.BNF_CREATE_DOTENV === "1") {
+    const envResult = ensureEnvWithoutOverwrite();
+    if (envResult.created) {
+      console.log("[BNF-AI] Created optional .env from .env.example.");
+    }
   } else if (fs.existsSync(ENV_FILE)) {
     console.log("[BNF-AI] Preserved existing .env configuration.");
+  } else {
+    console.log("[BNF-AI] Using built-in Setup Wizard & encrypted secret storage (manual .env creation is optional).");
   }
   if (fs.existsSync(DB_PATH)) {
     console.log("[BNF-AI] Preserved existing SQLite research database at", DB_PATH);
@@ -261,21 +291,24 @@ async function cmdInstall() {
 
 function cmdStart(args) {
   checkNodeVersion();
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.mkdirSync(LOGS_DIR, { recursive: true });
-  checkStoragePermissions([DATA_DIR, LOGS_DIR, EXPORTS_DIR]);
-  ensureEnvWithoutOverwrite();
+  ensureWorkspaceDirectories();
+  checkStoragePermissions([DATA_DIR, LOGS_DIR, EXPORTS_DIR, CONFIG_DIR]);
+  if (process.env.BNF_CREATE_DOTENV === "1") {
+    ensureEnvWithoutOverwrite();
+  }
   rotateLogFiles(LOGS_DIR);
 
   const PORT = Number(process.env.PORT || 3000);
   const dashUrl = `http://127.0.0.1:${PORT}`;
-  const hasCreds = Boolean(
+  const hasEnvCreds = Boolean(
     process.env.ANGEL_API_KEY &&
       process.env.ANGEL_CLIENT_CODE &&
       process.env.ANGEL_PIN &&
       process.env.ANGEL_TOTP_SECRET
   );
-  console.log(`[BNF-AI] Server target: ${dashUrl} | Auto-connect .env credentials: ${hasCreds ? "READY" : "NOT_CONFIGURED (manual/UI entry)"}`);
+  const hasEncSecrets = fs.existsSync(SECRETS_FILE);
+  const credSource = hasEnvCreds ? ".env" : hasEncSecrets ? "ENCRYPTED_STORE" : "SETUP_WIZARD_PENDING";
+  console.log(`[BNF-AI] Server target: ${dashUrl} | Credential source: ${credSource}`);
 
   const existingNodeOpts = String(process.env.NODE_OPTIONS || "");
   const boundedNodeOpts = existingNodeOpts.includes("--max-old-space-size")
@@ -287,6 +320,14 @@ function cmdStart(args) {
     openDashboardWhenReady(dashUrl);
   }
   if (args.includes("--daemon")) {
+    if (fs.existsSync(PID_FILE)) {
+      const prevPid = Number(fs.readFileSync(PID_FILE, "utf-8").trim());
+      if (Number.isInteger(prevPid) && prevPid > 0 && isPidAlive(prevPid)) {
+        console.log(JSON.stringify({ ok: true, mode: "daemon", already_running: true, pid: prevPid, url: dashUrl }, null, 2));
+        return;
+      }
+      fs.rmSync(PID_FILE, { force: true });
+    }
     const out = fs.openSync(DAEMON_LOG_FILE, "a");
     const child = spawn("npm", ["run", "dev"], {
       cwd: ROOT,
@@ -299,7 +340,7 @@ function cmdStart(args) {
     fs.writeFileSync(PID_FILE, String(child.pid), { encoding: "utf-8", mode: 0o600 });
     console.log(
       JSON.stringify(
-        { ok: true, mode: "daemon", url: dashUrl, pid: child.pid, log: DAEMON_LOG_FILE, auto_connect: hasCreds, node_options: boundedNodeOpts },
+        { ok: true, mode: "daemon", url: dashUrl, pid: child.pid, log: DAEMON_LOG_FILE, credential_source: credSource, node_options: boundedNodeOpts },
         null,
         2
       )
@@ -415,6 +456,8 @@ export async function getOpsStatusReport() {
     npm_lockfile_present: fs.existsSync(LOCKFILE_PATH),
     bun_lockfile_present: fs.existsSync(BUN_LOCKFILE_PATH),
     env_present: fs.existsSync(ENV_FILE),
+    encrypted_secrets_present: fs.existsSync(SECRETS_FILE),
+    research_config_present: fs.existsSync(RESEARCH_CONFIG_FILE),
     storage_writable: storage.ok,
     disk_free_mb: storage.disk_free_mb,
     sqlite_path: DB_PATH,

@@ -3640,11 +3640,21 @@ export interface SupervisorStatusReport {
   generated_at: string;
   agent_count: number;
   production_mutation_blocked: true;
-  llm_mode: "LOCAL_LLM" | "DETERMINISTIC_FALLBACK";
+  llm_mode: "LOCAL_LLM" | "HOSTED_LLM" | "DETERMINISTIC_FALLBACK";
+  llm_provider?: "NONE" | "OPENAI" | "ANTHROPIC" | "OLLAMA";
+  llm_model?: string | null;
+  llm_error?: string | null;
+  llm_diagnosis_summary?: {
+    incident_summary: string;
+    anomaly_diagnosis: string[];
+    engine_health_notes: string[];
+    psychology_audit_notes: string[];
+    evidence_inconsistencies: string[];
+    suggested_checks: string[];
+    rejected_mutation_directives: string[];
+  } | null;
   agents: SupervisorAgentHealth[];
   open_incidents: SupervisorIncidentRecord[];
   proposals: SupervisorProposalRecord[];
   recent_audits: SupervisorAuditEntry[];
 }
-
-

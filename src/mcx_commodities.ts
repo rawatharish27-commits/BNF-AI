@@ -338,7 +338,8 @@ export function loadMcxCalendar(
     };
   }
 
-  const envPath = process.env.BNF_MCX_HOLIDAYS_FILE?.trim() || null;
+  const rawEnvMcx = process.env.BNF_MCX_HOLIDAYS_FILE?.trim() || "";
+  const envPath = rawEnvMcx && !["true", "false"].includes(rawEnvMcx.toLowerCase()) ? rawEnvMcx : null;
   const chosenPath = calendarFile
     ? path.resolve(rootDir, calendarFile)
     : envPath
@@ -451,6 +452,7 @@ export function loadMcxCalendar(
       };
     }
 
+    const isOfficialVerified = Boolean((parsed as { official_verified?: unknown }).official_verified);
     return {
       status: "CONFIGURED",
       source,
@@ -458,7 +460,9 @@ export function loadMcxCalendar(
       valid_until: validUntil,
       holidays,
       special_sessions: specialSessions,
-      note: `Verified ${source} (${validFrom}..${validUntil}).`,
+      note: isOfficialVerified
+        ? `Verified official ${source} (${validFrom}..${validUntil}).`
+        : `Configured local ${source} (${validFrom}..${validUntil}); official MCX circular verification recommended.`,
     };
   } catch {
     return {
