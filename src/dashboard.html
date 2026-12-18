@@ -722,6 +722,7 @@
         <button class="nav-item" data-tab="evidence" type="button"><span class="nav-num">11</span><span>Evidence Ledger</span></button>
         <button class="nav-item" data-tab="replay" type="button"><span class="nav-num">12</span><span>Replay &amp; Backtest</span></button>
         <button class="nav-item" data-tab="paper" type="button"><span class="nav-num">13</span><span>Paper Simulation</span></button>
+        <button class="nav-item" data-tab="psychology" type="button"><span class="nav-num">19</span><span>Psychology Intel</span></button>
 
         <div class="nav-group-title">System &amp; Controls</div>
         <button class="nav-item" data-tab="health" type="button"><span class="nav-num">14</span><span>System Health</span></button>
@@ -2270,6 +2271,123 @@
             </div>
           </div>
         </section>
+
+        <!-- ================================================================ -->
+        <!-- PAGE 19: PSYCHOLOGY INTELLIGENCE -->
+        <!-- ================================================================ -->
+        <section id="ws-psychology" class="workspace">
+          <div class="panel">
+            <div class="panel-head">
+              <h2 class="panel-title">BNF-AI Psychology Intelligence (Non-Authoritative Governance Layer)</h2>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                <span id="psy-authority-badge" class="ev-tag ev-HYPOTHESIS">signal_authority = false</span>
+                <button id="btn-psy-refresh" class="btn btn-sm" type="button">Refresh</button>
+                <button id="btn-psy-compare" class="btn btn-primary btn-sm" type="button">Run Baseline vs Psychology OOS</button>
+              </div>
+            </div>
+            <div id="psy-summary-strip" class="metric-strip"></div>
+            <div style="font-size:11.5px; color:var(--text-secondary); margin-top:8px;" id="psy-confidence-disclosure"></div>
+          </div>
+
+          <div class="grid-2 section-gap">
+            <div class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title">P1 · Candle Psychology Engine</h2>
+                <span id="psy-candle-badge" class="ev-tag ev-DERIVED">CHECK</span>
+              </div>
+              <div id="psy-candle-body" class="divider-list"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title">P2 · Big Player Behaviour (Hypothesis / Proxy Only)</h2>
+                <span id="psy-bp-badge" class="ev-tag ev-HYPOTHESIS">HYPOTHESIS</span>
+              </div>
+              <div id="psy-bp-body" class="divider-list"></div>
+            </div>
+          </div>
+
+          <div class="grid-2 section-gap">
+            <div class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title">P3 · Chart Reading Psychology (10-Step Auction)</h2>
+                <span id="psy-chart-badge" class="ev-tag ev-DERIVED">CHECK</span>
+              </div>
+              <div id="psy-chart-body" class="divider-list"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title">P4 · Trap Psychology &amp; Lifecycle</h2>
+                <span id="psy-trap-badge" class="ev-tag ev-DERIVED">CHECK</span>
+              </div>
+              <div id="psy-trap-body" class="divider-list"></div>
+            </div>
+          </div>
+
+          <div class="grid-2 section-gap">
+            <div class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title">Evidence Independence Audit &amp; Decision Roles</h2>
+                <span class="panel-meta mono" id="psy-indep-meta">Correlated same-candle signals collapsed</span>
+              </div>
+              <div id="psy-governance-body" class="divider-list"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title">Validators (A/B/C) &amp; Central Supervisor Auditors</h2>
+                <span class="ev-tag ev-OBSERVED">auto_mutation_allowed = false</span>
+              </div>
+              <div id="psy-validators-body" class="divider-list"></div>
+            </div>
+          </div>
+
+          <div class="grid-2 section-gap">
+            <div class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title">Baseline vs Psychology OOS Comparison</h2>
+                <span class="panel-meta mono" id="psy-compare-verdict">Run comparison to evaluate</span>
+              </div>
+              <div id="psy-compare-body" class="divider-list"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title">Setup Failure Attribution Engine</h2>
+                <span class="panel-meta">Separates Data, System, Model, Market &amp; Sim artifacts</span>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+                <input id="psy-fattr-id" class="input" type="text" placeholder="Signal ID (e.g. SIG_SAMPLE_01)" style="flex:1; min-width:150px;" />
+                <select id="psy-fattr-outcome" class="select">
+                  <option value="LOSS">LOSS</option>
+                  <option value="SL_HIT">SL_HIT</option>
+                  <option value="WIN">WIN</option>
+                </select>
+                <button id="btn-psy-fattr" class="btn btn-sm" type="button">Attribute Failure</button>
+              </div>
+              <div id="psy-fattr-result" class="divider-list"></div>
+            </div>
+          </div>
+
+          <div class="panel section-gap">
+            <div class="panel-head">
+              <h2 class="panel-title">SQLite Psychology State Transitions &amp; Recent Observations</h2>
+              <span class="panel-meta mono" id="psy-history-meta">Append-only audit log</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Engine / Category</th>
+                    <th>Label</th>
+                    <th>Provenance</th>
+                    <th>State</th>
+                    <th>Summary</th>
+                  </tr>
+                </thead>
+                <tbody id="psy-history-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
       </main>
     </div>
   </div>
@@ -2347,6 +2465,7 @@
         paper: "13 · Paper Simulation",
         health: "14 · System Health",
         settings: "15 · Settings",
+        psychology: "19 · Psychology Intel",
       };
 
       const state = {
@@ -2397,6 +2516,9 @@
         alertsPaused: false,
         streamConnected: false,
         chartAnnotations: [],
+        psychologyData: null,
+        psychologyHistory: null,
+        psychologyCompare: null,
       };
       const dirtyConfigInputs = new Set();
       const CFG_INPUT_IDS = ["cfg-swing", "cfg-eqtol", "cfg-disp", "cfg-fvg", "cfg-ob", "cfg-sweep", "cfg-skew", "cfg-profile"];
@@ -2773,6 +2895,15 @@
               state.activeBacktest = await apiGet(`/scenarios/paper-eval?underlying=${state.underlying}&tf=${effectiveTf}&compare=1`);
             }
             renderPaperWorkspace();
+          } else if (tab === "psychology") {
+            const instQ = state.customInstrument ? `&instrument=${encodeURIComponent(state.customInstrument)}` : "";
+            const [psyRes, histRes] = await Promise.all([
+              apiGet(`/psychology?underlying=${encodeURIComponent(state.underlying)}&tf=${encodeURIComponent(effectiveTf)}${instQ}`),
+              apiGet(`/psychology/history?limit=25`),
+            ]);
+            state.psychologyData = psyRes;
+            state.psychologyHistory = histRes;
+            renderPsychologyWorkspace();
           } else if (tab === "health") {
             const [eng, res, logs, qual, hlth, strm, ledger, adec, tickTelem, tickRej, stPolicy, n500Cov, dbLedgers] = await Promise.all([
               apiGet("/engines"),
@@ -4935,6 +5066,121 @@
         ].join("");
       }
 
+      // Page 19: Psychology Intelligence
+      function renderPsychologyWorkspace() {
+        const rep = state.psychologyData;
+        if (!rep) return;
+        const g = rep.governance || {};
+        const conf = g.confidence_breakdown || {};
+        const indep = g.independence_audit || {};
+        const c = rep.candle_psychology || {};
+        const bp = rep.big_player_behaviour || {};
+        const ch = rep.chart_psychology || {};
+        const tr = rep.trap_psychology || {};
+        const vals = rep.validators || {};
+
+        $("psy-summary-strip").innerHTML = `
+          <div class="metric-cell"><span class="metric-label">Evidence Completeness</span><span class="metric-val">${conf.evidence_completeness_pct != null ? fmtNum(conf.evidence_completeness_pct, 0) + "%" : "--"}</span><span class="metric-sub">Raw obs: ${fmtInt(g.total_observations || 0)} · Provisional: ${fmtInt(g.provisional_count || 0)}</span></div>
+          <div class="metric-cell"><span class="metric-label">Independent Groups</span><span class="metric-val tag-info">${fmtInt(indep.independent_group_count || 0)} / ${fmtInt(indep.raw_evidence_count || 0)}</span><span class="metric-sub">Collapsed: ${fmtInt(indep.collapsed_duplicate_count || 0)} same-bar</span></div>
+          <div class="metric-cell"><span class="metric-label">Scenario Support</span><span class="metric-val">${conf.scenario_support_pct != null ? fmtNum(conf.scenario_support_pct, 0) + "%" : "UNKNOWN"}</span><span class="metric-sub">Conflicts: ${fmtInt(g.contradiction_count || 0)} · HTF/LTF: ${g.htf_ltf_conflict ? "CONFLICTED" : "ALIGNED"}</span></div>
+          <div class="metric-cell"><span class="metric-label">Empirical Reliability</span><span class="metric-val ${conf.empirical_status === "CALIBRATED" ? "tag-bull" : "tag-warn"}">${conf.empirical_reliability_pct != null ? fmtNum(conf.empirical_reliability_pct, 1) + "%" : esc(conf.empirical_status || "UNKNOWN")}</span><span class="metric-sub">OOS sample n=${fmtInt(conf.sample_size || 0)}</span></div>
+        `;
+        $("psy-confidence-disclosure").textContent = `${rep.instrument} (${rep.timeframe}) · ${conf.disclosure || ""} Direct signal authority: ${String(g.direct_signal_authority === true)}.`;
+
+        $("psy-candle-badge").textContent = `${safeStatus(c.classification)} (${c.is_completed_bar ? "CONFIRMED_BAR" : "PROVISIONAL"})`;
+        $("psy-candle-badge").className = `ev-tag ${c.is_completed_bar ? (c.direction === "BULLISH" ? "ev-OBSERVED" : c.direction === "BEARISH" ? "ev-HYPOTHESIS" : "ev-DERIVED") : "ev-UNKNOWN"}`;
+        const cm = c.metrics || {};
+        $("psy-candle-body").innerHTML = [
+          ["Direction / Zero-Range", `${safeStatus(c.direction)} · zero_range=${Boolean(cm.zero_range_bar)}`],
+          ["Body / Upper / Lower Wick", `${cm.body_ratio != null ? fmtNum(cm.body_ratio, 3) : "null"} / ${cm.upper_wick_ratio != null ? fmtNum(cm.upper_wick_ratio, 3) : "null"} / ${cm.lower_wick_ratio != null ? fmtNum(cm.lower_wick_ratio, 3) : "null"}`],
+          ["Close Loc / Range vs ATR", `${cm.close_location != null ? fmtNum(cm.close_location, 3) : "null"} / ${cm.range_expansion_atr != null ? fmtNum(cm.range_expansion_atr, 2) + "x" : "UNKNOWN"}`],
+          ["Relative Vol / Vol Context", `${cm.relative_volume != null ? fmtNum(cm.relative_volume, 2) + "x" : "UNKNOWN"} (${safeStatus(c.pattern_context?.volume_context)})`],
+          ["Pattern & Context Gate", `${safeStatus(c.pattern_context?.pattern, "NONE")} · supported=${Boolean(c.pattern_context?.context_supported)} (${safeStatus(c.pattern_context?.interpretation_note, "")})`],
+          ["Limitations", (c.limitations || []).join(" ") || "None"],
+        ].map(([k, v]) => `<div style="display:flex; justify-content:space-between; gap:10px; font-size:11.5px;"><span>${esc(k)}</span><strong class="mono" style="text-align:right;">${esc(v)}</strong></div>`).join("");
+
+        $("psy-bp-badge").textContent = `${safeStatus(bp.provenance, "HYPOTHESIS")} · DELTA ${safeStatus(bp.delta_status, "UNKNOWN")}`;
+        $("psy-bp-body").innerHTML = [
+          ["Scientific Boundary", bp.scientific_boundary_note || "Institutional buyer/seller identity is NEVER observed; inference only."],
+          ["Aggressor / Depth / OI", `Aggressor=${safeStatus(bp.aggressor_classification_status)} · Depth=${safeStatus(bp.depth_status)} · OI=${safeStatus(bp.oi_positioning_status)}`],
+          ["Hypothesis Headline", bp.hypothesis_headline || "No active institutional-footprint hypothesis."],
+          ...(bp.observations || []).map((o) => [
+            `${o.signal_type} [${o.provenance}]`,
+            `${o.direction} · ${o.observed_condition}`,
+          ]),
+          ...(!(bp.observations || []).length ? [["Active Behaviour Hypotheses", "No absorption, sweep, or exhaustion candidate active on current bar."]] : []),
+        ].map(([k, v]) => `<div style="display:flex; justify-content:space-between; gap:10px; font-size:11.5px;"><span>${esc(k)}</span><strong class="mono" style="text-align:right;">${esc(v)}</strong></div>`).join("");
+
+        const seqArr = Array.isArray(ch.analysis_sequence) ? ch.analysis_sequence : [];
+        $("psy-chart-badge").textContent = `${safeStatus(ch.htf_context?.alignment)} · BOS ${safeStatus(ch.swing_structure?.bos_freshness)}`;
+        $("psy-chart-badge").className = `ev-tag ${ch.htf_context?.conflict_detected ? "ev-HYPOTHESIS" : "ev-DERIVED"}`;
+        $("psy-chart-body").innerHTML = [
+          ["Swing Structure & BOS", `${safeStatus(ch.swing_structure?.bias)} · BOS=${safeStatus(ch.swing_structure?.bos_freshness)} (age ${ch.swing_structure?.latest_break_age_bars ?? "--"} bars)`],
+          ["Price Location / Auction", `${safeStatus(ch.price_location?.zone)} (${ch.price_location?.range_position_pct != null ? fmtNum(ch.price_location.range_position_pct, 1) + "%" : "--"}) · ${safeStatus(ch.auction_context?.acceptance_state)}`],
+          ["HTF / LTF Context", `HTF=${safeStatus(ch.htf_context?.htf_bias)} vs LTF=${safeStatus(ch.htf_context?.ltf_bias)} (${safeStatus(ch.htf_context?.alignment)})`],
+          ...seqArr.slice(0, 5).map((s) => [`${s.step}. ${s.stage}`, s.finding]),
+          ["Invalidation & Alternative", `${ch.invalidation_and_alternative?.invalidation_reason || "--"} | Alt: ${ch.invalidation_and_alternative?.alternative_scenario || "--"}`],
+        ].map(([k, v]) => `<div style="display:flex; justify-content:space-between; gap:10px; font-size:11.5px;"><span>${esc(k)}</span><strong class="mono" style="text-align:right;">${esc(v)}</strong></div>`).join("");
+
+        const trapsAll = [...(tr.active_traps || []), ...(tr.invalidated_or_expired_traps || [])];
+        $("psy-trap-badge").textContent = `ACTIVE ${fmtInt((tr.active_traps || []).length)} · BLOCKED ${fmtInt(tr.sweep_without_reclaim_blocked_count || 0)}`;
+        $("psy-trap-body").innerHTML = [
+          ["Trap Confirmation Gate", `Sweep-without-reclaim blocked: ${fmtInt(tr.sweep_without_reclaim_blocked_count || 0)} · Continuation acceptance: ${fmtInt(tr.acceptance_not_labeled_false_breakout_count || 0)}`],
+          ...trapsAll.map((t) => [
+            `${t.trap_type} (${t.lifecycle_stage})`,
+            `${t.follow_through_status} @ ${t.reference_level != null ? fmtNum(t.reference_level) : "--"} · transitions=${(t.state_transitions || []).length}`,
+          ]),
+          ...(!trapsAll.length ? [["Active / Historical Traps", "No confirmed or invalidated trap events on visible window."]] : []),
+        ].map(([k, v]) => `<div style="display:flex; justify-content:space-between; gap:10px; font-size:11.5px;"><span>${esc(k)}</span><strong class="mono" style="text-align:right;">${esc(v)}</strong></div>`).join("");
+
+        $("psy-indep-meta").textContent = `Raw=${indep.raw_evidence_count ?? 0} -> Independent=${indep.independent_group_count ?? 0} (same_candle_guard=${Boolean(indep.same_candle_multi_signal_prevented)})`;
+        $("psy-governance-body").innerHTML = (g.decision_roles || []).slice(0, 8).map((r) => `
+          <div style="display:flex; justify-content:space-between; gap:10px; font-size:11.5px;">
+            <span><strong>${esc(r.label)}</strong> <span class="ev-tag ev-${esc(r.provenance)}">${esc(r.provenance)}</span></span>
+            <span class="mono">${esc(r.role)}</span>
+          </div>
+        `).join("") || '<div class="tag-muted" style="font-size:11.5px;">No non-empty governance roles on current slice.</div>';
+
+        const supAuditors = rep.supervisor_audit?.auditors || [];
+        $("psy-validators-body").innerHTML = [
+          ["Validator A (Math)", `${vals.validator_a?.passed ? "PASSED" : "FAILED"} (${vals.validator_a?.checks_run ?? 0} checks)`],
+          ["Validator B (Event/No-Lookahead)", `${vals.validator_b?.passed ? "PASSED" : "FAILED"} (lookahead=${vals.validator_b?.lookahead_violations ?? 0}, leaks=${vals.validator_b?.provisional_leak_count ?? 0})`],
+          ["Validator C (Empirical OOS)", `${safeStatus(vals.validator_c?.calibration_status, "UNKNOWN")} (n=${vals.validator_c?.sample_size ?? 0}, precision=${vals.validator_c?.detection_precision != null ? fmtNum(vals.validator_c.detection_precision * 100, 1) + "%" : "UNKNOWN"})`],
+          ...supAuditors.map((a) => [
+            `${a.auditor}`,
+            `${a.status} (human_approval=${Boolean(a.human_approval_required)})`,
+          ]),
+        ].map(([k, v]) => `<div style="display:flex; justify-content:space-between; gap:10px; font-size:11.5px;"><span>${esc(k)}</span><strong class="mono">${esc(v)}</strong></div>`).join("");
+
+        const cmp = state.psychologyCompare || vals.baseline_vs_psychology;
+        if (cmp) {
+          const cObj = cmp.comparison || cmp;
+          $("psy-compare-verdict").textContent = cObj.incremental_value?.verdict || "--";
+          $("psy-compare-body").innerHTML = [
+            ["Bars Evaluated", fmtInt(cObj.bars_evaluated || 0)],
+            ["Baseline OOS", `Trades=${fmtInt(cObj.baseline?.signals_count || 0)} · Win%=${cObj.baseline?.win_rate_pct != null ? fmtNum(cObj.baseline.win_rate_pct, 1) + "%" : "--"} · Exp=${cObj.baseline?.expectancy_pts != null ? fmtNum(cObj.baseline.expectancy_pts) + " pts" : "--"} · FP=${fmtInt(cObj.baseline?.false_positives || 0)}`],
+            ["Psychology Enhanced OOS", `Trades=${fmtInt(cObj.psychology_enhanced?.signals_count || 0)} · Filtered=${fmtInt(cObj.psychology_enhanced?.filtered_weak_signals || 0)} · Exp=${cObj.psychology_enhanced?.expectancy_pts != null ? fmtNum(cObj.psychology_enhanced.expectancy_pts) + " pts" : "--"}`],
+            ["Verdict & Authority", `${safeStatus(cObj.incremental_value?.verdict)} · authority=${Boolean(cObj.incremental_value?.decision_authority_granted)} (${cObj.incremental_value?.reason || ""})`],
+          ].map(([k, v]) => `<div style="display:flex; justify-content:space-between; gap:10px; font-size:11.5px;"><span>${esc(k)}</span><strong class="mono" style="text-align:right;">${esc(v)}</strong></div>`).join("");
+        } else {
+          $("psy-compare-verdict").textContent = "Not run yet";
+          $("psy-compare-body").innerHTML = '<div class="tag-muted" style="font-size:11.5px;">Click "Run Baseline vs Psychology OOS" to benchmark baseline scenarios vs psychology-filtered out-of-sample performance.</div>';
+        }
+
+        const obsRows = state.psychologyHistory?.observations || [];
+        $("psy-history-meta").textContent = `${obsRows.length} SQLite observation(s) · ${(state.psychologyHistory?.state_history || []).length} transition(s)`;
+        $("psy-history-body").innerHTML = obsRows.slice(0, 20).map((o) => `
+          <tr>
+            <td class="mono">${esc(fmtTime(o.eventTime))}</td>
+            <td class="mono">${esc(o.engineId)} / ${esc(o.category)}</td>
+            <td><strong>${esc(o.label)}</strong></td>
+            <td><span class="ev-tag ev-${esc(o.provenance)}">${esc(o.provenance)}</span></td>
+            <td class="mono">${esc(o.state)}</td>
+            <td style="font-size:11px;">${esc(o.summary)}</td>
+          </tr>
+        `).join("") || '<tr><td colspan="6" class="tag-muted">No persisted psychology observations yet.</td></tr>';
+      }
+
       // Page 15: Settings
       function renderSettingsWorkspace({ cfg, conn, hist }) {
         $("ops-cfg-hash").textContent = `v${cfg.version} · ${String(cfg.config_hash || "").slice(0, 10)}`;
@@ -5250,6 +5496,34 @@
         renderCommoditiesWorkspace();
       });
       $("btn-mcx-sync")?.addEventListener("click", () => apiPost("/commodities/sync").then((r) => showToast(r.message || "Started MCX commodities history sync.")).catch((e) => showToast(e.message)));
+
+      $("btn-psy-refresh")?.addEventListener("click", () => loadTabData("psychology"));
+      $("btn-psy-compare")?.addEventListener("click", () => {
+        const effectiveTf = state.timeframe === "TICK" ? "5m" : state.timeframe;
+        const instQ = state.customInstrument ? `&instrument=${encodeURIComponent(state.customInstrument)}` : "";
+        apiGet(`/psychology/compare?underlying=${encodeURIComponent(state.underlying)}&tf=${encodeURIComponent(effectiveTf)}${instQ}`)
+          .then((res) => {
+            state.psychologyCompare = res;
+            showToast(`Comparison verdict: ${res.comparison?.incremental_value?.verdict || "DONE"}`);
+            loadTabData("psychology");
+          })
+          .catch((e) => showToast(e.message));
+      });
+      $("btn-psy-fattr")?.addEventListener("click", () => {
+        const signalId = ($("psy-fattr-id")?.value || "").trim() || "SIG_MANUAL_CHECK";
+        const outcome = $("psy-fattr-outcome")?.value || "LOSS";
+        const effectiveTf = state.timeframe === "TICK" ? "5m" : state.timeframe;
+        apiGet(`/psychology/failure-attribution?signal_id=${encodeURIComponent(signalId)}&outcome=${encodeURIComponent(outcome)}&underlying=${encodeURIComponent(state.underlying)}&tf=${encodeURIComponent(effectiveTf)}`)
+          .then((rep) => {
+            $("psy-fattr-result").innerHTML = [
+              ["Attribution ID", rep.attribution_id],
+              ["Primary Class / Category", `${rep.root_cause_class} / ${rep.primary_category}`],
+              ["Responsible Layers", (rep.responsible_layers || []).join(", ")],
+              ["Summary", rep.summary],
+            ].map(([k, v]) => `<div style="display:flex; justify-content:space-between; gap:10px; font-size:11.5px;"><span>${esc(k)}</span><strong class="mono" style="text-align:right;">${esc(v)}</strong></div>`).join("");
+          })
+          .catch((e) => showToast(e.message));
+      });
 
       window.addEventListener("resize", () => {
         if (state.tab === "overview") scheduleChartDraw();

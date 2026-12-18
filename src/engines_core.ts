@@ -33,6 +33,7 @@ import type {
   TradeSideMethod,
   ZoneLifecycleState,
 } from "./types.js";
+import { extractOptionPartsFromSymbol } from "./data_contract.js";
 
 export const CODE_VERSION = "2.7.0-blueprint";
 
@@ -582,55 +583,246 @@ export const ALL_ENGINE_CONTRACTS: EngineContractSpec[] = [
 export interface InstrumentValidationResult {
   valid: boolean;
   instrument: string;
-  asset_class: "SPOT" | "FUTURES" | "OPTIONS" | string;
+  asset_class: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | "COMMODITY" | string;
   state: "ACTIVE" | "EXPIRED" | "ROLLOVER" | "REJECTED";
   reason: string;
+  code?: string;
+  resolved_token?: string | null;
+}
+
+function findInstrumentMapMatch(
+  instrumentMap: Record<string, InstrumentMeta>,
+  inst: string,
+  token?: string
+): {
+  byInstrument: { key: string; meta: InstrumentMeta; keyToken: string } | null;
+  byToken: { key: string; meta: InstrumentMeta; keyToken: string } | null;
+} {
+  let byInstrument: { key: string; meta: InstrumentMeta; keyToken: string } | null = null;
+  let byToken: { key: string; meta: InstrumentMeta; keyToken: string } | null = null;
+  const cleanTok = String(token || "").trim();
+  const cleanInst = String(inst || "").trim().toUpperCase();
+
+  for (const [key, meta] of Object.entries(instrumentMap)) {
+    const [, splitTok] = key.includes(":") ? key.split(":", 2) : ["", ""];
+    const metaTok = String(meta.token || splitTok || "").trim();
+    if (!byInstrument && String(meta.instrument || "").trim().toUpperCase() === cleanInst) {
+      byInstrument = { key, meta, keyToken: metaTok };
+    }
+    if (cleanTok && !byToken && metaTok === cleanTok) {
+      byToken = { key, meta, keyToken: metaTok };
+    }
+  }
+  return { byInstrument, byToken };
 }
 
 export function validateInstrumentContract(
-  row: Pick<RawRow, "instrument" | "asset_class" | "expiry" | "strike" | "option_type" | "underlying" | "timestamp">,
+  row: Pick<
+    RawRow,
+    "instrument" | "asset_class" | "expiry" | "strike" | "option_type" | "underlying" | "timestamp" | "exchange" | "token"
+  >,
   instrumentMap: Record<string, InstrumentMeta>,
-  referenceDateIso?: string
+  referenceDateIso?: string,
+  opts?: { rejectUnknown?: boolean; requireDerivativeExpiry?: boolean }
 ): InstrumentValidationResult {
   const inst = String(row.instrument || "").trim();
   if (!inst) {
-    return { valid: false, instrument: inst, asset_class: row.asset_class, state: "REJECTED", reason: "Empty instrument symbol." };
+    return {
+      valid: false,
+      instrument: inst,
+      asset_class: row.asset_class,
+      state: "REJECTED",
+      reason: "Empty instrument symbol.",
+      code: "EMPTY_INSTRUMENT",
+    };
   }
-  if (!["SPOT", "FUTURES", "OPTIONS", "EQUITY"].includes(row.asset_class)) {
-    return { valid: false, instrument: inst, asset_class: row.asset_class, state: "REJECTED", reason: "Unsupported asset_class." };
+  if (!["SPOT", "FUTURES", "OPTIONS", "EQUITY", "COMMODITY"].includes(row.asset_class)) {
+    return {
+      valid: false,
+      instrument: inst,
+      asset_class: row.asset_class,
+      state: "REJECTED",
+      reason: `Unsupported asset_class '${String(row.asset_class)}'.`,
+      code: "UNSUPPORTED_ASSET_CLASS",
+    };
   }
+
+  const { byInstrument, byToken } = findInstrumentMapMatch(instrumentMap || {}, inst, row.token);
+  const metaEntry = byInstrument;
+  const meta = metaEntry?.meta;
+  const rowToken = row.token ? String(row.token).trim() : "";
+
+  if (rowToken && byToken && String(byToken.meta.instrument || "").trim().toUpperCase() !== inst.toUpperCase()) {
+    return {
+      valid: false,
+      instrument: inst,
+      asset_class: row.asset_class,
+      state: "REJECTED",
+      reason: `Wrong token / token-to-symbol conflict: token '${rowToken}' belongs to '${byToken.meta.instrument}', not '${inst}'.`,
+      code: "TOKEN_SYMBOL_CONFLICT",
+      resolved_token: byToken.keyToken,
+    };
+  }
+  if (rowToken && metaEntry?.keyToken && metaEntry.keyToken !== rowToken) {
+    return {
+      valid: false,
+      instrument: inst,
+      asset_class: row.asset_class,
+      state: "REJECTED",
+      reason: `Wrong token for '${inst}': received '${rowToken}', expected '${metaEntry.keyToken}'.`,
+      code: "WRONG_TOKEN",
+      resolved_token: metaEntry.keyToken,
+    };
+  }
+  if (opts?.rejectUnknown && Object.keys(instrumentMap || {}).length > 0 && !metaEntry) {
+    return {
+      valid: false,
+      instrument: inst,
+      asset_class: row.asset_class,
+      state: "REJECTED",
+      reason: `Unknown instrument '${inst}' not present in registered instrument master.`,
+      code: "UNKNOWN_INSTRUMENT",
+    };
+  }
+  if (meta && meta.asset_class !== row.asset_class) {
+    return {
+      valid: false,
+      instrument: inst,
+      asset_class: row.asset_class,
+      state: "REJECTED",
+      reason: `Asset class mismatch for '${inst}': received '${row.asset_class}', registered as '${meta.asset_class}'.`,
+      code: "ASSET_CLASS_MISMATCH",
+    };
+  }
+
   if (row.asset_class === "SPOT" && (inst.includes("-FUT") || inst.includes("-CE") || inst.includes("-PE") || inst.endsWith("-EQ"))) {
-    return { valid: false, instrument: inst, asset_class: row.asset_class, state: "REJECTED", reason: "Spot identity contaminated with derivative or equity suffix." };
+    return {
+      valid: false,
+      instrument: inst,
+      asset_class: row.asset_class,
+      state: "REJECTED",
+      reason: "Spot identity contaminated with derivative or equity suffix.",
+      code: "SPOT_CONTAMINATION",
+    };
   }
   if (row.asset_class === "EQUITY" && (inst.includes("-FUT") || inst.includes("-CE") || inst.includes("-PE") || inst.endsWith("-SPOT"))) {
-    return { valid: false, instrument: inst, asset_class: row.asset_class, state: "REJECTED", reason: "Equity identity contaminated with index/derivative suffix." };
+    return {
+      valid: false,
+      instrument: inst,
+      asset_class: row.asset_class,
+      state: "REJECTED",
+      reason: "Equity identity contaminated with index/derivative suffix.",
+      code: "EQUITY_CONTAMINATION",
+    };
   }
-  if (row.asset_class === "FUTURES" && inst.endsWith("-SPOT")) {
-    return { valid: false, instrument: inst, asset_class: row.asset_class, state: "REJECTED", reason: "Futures identity cannot merge with Spot identity." };
+  if (row.asset_class === "FUTURES" && (inst.endsWith("-SPOT") || inst.endsWith("-EQ") || inst.includes("-CE-") || inst.includes("-PE-"))) {
+    return {
+      valid: false,
+      instrument: inst,
+      asset_class: row.asset_class,
+      state: "REJECTED",
+      reason: "Futures identity cannot merge with Spot/Equity/Options identity.",
+      code: "FUTURES_CONTAMINATION",
+    };
   }
+  if (row.asset_class === "COMMODITY" && (inst.endsWith("-SPOT") || inst.endsWith("-EQ") || inst.includes("-CE-") || inst.includes("-PE-"))) {
+    return {
+      valid: false,
+      instrument: inst,
+      asset_class: row.asset_class,
+      state: "REJECTED",
+      reason: "MCX Commodity identity contaminated with non-commodity suffix.",
+      code: "COMMODITY_CONTAMINATION",
+    };
+  }
+
   if (row.asset_class === "OPTIONS") {
-    const meta = Object.values(instrumentMap).find((m) => m.instrument === inst);
     const exp = row.expiry || meta?.expiry;
     const strike = row.strike ?? meta?.strike;
-    const optType = row.option_type || meta?.option_type;
-    if (!exp || strike == null || (optType !== "CE" && optType !== "PE")) {
+    const rowOptType = row.option_type ? String(row.option_type).trim().toUpperCase() : null;
+    const metaOptType = meta?.option_type ? String(meta.option_type).trim().toUpperCase() : null;
+    const optType = rowOptType || metaOptType;
+    if (!exp || strike == null || !Number.isFinite(Number(strike)) || Number(strike) <= 0 || (optType !== "CE" && optType !== "PE")) {
       return {
         valid: false,
         instrument: inst,
         asset_class: row.asset_class,
         state: "REJECTED",
-        reason: "Options contract requires explicit expiry, strike, and CE/PE type.",
+        reason: "Options contract requires explicit expiry, positive strike, and CE/PE type.",
+        code: "INVALID_OPTION_CONTRACT",
+      };
+    }
+    if (rowOptType && metaOptType && rowOptType !== metaOptType) {
+      return {
+        valid: false,
+        instrument: inst,
+        asset_class: row.asset_class,
+        state: "REJECTED",
+        reason: `Wrong CE/PE mapping for '${inst}': row specifies '${rowOptType}' vs master '${metaOptType}'.`,
+        code: "OPTION_TYPE_MISMATCH",
+      };
+    }
+    if (row.strike != null && meta?.strike != null && Math.abs(Number(row.strike) - Number(meta.strike)) > 1e-6) {
+      return {
+        valid: false,
+        instrument: inst,
+        asset_class: row.asset_class,
+        state: "REJECTED",
+        reason: `Wrong option strike for '${inst}': row strike ${row.strike} mismatches master strike ${meta.strike}.`,
+        code: "OPTION_STRIKE_MISMATCH",
+      };
+    }
+    const symParts = extractOptionPartsFromSymbol(inst);
+    if (symParts.optionType && optType !== symParts.optionType) {
+      return {
+        valid: false,
+        instrument: inst,
+        asset_class: row.asset_class,
+        state: "REJECTED",
+        reason: `Wrong CE/PE mapping on '${inst}': symbol indicates '${symParts.optionType}', contract specifies '${optType}'.`,
+        code: "OPTION_TYPE_MISMATCH",
+      };
+    }
+    if (symParts.strike !== null && Math.abs(Number(strike) - symParts.strike) > 1e-6) {
+      return {
+        valid: false,
+        instrument: inst,
+        asset_class: row.asset_class,
+        state: "REJECTED",
+        reason: `Wrong option strike on '${inst}': symbol indicates ${symParts.strike}, contract specifies ${strike}.`,
+        code: "OPTION_STRIKE_MISMATCH",
       };
     }
   }
 
-  // Expiry validation
-  const meta = Object.values(instrumentMap).find((m) => m.instrument === inst);
+  // Expiry validation for Futures, Options, and MCX Commodities
   const expiryStr = row.expiry || meta?.expiry;
-  if (expiryStr && (row.asset_class === "FUTURES" || row.asset_class === "OPTIONS")) {
+  if ((row.asset_class === "FUTURES" || row.asset_class === "OPTIONS" || row.asset_class === "COMMODITY") && !expiryStr) {
+    if (opts?.requireDerivativeExpiry || metaEntry != null) {
+      return {
+        valid: false,
+        instrument: inst,
+        asset_class: row.asset_class,
+        state: "REJECTED",
+        reason: `Missing expiry on ${row.asset_class} contract '${inst}'.`,
+        code: "MISSING_EXPIRY",
+      };
+    }
+  }
+  if (expiryStr && (row.asset_class === "FUTURES" || row.asset_class === "OPTIONS" || row.asset_class === "COMMODITY")) {
     const refMs = referenceDateIso ? Date.parse(referenceDateIso) : Date.parse(row.timestamp) || Date.now();
     const expMs = Date.parse(expiryStr);
-    if (Number.isFinite(expMs) && Number.isFinite(refMs)) {
+    if (!Number.isFinite(expMs)) {
+      return {
+        valid: false,
+        instrument: inst,
+        asset_class: row.asset_class,
+        state: "REJECTED",
+        reason: `Invalid expiry format '${expiryStr}' on '${inst}'.`,
+        code: "INVALID_EXPIRY",
+      };
+    }
+    if (Number.isFinite(refMs)) {
       const refDay = new Date(refMs).toISOString().slice(0, 10);
       const expDay = new Date(expMs).toISOString().slice(0, 10);
       if (expDay < refDay) {
@@ -640,15 +832,33 @@ export function validateInstrumentContract(
           asset_class: row.asset_class,
           state: "EXPIRED",
           reason: `Wrong/expired contract: expiry ${expDay} is before ${refDay}.`,
+          code: "EXPIRED_CONTRACT",
+          resolved_token: metaEntry?.keyToken ?? (rowToken || null),
         };
       }
       if (expDay === refDay) {
-        return { valid: true, instrument: inst, asset_class: row.asset_class, state: "ROLLOVER", reason: `Expiry day (${expDay}) rollover active.` };
+        return {
+          valid: true,
+          instrument: inst,
+          asset_class: row.asset_class,
+          state: "ROLLOVER",
+          reason: `Expiry day (${expDay}) rollover active.`,
+          code: "ROLLOVER",
+          resolved_token: metaEntry?.keyToken ?? (rowToken || null),
+        };
       }
     }
   }
 
-  return { valid: true, instrument: inst, asset_class: row.asset_class, state: "ACTIVE", reason: "Valid isolated contract identity." };
+  return {
+    valid: true,
+    instrument: inst,
+    asset_class: row.asset_class,
+    state: "ACTIVE",
+    reason: "Valid isolated contract identity.",
+    code: "OK",
+    resolved_token: metaEntry?.keyToken ?? (rowToken || null),
+  };
 }
 
 // E02 Quality Gate Evaluation (independent quote & depth freshness + anomaly blocking)
@@ -1350,7 +1560,8 @@ export function buildTransitionId(
 // E01 Ingestion Quarantine & Capability Matrix
 export function ingestWithQuarantine(
   rows: RawRow[],
-  instrumentMap: Record<string, InstrumentMeta> = {}
+  instrumentMap: Record<string, InstrumentMeta> = {},
+  opts?: { rejectUnknown?: boolean; requireDerivativeExpiry?: boolean; referenceDateIso?: string }
 ): { valid: RawRow[]; quarantined: QuarantinedRecord[] } {
   const valid: RawRow[] = [];
   const quarantined: QuarantinedRecord[] = [];
@@ -1366,12 +1577,12 @@ export function ingestWithQuarantine(
       reason = "Missing or unparseable timestamp";
     } else if (typeof r.close !== "number" || !Number.isFinite(r.close) || r.close <= 0) {
       reason = "Invalid non-positive or non-finite close price";
-    } else if (!["SPOT", "FUTURES", "OPTIONS", "EQUITY"].includes(String(r.asset_class))) {
+    } else if (!["SPOT", "FUTURES", "OPTIONS", "EQUITY", "COMMODITY"].includes(String(r.asset_class))) {
       reason = `Unsupported asset_class '${String(r.asset_class)}'`;
     } else if (!String(r.instrument || "").trim()) {
       reason = "Missing instrument identifier";
     } else {
-      const cv = validateInstrumentContract(r, instrumentMap);
+      const cv = validateInstrumentContract(r, instrumentMap, opts?.referenceDateIso, opts);
       if (!cv.valid) {
         reason = cv.reason;
       }

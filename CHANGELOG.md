@@ -1,3 +1,22 @@
+## 2.7.3 — Master Contract Phase 3: REST/WebSocket Ingestion Hardening (2026-12-18)
+- Separated independent REST (`RestLifecycleMachine`) and WebSocket (`WsLifecycleMachine`) lifecycle machines plus explicit `auth_state`, `subscription_state`, auto-incrementing `connection_generation` (`WS-GEN-N`), and `SubscriptionConfirmationRecord` tracking (`src/types.ts`, `src/smartapi.ts`).
+- Separated packet capture (`captureRawPacket`), binary SmartAPI v2 packet decoding (`decodePacket`, including sequence numbers at bytes 27–34), contract/timestamp validation, and Part C2 `MarketObservation` mapping (`buildMarketObservation`, `processIncomingWsFrame`).
+- Added sequence gap tracking (`recordIngestionGap`, `IngestionGapRecord`), explicit backfill provenance tagging (`tagBackfillBars`), recovered interval completeness checks (`verifyRecoveredBackfillCompleteness`), and separated `REST_SNAPSHOT` vs `WEBSOCKET_LIVE` vs `HISTORICAL_BACKFILL` provenance.
+- Enforced honest persistence accounting (`insertRawEvents` and `saveHistoryCandles` write summaries): `persisted_ticks` now increments strictly on confirmed SQLite row commits and `failed_writes` / `persistence_attempted` capture `DB_UNAVAILABLE` failures accurately (`src/db.ts`, `src/store.ts`, `src/smartapi.ts`).
+- Enriched `GET /health`, `GET /ticks/telemetry`, and `GET /ingestion/state` (`server.ts`) and added `tests/phase3_ingestion_pipeline.test.ts` covering all 10 Contract Phase 3 acceptance cases; verified **157/157 tests PASS** across 27 test files + `compile_applet` + `lint_applet` clean.
+
+## 2.7.2 — Master Contract Phase 2: Data Source Registry & Instrument Master (2026-12-18)
+- Implemented canonical Part C1 `InstrumentIdentity`, `InstrumentDuplicateFinding`, and `InstrumentMasterVersionRecord` contracts (`src/types.ts`, `src/data_contract.ts`).
+- Added per-asset-class identity normalization & validation across all 5 classes (`SPOT`, `EQUITY`, `FUTURES`, `OPTIONS`, `COMMODITY`), token-to-symbol conflict checks, option strike & CE/PE suffix/master alignment checks, duplicate/conflict detection, and `COMMODITY` support in `validateInstrumentContract` and `ingestWithQuarantine` (`src/engines_core.ts`).
+- Added immutable SQLite versioning (`instrument_master_versions`, `instrument_identity_snapshots`, migration `2026-12-18-006-instrument-master-versions`) and point-in-time `resolveHistoricalInstrumentIdentity` so master refreshes never overwrite prior historical mappings (`src/db.ts`, `src/store.ts`).
+- Updated `src/smartapi.ts` and `src/mcx_commodities.ts` to populate full C1 metadata and register through `store.registerInstrumentMaster(...)`, plus added read-only `GET /instruments/versions` and `GET /instruments/resolve-historical` routes (`server.ts`).
+- Added `tests/phase2_instrument_registry.test.ts` (7 acceptance tests) covering all 8 Contract Phase 2 cases; verified **155/155 tests PASS** across 26 test files + `tsc` + `tsc --noEmit` clean.
+
+## 2.7.1 — Master Contract Phase 0/1 Audit & Expiry Regression Fix (2026-12-18)
+- Completed Phase 0 requirements freeze & Phase 1 full repository source audit (`FILE_INVENTORY.csv`, `REQUIREMENTS_TRACEABILITY.md`, `ENGINE_CATALOGUE.md`, `SCENARIO_CATALOGUE.md`, `EXISTING_ARCHITECTURE.md`, `OPEN_QUESTIONS.md`, `SOURCE_DEPENDENCY_GRAPH.md`, `FUNCTION_CALL_GRAPH.md`, `DATABASE_ACCESS_MAP.md`, `API_FLOW_MAP.md`, `EXISTING_DEFECT_REGISTER.md`).
+- **Fixed DEF-01 (`src/store.ts:7382`)**: Evaluated futures contract expiry (`EXPIRY_CONTRACT_EXPIRED` / `MISSING_EXPIRY`), 0-DTE gamma warning, and correlated exposure warnings on the empty-candle path of `compileTradeDecision`, restoring `tests/audit_regressions.test.ts` and full test suite to **150/150 PASS** across all 26 test files.
+- Updated `docs/BASELINE_AUDIT.md` with verified 2026-12-18 baseline findings (including `./True` vs `data/bnf_research.sqlite` DB split and Phases 2–29 contract backlog).
+
 ## 2.6.0 — Comprehensive Audit Remediation & Governance Verification (2026-12-17)
 - Added governance control suite (`docs/MASTER_REQUIREMENTS.md`, `docs/REQUIREMENTS_TRACEABILITY.csv`, `docs/IMPLEMENTATION_LEDGER.md`, phase acceptance reports, and `docs/FINAL_TECHNICAL_ACCEPTANCE_REPORT.md`).
 - Hardened SQLite write-error visibility (`db.ping()` `write_error_count` / `last_error`), symlink-confined backup restoration (`db.restoreBackup`), and external feed resolution (`realpathSync`).

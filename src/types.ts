@@ -113,6 +113,7 @@ export interface RawRow {
   instrument: string;
   asset_class: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | "COMMODITY" | string;
   exchange?: string;
+  token?: string;
   open?: number | null;
   high?: number | null;
   low?: number | null;
@@ -134,6 +135,11 @@ export interface RawRow {
   strike?: number | null;
   option_type?: string | null;
   source?: string;
+  source_mode?: "WEBSOCKET_LIVE" | "REST_SNAPSHOT" | "HISTORICAL_BACKFILL" | string;
+  connection_generation?: string | null;
+  process_time?: string;
+  persist_time?: string | null;
+  rejection_reason?: string | null;
   raw_ref?: string;
   evidence?: string;
   event_id?: string;
@@ -141,6 +147,28 @@ export interface RawRow {
   method?: string;
   quality?: QualityState | string;
   schema_version?: string;
+}
+
+export interface MarketObservation {
+  observationId: string;
+  instrumentId: string;
+  source: string;
+  sourceMode: "WEBSOCKET_LIVE" | "REST_SNAPSHOT" | "HISTORICAL_BACKFILL" | string;
+  eventTime: string | null;
+  receiveTime: string;
+  processTime: string;
+  persistTime: string | null;
+  sequence: number | null;
+  connectionGeneration: string | null;
+  timeframe: string | null;
+  open: number | null;
+  high: number | null;
+  low: number | null;
+  close: number | null;
+  volume: number | null;
+  qualityStatus: string;
+  provenance: string;
+  rejectionReason: string | null;
 }
 
 export interface ResearchEvent {
@@ -215,7 +243,11 @@ export interface CredentialsMap {
 export interface InstrumentMeta {
   token?: string;
   exchange?: string;
+  segment?: string;
   instrument: string;
+  symbol?: string;
+  trading_symbol?: string;
+  instrument_type?: string;
   asset_class: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | "COMMODITY";
   underlying: string;
   expiry?: string;
@@ -227,6 +259,48 @@ export interface InstrumentMeta {
   price_unit?: string | null;
   commodity_category?: McxCommodityCategory | null;
   trading_session?: string | null;
+  master_version?: string;
+  source_provenance?: string;
+}
+
+export interface InstrumentIdentity {
+  exchange: string;
+  segment: string;
+  assetClass: "SPOT" | "FUTURES" | "OPTIONS" | "EQUITY" | "COMMODITY";
+  underlying: string;
+  symbol: string;
+  tradingSymbol: string;
+  token: string;
+  instrumentType: string;
+  expiry: string | null;
+  strike: number | null;
+  optionType: "CE" | "PE" | null;
+  tickSize: number | null;
+  lotSize: number | null;
+  masterVersion: string;
+  canonicalInstrument?: string;
+  sourceProvenance?: string;
+}
+
+export interface InstrumentDuplicateFinding {
+  kind: "DUPLICATE_TOKEN" | "DUPLICATE_SYMBOL" | "TOKEN_SYMBOL_CONFLICT";
+  key_a: string;
+  key_b: string;
+  token: string;
+  instrument_a: string;
+  instrument_b: string;
+  detail: string;
+}
+
+export interface InstrumentMasterVersionRecord {
+  master_version: string;
+  source_provenance: string;
+  source_ref: string | null;
+  contract_count: number;
+  duplicate_count: number;
+  rejected_count: number;
+  created_at: string;
+  checksum: string;
 }
 
 export interface TokenGroup {
@@ -1752,6 +1826,7 @@ export interface AdaptiveDecisionReport {
   data_contract: ScopedDataContract;
   explanation: string;
   governance?: DecisionGovernanceReport;
+  psychology_intelligence?: PsychologyIntelligenceReport;
 }
 
 export interface AdaptiveSplitMetrics {
@@ -1964,15 +2039,24 @@ export interface TickTelemetryCounters {
   decoded_packets: number;
   recognized_instrument_packets: number;
   valid_price_ticks: number;
+  valid_ticks: number;
   accepted_ticks: number;
   rejected_ticks: number;
   duplicate_ticks: number;
   out_of_order_ticks: number;
+  persistence_attempted: number;
+  persisted_ticks: number;
   persisted_raw_ticks: number;
+  failed_writes: number;
+  reconnect_count: number;
   sampled_records: number;
   dropped_records: number;
+  sequence_gaps_detected: number;
+  raw_packets_captured: number;
   last_packet_at: string | null;
+  last_valid_tick_time: string | null;
   last_accepted_at: string | null;
+  last_persisted_tick_time: string | null;
   last_rejected_at?: string | null;
 }
 
@@ -2316,8 +2400,23 @@ export interface WsLifecycleTransition {
   timestamp: string;
 }
 
+export interface SubscriptionConfirmationRecord {
+  confirmation_id: string;
+  correlation_id: string;
+  connection_generation: string;
+  modes: number[];
+  exchange_tokens_count: number;
+  requested_at: string;
+  confirmed_at: string | null;
+  status: "PENDING" | "CONFIRMED" | "FAILED";
+  detail: string;
+}
+
 export interface WsLifecycleSnapshot {
   state: WsLifecycleState;
+  auth_state: "UNAUTHENTICATED" | "AUTHENTICATED" | "AUTH_FAILED";
+  subscription_state: "IDLE" | "SUBSCRIBING" | "SUBSCRIBED" | "SUBSCRIPTION_FAILED";
+  connection_generation: string;
   authenticated: boolean;
   subscribing: boolean;
   subscribed: boolean;
@@ -2330,6 +2429,77 @@ export interface WsLifecycleSnapshot {
   resubscribe_count: number;
   transitions_count: number;
   recent_transitions: WsLifecycleTransition[];
+  subscription_confirmations: SubscriptionConfirmationRecord[];
+}
+
+export type RestLifecycleState =
+  | "IDLE"
+  | "AUTHENTICATING"
+  | "READY"
+  | "REQUESTING"
+  | "NO_VALID_QUOTE"
+  | "RATE_LIMITED"
+  | "DEGRADED"
+  | "AUTH_FAILED";
+
+export interface RestLifecycleTransition {
+  from: RestLifecycleState;
+  to: RestLifecycleState;
+  reason: string;
+  timestamp: string;
+}
+
+export interface RestLifecycleSnapshot {
+  state: RestLifecycleState;
+  authenticated: boolean;
+  last_operation: string | null;
+  last_success_at: string | null;
+  last_no_valid_quote_at: string | null;
+  last_error: string | null;
+  requests_total: number;
+  requests_ok: number;
+  requests_failed: number;
+  no_valid_quote_count: number;
+  updated_at: string;
+  recent_transitions: RestLifecycleTransition[];
+}
+
+export interface RawPacketCaptureRecord {
+  capture_id: string;
+  connection_generation: string;
+  receive_time: string;
+  is_binary: boolean;
+  byte_length: number;
+  raw_hex_preview: string;
+  decode_status: "DECODED" | "DECODE_FAILED" | "CONTROL_FRAME";
+  decode_error: string | null;
+}
+
+export interface IngestionGapRecord {
+  gap_id: string;
+  instrument: string;
+  exchange: string;
+  connection_generation: string;
+  prev_sequence: number;
+  current_sequence: number;
+  missing_count: number;
+  detected_at: string;
+  recovered: boolean;
+  backfill_source: string | null;
+  verified_complete: boolean;
+}
+
+export interface BackfillCompletenessResult {
+  instrument: string;
+  interval: string;
+  source: string;
+  source_mode: "HISTORICAL_BACKFILL";
+  expected_intervals: number;
+  present_intervals: number;
+  missing_timestamps: string[];
+  complete: boolean;
+  recovered_gaps: number;
+  checked_at: string;
 }
 
 // ===== Phase 12 Ledger & Audit Persistence Types =====
@@ -2431,6 +2601,551 @@ export interface Nifty500BatchRunSummary {
   actionable_signals: number;
   scenarios_synced: number;
 }
+
+// =====================================================================
+// BNF-AI Psychology Intelligence Layer (P1 Candle, P2 Big Player, P3 Chart, P4 Trap)
+// =====================================================================
+
+export type PsychologyEngineId =
+  | "CandlePsychologyEngine"
+  | "BigPlayerBehaviourEngine"
+  | "ChartPsychologyEngine"
+  | "TrapPsychologyEngine";
+
+export type PsychologyCategory =
+  | "CANDLE"
+  | "BIG_PLAYER_BEHAVIOUR"
+  | "CHART_CONTEXT"
+  | "TRAP";
+
+export type PsychologyProvenance =
+  | "OBSERVED"
+  | "DERIVED"
+  | "PROXY"
+  | "HYPOTHESIS"
+  | "UNKNOWN";
+
+export type PsychologyObservationState =
+  | "PROVISIONAL"
+  | "ACTIVE"
+  | "CONFIRMED"
+  | "INVALIDATED"
+  | "EXPIRED"
+  | "UNKNOWN";
+
+export interface PsychologyEvidence {
+  evidenceId: string;
+  engineId: PsychologyEngineId;
+  instrumentId: string;
+  assetClass: string;
+  timeframe: TimeframeKey | string;
+  eventTime: string;
+  observationTime: string;
+  category: PsychologyCategory;
+  label: string;
+  direction: "BULLISH" | "BEARISH" | "NEUTRAL" | "MIXED" | "UNKNOWN";
+  provenance: PsychologyProvenance;
+  quality: FieldQualityStatus | string;
+  state: PsychologyObservationState;
+  isProvisional: boolean;
+  replayMode: "LIVE" | "HISTORICAL_REPLAY" | "UNKNOWN";
+  supportingEvidenceIds: string[];
+  contradictingEvidenceIds: string[];
+  independenceGroup: string;
+  invalidationCondition: string | null;
+  expiryCondition: string | null;
+  methodologyVersion: string;
+  summary: string;
+  metrics?: Record<string, unknown>;
+}
+
+export type CandlePsychologyClassification =
+  | "INITIATIVE_BUYING"
+  | "INITIATIVE_SELLING"
+  | "RESPONSIVE_BUYING"
+  | "RESPONSIVE_SELLING"
+  | "INDECISION"
+  | "ABSORPTION_CANDIDATE"
+  | "EXHAUSTION_CANDIDATE"
+  | "ACCEPTANCE"
+  | "REJECTION"
+  | "PROVISIONAL_FORMING"
+  | "UNKNOWN";
+
+export interface CandlePatternContext {
+  pattern: "HAMMER" | "SHOOTING_STAR" | "BULLISH_ENGULFING" | "BEARISH_ENGULFING" | "DOJI" | "PIN_BAR" | "NONE";
+  context_supported: boolean;
+  market_regime: MarketRegimeTag;
+  sr_context: "NEAR_SUPPORT" | "NEAR_RESISTANCE" | "MIDDLE_OF_RANGE" | "EXTREME" | "UNKNOWN";
+  trend_direction: "BULLISH" | "BEARISH" | "NEUTRAL" | "UNKNOWN";
+  volume_context: "HIGH_RVOL" | "NORMAL_RVOL" | "LOW_RVOL" | "UNKNOWN" | "NOT_SUPPORTED";
+  relative_range_atr: number | null;
+  location: "PREMIUM" | "DISCOUNT" | "EQUILIBRIUM" | "UNKNOWN";
+  follow_through: "CONFIRMED" | "FAILED" | "PENDING" | "UNKNOWN";
+  standalone_signal_blocked: true;
+  interpretation_note: string;
+}
+
+export interface CandlePsychologyMetrics {
+  body_ratio: number | null;
+  upper_wick_ratio: number | null;
+  lower_wick_ratio: number | null;
+  close_location: number | null;
+  range_expansion_atr: number | null;
+  relative_volume: number | null;
+  candle_overlap_ratio: number | null;
+  consecutive_direction_count: number;
+  consecutive_direction: "BULLISH" | "BEARISH" | "NEUTRAL";
+  gap_response: "GAP_UP_ACCEPTED" | "GAP_UP_REJECTED" | "GAP_DOWN_ACCEPTED" | "GAP_DOWN_REJECTED" | "FLAT" | "UNKNOWN";
+  bar_structure: "INSIDE_BAR" | "OUTSIDE_BAR" | "NORMAL";
+  follow_through_status: "CONFIRMED" | "FAILED" | "PENDING" | "UNKNOWN";
+  zero_range_bar: boolean;
+}
+
+export interface CandlePsychologyResult {
+  engine_id: "CandlePsychologyEngine";
+  methodology_version: string;
+  instrument: string;
+  asset_class: string;
+  timeframe: TimeframeKey;
+  bar_timestamp: string | null;
+  is_completed_bar: boolean;
+  status: FieldQualityStatus;
+  classification: CandlePsychologyClassification;
+  direction: "BULLISH" | "BEARISH" | "NEUTRAL" | "MIXED" | "UNKNOWN";
+  provenance: PsychologyProvenance;
+  metrics: CandlePsychologyMetrics;
+  pattern_context: CandlePatternContext;
+  evidence_items: PsychologyEvidence[];
+  limitations: string[];
+  signal_authority: false;
+}
+
+export type BigPlayerSignalType =
+  | "LARGE_ACTIVITY"
+  | "ABSORPTION_CANDIDATE"
+  | "REPLENISHMENT_OBSERVED"
+  | "LIQUIDITY_WITHDRAWAL"
+  | "PRICE_IMPACT_HIGH"
+  | "PRICE_IMPACT_LOW"
+  | "POSITIONING_CONTEXT"
+  | "EXHAUSTION_CANDIDATE"
+  | "INSTITUTIONAL_BEHAVIOUR_HYPOTHESIS";
+
+export interface BigPlayerObservationItem {
+  signal_type: BigPlayerSignalType;
+  label: string;
+  observed_condition: string;
+  provenance: "HYPOTHESIS" | "PROXY" | "UNKNOWN" | "DERIVED";
+  status: FieldQualityStatus;
+  direction: "BULLISH" | "BEARISH" | "NEUTRAL" | "UNKNOWN";
+  supporting_observations: string[];
+  limitations: string;
+}
+
+export interface BigPlayerBehaviourResult {
+  engine_id: "BigPlayerBehaviourEngine";
+  methodology_version: string;
+  instrument: string;
+  asset_class: string;
+  timeframe: TimeframeKey;
+  evaluated_at: string;
+  status: FieldQualityStatus;
+  provenance: "HYPOTHESIS" | "PROXY" | "UNKNOWN";
+  aggressor_classification_status: "SOURCE_PROVIDED" | "PROXY" | "UNKNOWN";
+  delta_status: "OBSERVED" | "PROXY" | "UNKNOWN";
+  depth_status: "AVAILABLE" | "STALE" | "UNKNOWN" | "NOT_SUPPORTED";
+  oi_positioning_status: "AVAILABLE" | "UNKNOWN" | "NOT_SUPPORTED";
+  hypothesis_headline: string;
+  scientific_boundary_note: string;
+  observations: BigPlayerObservationItem[];
+  evidence_items: PsychologyEvidence[];
+  limitations: string[];
+  signal_authority: false;
+}
+
+export interface ChartPsychologySnapshot {
+  engine_id: "ChartPsychologyEngine";
+  methodology_version: string;
+  snapshot_type: "CHART_CONTEXT_SNAPSHOT";
+  instrument: string;
+  asset_class: string;
+  timeframe: TimeframeKey;
+  evaluated_at: string;
+  status: FieldQualityStatus;
+  analysis_sequence: Array<{
+    step: number;
+    stage: string;
+    finding: string;
+    status: FieldQualityStatus | "CONFLICTED";
+    independence_group: string;
+  }>;
+  htf_context: {
+    alignment: "ALIGNED_BULLISH" | "ALIGNED_BEARISH" | "CONFLICTED" | "NEUTRAL" | "UNKNOWN";
+    htf_bias: "BULLISH" | "BEARISH" | "NEUTRAL" | "MIXED" | "UNKNOWN";
+    ltf_bias: "BULLISH" | "BEARISH" | "NEUTRAL" | "MIXED" | "UNKNOWN";
+    conflict_detected: boolean;
+    conflict_detail: string | null;
+  };
+  market_regime: MarketRegimeTag;
+  swing_structure: {
+    bias: "BULLISH" | "BEARISH" | "NEUTRAL" | "UNKNOWN";
+    latest_break_event: string | null;
+    latest_break_age_bars: number | null;
+    bos_freshness: "FRESH" | "EXPIRED" | "UNKNOWN";
+    protected_high: number | null;
+    protected_low: number | null;
+  };
+  price_location: {
+    zone: "PREMIUM" | "DISCOUNT" | "EQUILIBRIUM" | "UNKNOWN";
+    range_position_pct: number | null;
+    dealing_high: number | null;
+    dealing_low: number | null;
+  };
+  liquidity_map: {
+    eqh_count: number;
+    eql_count: number;
+    pdh: number | null;
+    pdl: number | null;
+    nearest_bsl: number | null;
+    nearest_ssl: number | null;
+  };
+  auction_context: {
+    poc: number | null;
+    vah: number | null;
+    val: number | null;
+    acceptance_state: "ACCEPTING_ABOVE_VA" | "ACCEPTING_BELOW_VA" | "INSIDE_VALUE" | "REJECTED_OUTSIDE_VALUE" | "UNKNOWN";
+    session_phase: MarketSessionPhase;
+  };
+  correlated_groups_used: string[];
+  invalidation_and_alternative: {
+    invalidation_level: number | null;
+    invalidation_reason: string;
+    alternative_scenario: string;
+  };
+  evidence_items: PsychologyEvidence[];
+  limitations: string[];
+  signal_authority: false;
+}
+
+export type TrapCategory =
+  | "BULL_TRAP_CANDIDATE"
+  | "BEAR_TRAP_CANDIDATE"
+  | "BUY_SIDE_LIQUIDITY_SWEEP"
+  | "SELL_SIDE_LIQUIDITY_SWEEP"
+  | "BREAKOUT_FAILURE"
+  | "BREAKDOWN_FAILURE"
+  | "LATE_ENTRY_TRAP_HYPOTHESIS"
+  | "STOP_RUN_HYPOTHESIS"
+  | "FAILED_AUCTION";
+
+export type TrapLifecycleStage =
+  | "NO_ACTIVE_TRAP"
+  | "LEVEL_IDENTIFIED"
+  | "LEVEL_BREACHED_UNCONFIRMED"
+  | "RECLAIM_OR_REJECTION_OBSERVED"
+  | "TRAP_CANDIDATE_AWAITING_FOLLOW_THROUGH"
+  | "TRAP_HYPOTHESIS_SUPPORTED"
+  | "CONTINUATION_ACCEPTANCE"
+  | "INVALIDATED"
+  | "EXPIRED";
+
+export interface TrapLifecycleRecord {
+  trap_id: string;
+  trap_type: TrapCategory;
+  lifecycle_stage: TrapLifecycleStage;
+  reference_level_name: string;
+  reference_level: number;
+  breach_time: string;
+  reclaim_time: string | null;
+  follow_through_status: "CONFIRMED" | "FAILED_TRAP_SUPPORTED" | "PENDING" | "INVALIDATED" | "UNKNOWN";
+  supporting_evidence_ids: string[];
+  contradictory_evidence_ids: string[];
+  invalidation_level: number;
+  invalidation_time: string | null;
+  evidence_age_bars: number;
+  calibration_status: "CALIBRATED" | "UNKNOWN";
+  hypothesis_label: string;
+  provenance: "HYPOTHESIS" | "DERIVED";
+  state_transitions: Array<{
+    from_stage: TrapLifecycleStage | null;
+    to_stage: TrapLifecycleStage;
+    timestamp: string;
+    reason: string;
+  }>;
+}
+
+export interface TrapPsychologyResult {
+  engine_id: "TrapPsychologyEngine";
+  methodology_version: string;
+  instrument: string;
+  asset_class: string;
+  timeframe: TimeframeKey;
+  evaluated_at: string;
+  status: FieldQualityStatus;
+  active_traps: TrapLifecycleRecord[];
+  invalidated_or_expired_traps: TrapLifecycleRecord[];
+  sweep_without_reclaim_blocked_count: number;
+  acceptance_not_labeled_false_breakout_count: number;
+  evidence_items: PsychologyEvidence[];
+  limitations: string[];
+  signal_authority: false;
+}
+
+export interface EvidenceIndependenceAudit {
+  raw_evidence_count: number;
+  independent_group_count: number;
+  collapsed_duplicate_count: number;
+  groups: Array<{
+    independence_group: string;
+    evidence_ids: string[];
+    engines: PsychologyEngineId[];
+    directions: string[];
+    collapsed_reason: string;
+  }>;
+  volume_delta_coupled: boolean;
+  same_candle_multi_signal_prevented: boolean;
+}
+
+export interface ThreePartConfidence {
+  evidence_completeness_pct: number;
+  scenario_support_pct: number | null;
+  empirical_reliability_pct: number | null;
+  empirical_status: "CALIBRATED" | "UNKNOWN";
+  sample_size: number;
+  disclosure: string;
+}
+
+export interface PsychologyGovernanceSummary {
+  enabled: boolean;
+  methodology_versions: Record<PsychologyEngineId, string>;
+  total_observations: number;
+  provisional_count: number;
+  hypothesis_only_count: number;
+  unknown_count: number;
+  contradiction_count: number;
+  htf_ltf_conflict: boolean;
+  decision_roles: Array<{
+    evidence_id: string;
+    category: PsychologyCategory;
+    label: string;
+    provenance: PsychologyProvenance;
+    role:
+      | "SUPPORTING_CANDIDATE"
+      | "DIRECTIONAL_CONTEXT"
+      | "HYPOTHESIS_CONTEXT"
+      | "CONTRADICTING_BULL_SCENARIO"
+      | "CONTRADICTING_BEAR_SCENARIO"
+      | "NO_TRADE_OR_DELAY_CONTEXT"
+      | "SETUP_DOWNGRADE_WARNING"
+      | "CONFLICT_PRESERVED"
+      | "PROVISIONAL_IGNORED";
+    detail: string;
+  }>;
+  independence_audit: EvidenceIndependenceAudit;
+  confidence_breakdown: ThreePartConfidence;
+  direct_signal_authority: false;
+}
+
+export interface PsychologyMathValidation {
+  validator: "Validator A — Mathematical Validator";
+  passed: boolean;
+  checks_run: number;
+  failures: string[];
+  checked_values: {
+    ratios_bounded_0_1: boolean;
+    zero_range_safe: boolean;
+    atr_non_negative: boolean;
+    missing_volume_not_zero_coerced: boolean;
+    timestamps_monotonic: boolean;
+  };
+}
+
+export interface PsychologyEventValidation {
+  validator: "Validator B — Event and Behaviour Validator";
+  passed: boolean;
+  lookahead_violations: number;
+  provisional_leak_count: number;
+  unrecorded_trap_transitions: number;
+  replay_tag_verified: boolean;
+  failures: string[];
+}
+
+export interface PsychologyEmpiricalMetrics {
+  validator: "Validator C — Empirical Performance Validator";
+  detection_precision: number | null;
+  detection_recall: number | null;
+  false_positive_rate: number | null;
+  false_negative_rate: number | null;
+  avg_time_to_detection_bars: number | null;
+  invalidation_rate: number | null;
+  sample_size: number;
+  calibration_status: "CALIBRATED" | "UNKNOWN";
+  regime_breakdown: Array<{
+    regime: string;
+    detections: number;
+    precision: number | null;
+    invalidation_rate: number | null;
+  }>;
+  timeframe_breakdown: Array<{
+    timeframe: string;
+    detections: number;
+    precision: number | null;
+  }>;
+}
+
+export interface BaselineVsPsychologyComparison {
+  instrument: string;
+  timeframe: TimeframeKey;
+  bars_evaluated: number;
+  baseline: {
+    signals_count: number;
+    win_rate_pct: number | null;
+    expectancy_pts: number | null;
+    false_positives: number;
+    max_drawdown_pts: number;
+  };
+  psychology_enhanced: {
+    signals_count: number;
+    filtered_weak_signals: number;
+    win_rate_pct: number | null;
+    expectancy_pts: number | null;
+    false_positives: number;
+    max_drawdown_pts: number;
+  };
+  incremental_value: {
+    expectancy_delta_pts: number | null;
+    false_positive_reduction: number;
+    decision_authority_granted: boolean;
+    verdict: "ADDED_VALUE" | "NO_MEASURABLE_GAIN" | "INSUFFICIENT_SAMPLE_UNKNOWN";
+    reason: string;
+  };
+}
+
+export interface PsychologyValidationSuite {
+  evaluated_at: string;
+  validator_a: PsychologyMathValidation;
+  validator_b: PsychologyEventValidation;
+  validator_c: PsychologyEmpiricalMetrics;
+  baseline_vs_psychology: BaselineVsPsychologyComparison | null;
+  overall_passed: boolean;
+}
+
+export type FailureCategory =
+  | "DATA_FAILURE"
+  | "CANDLE_PSYCHOLOGY_FAILURE"
+  | "BIG_PLAYER_HYPOTHESIS_FAILURE"
+  | "CHART_CONTEXT_FAILURE"
+  | "TRAP_DETECTION_FAILURE"
+  | "SCENARIO_FAILURE"
+  | "EVIDENCE_GOVERNANCE_FAILURE"
+  | "TRADE_PLAN_FAILURE"
+  | "RISK_VALIDATION_FAILURE"
+  | "PAPER_SIMULATION_ARTIFACT"
+  | "LIFECYCLE_DUPLICATE_FAILURE"
+  | "CALIBRATION_LIMITATION"
+  | "NONE";
+
+export type FailureRootCauseClass =
+  | "SYSTEM_DEFECT"
+  | "MODEL_LIMITATION"
+  | "MARKET_ADVERSE_OUTCOME"
+  | "DATA_FAILURE"
+  | "SIMULATION_ARTIFACT"
+  | "UNKNOWN_CAUSE";
+
+export interface FailureAttributionReport {
+  attribution_id: string;
+  signal_id: string;
+  instrument: string;
+  timeframe: string;
+  evaluated_at: string;
+  outcome: string;
+  pnl_points: number | null;
+  primary_category: FailureCategory;
+  root_cause_class: FailureRootCauseClass;
+  responsible_layers: string[];
+  findings: Array<{
+    layer: string;
+    category: FailureCategory;
+    root_cause_class: FailureRootCauseClass;
+    evidence_detail: string;
+  }>;
+  summary: string;
+}
+
+export type PsychologyAuditorName =
+  | "Candle Psychology Auditor"
+  | "Big Player Behaviour Auditor"
+  | "Chart Psychology Auditor"
+  | "Trap Psychology Auditor";
+
+export interface PsychologyAuditorFinding {
+  auditor: PsychologyAuditorName;
+  status: "HEALTHY" | "WARNING" | "BLOCKED" | "UNKNOWN";
+  checks_performed: string[];
+  warnings: string[];
+  unknown_boundaries: string[];
+  proposed_correction: string | null;
+  auto_mutation_allowed: false;
+  human_approval_required: true;
+}
+
+export interface PsychologySupervisorReport {
+  evaluated_at: string;
+  auditors: PsychologyAuditorFinding[];
+  all_14_supervisor_domains: string[];
+  production_mutation_blocked: true;
+}
+
+export interface PsychologyIntelligenceReport {
+  enabled: boolean;
+  generated_at: string;
+  instrument: string;
+  asset_class: string;
+  timeframe: TimeframeKey;
+  candle_psychology: CandlePsychologyResult;
+  big_player_behaviour: BigPlayerBehaviourResult;
+  chart_psychology: ChartPsychologySnapshot;
+  trap_psychology: TrapPsychologyResult;
+  governance: PsychologyGovernanceSummary;
+  validators: PsychologyValidationSuite;
+  supervisor_audit: PsychologySupervisorReport;
+}
+
+export interface PsychologyStateTransitionRecord {
+  transition_id: string;
+  evidence_id: string;
+  engine_id: PsychologyEngineId | string;
+  instrument_id: string;
+  previous_state: PsychologyObservationState | string | null;
+  next_state: PsychologyObservationState | string;
+  reason: string;
+  event_time: string;
+  recorded_at: string;
+  methodology_version: string;
+}
+
+export interface PsychologyReplayResultRecord {
+  replay_id: string;
+  instrument_id: string;
+  timeframe: string;
+  evaluated_at: string;
+  bars_evaluated: number;
+  baseline_expectancy: number | null;
+  psychology_expectancy: number | null;
+  false_positive_reduction: number;
+  verdict: string;
+  payload_json: string;
+}
+
+export interface PsychologyMethodVersionRecord {
+  engine_id: string;
+  methodology_version: string;
+  description: string;
+  recorded_at: string;
+}
+
 
 
 

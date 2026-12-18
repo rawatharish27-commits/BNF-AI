@@ -222,7 +222,11 @@ export function resolveMcxContractsFromMaster(
       mcxEntries[`MCX:${nearToken}`] = {
         token: nearToken,
         exchange: "MCX",
+        segment: "MCX",
         instrument: nearInst,
+        symbol: spec.base,
+        trading_symbol: String(near.row.symbol || spec.base),
+        instrument_type: String(near.row.instrumenttype || "FUTCOM"),
         asset_class: "COMMODITY",
         underlying: spec.base,
         expiry: near.expiryIso ?? undefined,
@@ -232,6 +236,7 @@ export function resolveMcxContractsFromMaster(
         price_unit: spec.price_unit,
         commodity_category: spec.category,
         trading_session: spec.session,
+        source_provenance: "ANGEL_ONE_OPENAPI_SCRIPMASTER_MCX",
       };
     }
 
@@ -263,7 +268,11 @@ export function resolveMcxContractsFromMaster(
         mcxEntries[`MCX:${nextToken}`] = {
           token: nextToken,
           exchange: "MCX",
+          segment: "MCX",
           instrument: nextInst,
+          symbol: spec.base,
+          trading_symbol: String(next.row.symbol || spec.base),
+          instrument_type: String(next.row.instrumenttype || "FUTCOM"),
           asset_class: "COMMODITY",
           underlying: spec.base,
           expiry: next.expiryIso ?? undefined,
@@ -273,6 +282,7 @@ export function resolveMcxContractsFromMaster(
           price_unit: spec.price_unit,
           commodity_category: spec.category,
           trading_session: spec.session,
+          source_provenance: "ANGEL_ONE_OPENAPI_SCRIPMASTER_MCX",
         };
       }
     }

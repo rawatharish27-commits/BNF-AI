@@ -1,0 +1,1093 @@
+इस बार plan में चारों psychology domains को अलग-अलग modules बनाया जाएगा, लेकिन उन्हें स्वतंत्र “AI अनुमान” के रूप में नहीं चलाया जाएगा। उन्हें observable market data से निकले, timestamped और testable features के रूप में implement करना होगा।
+
+एक जरूरी वैज्ञानिक सीमा: **Big players की वास्तविक मनःस्थिति या इरादा chart से सीधे पता नहीं चलता।** हम केवल बड़े orders, liquidity, price response, absorption, failed breakouts और positioning जैसे observable clues से संभावित institutional behaviour की hypothesis बना सकते हैं। Dashboard पर उसे `HYPOTHESIS` ही दिखाना होगा, `OBSERVED FACT` नहीं।
+
+नीचे का plan नई ZIP में मौजूद architecture के नामों—`data_contract.ts`, `engines_core.ts`, `evidence_modules.ts`, `regime_engine.ts`, `scenario_engine.ts`, `decision_engine.ts`, `decision_governance.ts`, `paper_sim.ts`, `replay_harness.ts`—को ध्यान में रखकर बनाया गया है। यह implementation specification है; अभी इन सभी files का line-by-line audit पूरा होने का दावा नहीं है।
+
+# **BNF-AI Psychology Intelligence — Complete Master Implementation Plan**
+
+## **1. Psychology के चार अलग-अलग modules**
+
+[8932 智通\* - 股價相對高檔時，出現長黑K棒，是主力開始出貨的訊號！ 高檔長...｜CMoney 股市爆料同學會](https://images.openai.com/static-rsc-4/J401nOyaMds6rtmJD54mmFjwuv6Ded9-wZ6FGpeokcZx9qSoaLJcAH1bVt4FtW3Spl2gmCU2Seaw-91TUAl_eTeRaz0Lmx5cs2ufk5HgZAlu__J5DJXEdyHOF3mSHMhD8C8WgnsWrFsUONB8xAtCQC0vPe0QafnZRhZQr8Ar36c?purpose=inline)
+
+**P1 — Candle Psychology Engine**
+
+Candles के पीछे संभावित buying/selling pressure, rejection, acceptance, indecision, exhaustion और momentum का अध्ययन।
+
+Observable OHLCV
+
+[ES (E-mini S&P 500)](https://images.openai.com/static-rsc-4/sVRO-Q_MZWBjLdyH17rxsTAvI5xp2bwPWK3-N3geZeDfQLA3bYH5FcTYmCdNpEZh7PzapgfLo4OgIHCe_vdUoGOgOzuZb8So80x0KvG7_NcQoekGeY5u0T6CqqOCHmWoh98F3uB0dPlVvNR1TYFsB8uOalx2DcWy9M_EbbqqdqA?purpose=inline)
+
+**P2 — Big Player Behaviour Intelligence**
+
+Large order activity, absorption, liquidity replenishment, OI changes, volume concentration और price impact से संभावित institutional activity की पहचान।
+
+Behaviour hypothesis
+
+[Multi-Timeframe Trading Strategy for Precision and Consistency | King Research Academy posted on the topic | LinkedIn](https://images.openai.com/static-rsc-4/NH9x1Qe_PhrxU1odqnNEZ2B0UkuYTAjyjbyOUhEMyhTuxkStXvetc1l0wsDef-Z8t4mb9vrdwoChoyFdNdxoA2XoGZ5BwCGLMIH0mKIVzygpQ6XiKypa2tuMKyGqHAOtYkSj7VriCLKbUcvQH8EnzvPduHrsojGiejbnvV28XAE?purpose=inline)
+
+**P3 — Chart Reading Psychology Engine**
+
+Market context, trend, range, structure, location, timeframe alignment और auction behaviour को एक साथ पढ़ना।
+
+Contextual analysis
+
+[Liquidity in Trading: Internal vs External Liquidity Strategy | TheTradingStreet](https://images.openai.com/static-rsc-4/CZUltQKRh8PlzoQTlps3iZRI_nGsYaOU9apr2K8aPMpT66oCFDuQt02l-g9DVW_keLN6qfLQfLRpq79CEmxrfrA_wZepllEeRif4Q35NUAtiN-iO7dOZ7XrgKrvjBrSgfky38ew5RR6eEf-HeKWTsl_WaU0kEFL4ujTyNpAYOIk?purpose=inline)
+
+**P4 — Trapping & Liquidity Behaviour Engine**
+
+Failed breakouts, failed breakdowns, liquidity sweeps, reclaim, trapped-position hypotheses और follow-through failure की जाँच।
+
+Event-based hypothesis
+
+इन चारों का output E20 Evidence Governance को जाएगा। कोई भी psychology engine सीधे BUY/SELL या Telegram signal नहीं बना सकेगा।
+
+## **2. P1 — Candle Psychology Engine**
+
+**क्यों जरूरी है?**
+
+एक candle केवल Open, High, Low, Close नहीं है। उसका range, body, wick, close location और volume context मिलकर बताते हैं कि उस interval में price ने किस तरह प्रतिक्रिया दी।
+
+उदाहरण: लंबी upper wick अपने आप bearish signal नहीं है। अगर वह strong uptrend में बने और अगली candle उस high के ऊपर acceptance दिखाए तो interpretation बदल जाएगा।
+
+### **2.1 Parameters**
+
+| Parameter                   | Calculation / observation    | संभावित अर्थ                |
+| --------------------------- | ---------------------------- | --------------------------- |
+| Body ratio                  | `abs(C-O) / (H-L)`           | Body dominance              |
+| Upper wick ratio            | `(H-max(O,C))/(H-L)`         | Upper rejection             |
+| Lower wick ratio            | `(min(O,C)-L)/(H-L)`         | Lower rejection             |
+| Close location              | `(C-L)/(H-L)`                | Close range में कहाँ है     |
+| Range expansion             | Current range / ATR          | Volatility expansion        |
+| Relative volume             | Volume / baseline volume     | Participation               |
+| Consecutive candle sequence | Direction and overlap        | Momentum/persistence        |
+| Gap response                | Open vs previous close       | Gap acceptance/rejection    |
+| Inside/outside bar          | Current range vs prior range | Compression/expansion       |
+| Follow-through              | Next bars' price response    | Signal confirmation/failure |
+
+Zero-range candle में division-by-zero से बचना है और missing volume को zero नहीं बनाना है।
+
+### **2.2 Psychology classifications**
+
+- **Initiative buying/selling:** Price एक direction में range expand करे और close भी उसी तरफ हो।
+- **Responsive buying/selling:** Price किसी level से reject होकर वापस range में आए।
+- **Indecision:** Small body, overlap और दोनों तरफ wicks।
+- **Absorption candidate:** Heavy aggressive volume के बावजूद price आगे न बढ़े।
+- **Exhaustion candidate:** Strong move के बाद expansion घटे और follow-through fail हो।
+- **Acceptance:** Price किसी level के आसपास टिके और multiple observations उस level को support करें।
+- **Rejection:** Level breach के बाद price वापस अंदर आए और follow-through न मिले।
+
+ये labels hypotheses होंगे; candle अकेले buyer/seller identity नहीं बता सकती।
+
+### **2.3 कौन करेगा और कब करेगा?**
+
+| सवाल            | Implementation                                       |
+| --------------- | ---------------------------------------------------- |
+| कौन?            | `CandlePsychologyEngine`                             |
+| Input           | Valid OHLCV bars, ATR, session levels                |
+| कब?             | हर completed candle पर                               |
+| Timeframes      | 1m, 3m, 5m, 15m, 30m, 1H, 4H, Daily                  |
+| किसे देगा?      | E20 Evidence Governance और P3 Chart Reading          |
+| कैसे test होगा? | OHLCV fixtures, replay और future-bar exclusion tests |
+
+Incomplete candle को provisional observation ही रखना है। उसे confirmed candle psychology नहीं दिखाना।
+
+### **2.4 Candle patterns को अकेले signal मत बनाना**
+
+Hammer, shooting star, engulfing, doji, pin bar आदि को pattern detection तक सीमित रखना है।
+
+हर pattern के साथ:
+
+- Market regime
+- Support/resistance context
+- Trend direction
+- Volume context
+- Relative range
+- Location
+- Next-candle follow-through
+
+होना चाहिए।
+
+उदाहरण के लिए hammer यदि support के पास बने और अगले interval में price उस low को बचाए, तो वह context-supported observation है। वही hammer range के बीच बने तो उसकी evidential value अलग होगी।
+
+## **3. P2 — Big Player Behaviour Intelligence**
+
+यह सबसे संवेदनशील module होगा क्योंकि यहां गलत inference से पूरा decision गलत हो सकता है।
+
+**यह module किसी व्यक्ति, institution या fund का नाम नहीं बताएगा।** यह केवल observable market behaviour की संभावित व्याख्या देगा।
+
+### **3.1 कौन-सा data चाहिए?**
+
+| Data                         | क्या पता चलेगा                    | सीमा                                  |
+| ---------------------------- | --------------------------------- | ------------------------------------- |
+| Trade volume                 | Activity intensity                | Buyer/seller identity नहीं            |
+| Bid/ask trade classification | Aggressive side का अनुमान         | Feed methodology पर निर्भर            |
+| Order book depth             | Visible resting liquidity         | Hidden orders नहीं दिखते              |
+| Depth changes                | Visible liquidity add/remove      | Cancellation का intent अज्ञात         |
+| Replenishment                | Price level पर repeated liquidity | Actual participant identity नहीं      |
+| Price impact                 | Volume के मुकाबले movement        | दूसरे market factors भी असर डालते हैं |
+| OI changes                   | Outstanding contracts में बदलाव   | अकेले long/short identity नहीं        |
+| Futures basis                | Spot-Futures pricing relationship | Timestamp alignment जरूरी             |
+| Options IV/OI                | Options positioning context       | Direction अकेले नहीं बताता            |
+| Large trade clusters         | Unusually large activity          | Institution होने का प्रमाण नहीं       |
+
+### **3.2 Behaviour detection modules**
+
+| Module                   | Observable condition                       | Output                 |
+| ------------------------ | ------------------------------------------ | ---------------------- |
+| Large Activity Detector  | Relative volume / trade-size anomaly       | LARGE_ACTIVITY         |
+| Absorption Detector      | High aggressive volume, low price progress | ABSORPTION_CANDIDATE   |
+| Replenishment Detector   | Repeated visible size replenishment        | REPLENISHMENT_OBSERVED |
+| Liquidity Withdrawal     | Visible depth reduction                    | LIQUIDITY_WITHDRAWAL   |
+| Price Impact Detector    | Volume-to-movement relationship            | IMPACT_HIGH/LOW        |
+| Positioning Context      | Price + OI changes                         | POSITIONING_CLASS      |
+| Exhaustion Detector      | Participation with weakening progress      | EXHAUSTION_CANDIDATE   |
+| Institutional Hypothesis | Multiple independent observations          | HYPOTHESIS_ONLY        |
+
+### **3.3 Big player behaviour की interpretation**
+
+उदाहरण:
+
+- Price नीचे जा रहा है।
+- Bid-side visible depth बार-बार replenish हो रही है।
+- Aggressive selling के बावजूद price नया low नहीं बना रहा।
+- फिर price previous range reclaim करता है।
+
+इससे absorption hypothesis बन सकती है।
+
+लेकिन यह नहीं लिखा जा सकता कि “किसी बड़े institution ने accumulation कर लिया है।” इसे इस तरह report करना चाहिए:
+
+`SELLING_PRESSURE_WITH_LIMITED_DOWNSIDE_PROGRESS — ABSORPTION_HYPOTHESIS`
+
+### **3.4 कौन करेगा?**
+
+`BigPlayerBehaviourEngine`
+
+यह E11–E18 के observable flow/positioning data का उपयोग करेगा और E19 में hypotheses देगा।
+
+**Critical rule:** अगर tick-level aggressor classification या required depth feed उपलब्ध नहीं है, तो engine उस feature को `UNKNOWN` रखेगा। Candle volume से actual order-flow delta invent नहीं करेगा।
+
+## **4. P3 — Chart Reading Psychology Engine**
+
+इसका काम chart को अलग-अलग indicators की सूची की तरह नहीं, बल्कि एक integrated market auction की तरह पढ़ना होगा।
+
+### **4.1 Analysis sequence**
+
+1. Higher timeframe context।
+2. Market regime।
+3. Major swing structure।
+4. Important levels।
+5. Price location।
+6. Liquidity map।
+7. Volume/participation।
+8. Candle response।
+9. Lower timeframe confirmation।
+10. Invalidation and alternative scenario।
+
+### **4.2 Chart-reading parameters**
+
+| Category      | Parameters                                      |
+| ------------- | ----------------------------------------------- |
+| Trend         | HH, HL, LH, LL, slope, structure sequence       |
+| Structure     | BOS, CHoCH, swing strength                      |
+| Location      | Premium, discount, equilibrium                  |
+| Liquidity     | EQH, EQL, BSL, SSL, PDH, PDL                    |
+| Zones         | FVG, order block, mitigation, invalidation      |
+| Auction       | POC, VAH, VAL, acceptance, rejection            |
+| Volatility    | ATR, realized volatility, expansion/compression |
+| Participation | Relative volume, delta, CVD, depth              |
+| Context       | Session, opening range, gaps, expiry            |
+| HTF/LTF       | Daily, 4H, 1H, 15m, 5m, 1m alignment            |
+
+### **4.3 कौन करेगा और किसे देगा?**
+
+`ChartPsychologyEngine`
+
+- Input: E03 bars + E04–E18 features।
+- Analysis: Multi-timeframe context and location।
+- Output: `CHART_CONTEXT_SNAPSHOT`।
+- Receiver: E19/E20 evidence governance।
+- Frequency: Completed-bar events और important market structure changes।
+
+इस engine को हर indicator का score जोड़कर एक artificial confidence score नहीं बनाना चाहिए। Correlated indicators को एक evidence group में रखना होगा।
+
+## **5. P4 — Trapping & Liquidity Behaviour Engine**
+
+यह module तुम्हारी खास requirement है: बड़े players द्वारा संभावित trapping behaviour और market participants के गलत side पर फँसने की स्थिति को पहचानना।
+
+लेकिन trap का मतलब केवल liquidity sweep नहीं है। **Breakout, acceptance, failure, reclaim और subsequent follow-through का पूरा sequence देखना होगा।**
+
+### **5.1 Trap categories**
+
+| Category                   | Detection requirements                                    |
+| -------------------------- | --------------------------------------------------------- |
+| Bull Trap Candidate        | Resistance break, failure, return below level             |
+| Bear Trap Candidate        | Support breakdown, failure, return above level            |
+| Buy-side Liquidity Sweep   | Prior highs breach and rejection                          |
+| Sell-side Liquidity Sweep  | Prior lows breach and reclaim                             |
+| Breakout Failure           | Breakout without acceptance/follow-through                |
+| Breakdown Failure          | Breakdown without acceptance/follow-through               |
+| Late Entry Trap Hypothesis | Extended move, poor location, reversal evidence           |
+| Stop-run Hypothesis        | Liquidity breach and rapid return, corroborating evidence |
+| Failed Auction             | Price rejection after attempted price discovery           |
+
+### **5.2 Trap detection lifecycle**
+
+\#chatgpt-mermaid-\_r_1np\_{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:16px;fill:rgb(13, 13, 13);}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#chatgpt-mermaid-\_r_1np\_ .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#chatgpt-mermaid-\_r_1np\_ .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#chatgpt-mermaid-\_r_1np\_ .error-icon{fill:rgb(243, 243, 243);}#chatgpt-mermaid-\_r_1np\_ .error-text{fill:rgb(13, 13, 13);stroke:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_1np\_ .edge-thickness-normal{stroke-width:1px;}#chatgpt-mermaid-\_r_1np\_ .edge-thickness-thick{stroke-width:3.5px;}#chatgpt-mermaid-\_r_1np\_ .edge-pattern-solid{stroke-dasharray:0;}#chatgpt-mermaid-\_r_1np\_ .edge-thickness-invisible{stroke-width:0;fill:none;}#chatgpt-mermaid-\_r_1np\_ .edge-pattern-dashed{stroke-dasharray:3;}#chatgpt-mermaid-\_r_1np\_ .edge-pattern-dotted{stroke-dasharray:2;}#chatgpt-mermaid-\_r_1np\_ .marker{fill:rgb(143, 143, 143);stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_1np\_ .marker.cross{stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_1np\_ svg{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:16px;}#chatgpt-mermaid-\_r_1np\_ p{margin:0;}#chatgpt-mermaid-\_r_1np\_ .label{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_1np\_ .cluster-label text{fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_1np\_ .cluster-label span{color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_1np\_ .cluster-label span p{background-color:transparent;}#chatgpt-mermaid-\_r_1np\_ .label text,#chatgpt-mermaid-\_r_1np\_ span{fill:rgb(13, 13, 13);color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_1np\_ .node rect,#chatgpt-mermaid-\_r_1np\_ .node circle,#chatgpt-mermaid-\_r_1np\_ .node ellipse,#chatgpt-mermaid-\_r_1np\_ .node polygon,#chatgpt-mermaid-\_r_1np\_ .node path{fill:rgb(222, 234, 251);stroke:rgb(83, 154, 248);stroke-width:1px;}#chatgpt-mermaid-\_r_1np\_ .rough-node .label text,#chatgpt-mermaid-\_r_1np\_ .node .label text,#chatgpt-mermaid-\_r_1np\_ .image-shape .label,#chatgpt-mermaid-\_r_1np\_ .icon-shape .label{text-anchor:middle;}#chatgpt-mermaid-\_r_1np\_ .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#chatgpt-mermaid-\_r_1np\_ .rough-node .label,#chatgpt-mermaid-\_r_1np\_ .node .label,#chatgpt-mermaid-\_r_1np\_ .image-shape .label,#chatgpt-mermaid-\_r_1np\_ .icon-shape .label{text-align:center;}#chatgpt-mermaid-\_r_1np\_ .node.clickable{cursor:pointer;}#chatgpt-mermaid-\_r_1np\_ .root .anchor path{fill:rgb(143, 143, 143)!important;stroke-width:0;stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_1np\_ .arrowheadPath{fill:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_1np\_ .edgePath .path{stroke:rgb(143, 143, 143);stroke-width:1px;}#chatgpt-mermaid-\_r_1np\_ .flowchart-link{stroke:rgb(143, 143, 143);fill:none;}#chatgpt-mermaid-\_r_1np\_ .edgeLabel{background-color:rgb(252, 252, 252);text-align:center;}#chatgpt-mermaid-\_r_1np\_ .edgeLabel p{background-color:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_1np\_ .edgeLabel rect{opacity:0.5;background-color:rgb(252, 252, 252);fill:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_1np\_ .labelBkg{background-color:rgba(252, 252, 252, 0.5);}#chatgpt-mermaid-\_r_1np\_ .cluster rect{fill:rgb(243, 243, 243);stroke:rgba(0, 0, 0, 0.1);stroke-width:1px;}#chatgpt-mermaid-\_r_1np\_ .cluster text{fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_1np\_ .cluster span{color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_1np\_ div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:12px;background:rgb(243, 243, 243);border:1px solid rgba(0, 0, 0, 0.1);border-radius:2px;pointer-events:none;z-index:100;}#chatgpt-mermaid-\_r_1np\_ .flowchartTitleText{text-anchor:middle;font-size:18px;fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_1np\_ rect.text{fill:none;stroke-width:0;}#chatgpt-mermaid-\_r_1np\_ .icon-shape,#chatgpt-mermaid-\_r_1np\_ .image-shape{background-color:rgb(252, 252, 252);text-align:center;}#chatgpt-mermaid-\_r_1np\_ .icon-shape p,#chatgpt-mermaid-\_r_1np\_ .image-shape p{background-color:rgb(252, 252, 252);padding:2px;}#chatgpt-mermaid-\_r_1np\_ .icon-shape .label rect,#chatgpt-mermaid-\_r_1np\_ .image-shape .label rect{opacity:0.5;background-color:rgb(252, 252, 252);fill:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_1np\_ .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#chatgpt-mermaid-\_r_1np\_ .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#chatgpt-mermaid-\_r_1np\_ .node .neo-node{stroke:rgb(83, 154, 248);}#chatgpt-mermaid-\_r_1np\_ [data-look="neo"].node rect,#chatgpt-mermaid-\_r_1np\_ [data-look="neo"].cluster rect,#chatgpt-mermaid-\_r_1np\_ [data-look="neo"].node polygon{stroke:url(#chatgpt-mermaid-\_r_1np\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_1np\_ [data-look="neo"].swimlane.cluster rect{filter:none;}#chatgpt-mermaid-\_r_1np\_ [data-look="neo"].node path{stroke:url(#chatgpt-mermaid-\_r_1np\_-gradient);stroke-width:1px;}#chatgpt-mermaid-\_r_1np\_ [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_1np\_ [data-look="neo"].node .neo-line path{stroke:rgb(83, 154, 248);filter:none;}#chatgpt-mermaid-\_r_1np\_ [data-look="neo"].node circle{stroke:url(#chatgpt-mermaid-\_r_1np\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_1np\_ [data-look="neo"].node circle .state-start{fill:#000000;}#chatgpt-mermaid-\_r_1np\_ [data-look="neo"].icon-shape .icon{fill:url(#chatgpt-mermaid-\_r_1np\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_1np\_ [data-look="neo"].icon-shape .icon-neo path{stroke:url(#chatgpt-mermaid-\_r_1np\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_1np\_ .node text{font-size:14px;font-weight:600;letter-spacing:normal;fill:rgb(0, 79, 153);}#chatgpt-mermaid-\_r_1np\_ .edgeLabels text{font-size:13px;font-weight:600;letter-spacing:-0.08px;fill:rgb(0, 79, 153);}#chatgpt-mermaid-\_r_1np\_ .node tspan[font-weight="normal"],#chatgpt-mermaid-\_r_1np\_ .edgeLabels tspan[font-weight="normal"]{font-weight:600;}#chatgpt-mermaid-\_r_1np\_ .edgeLabel .label rect{opacity:1;rx:13px;ry:13px;fill:rgb(245, 250, 255);stroke:rgb(206, 219, 229);stroke-width:1px;}#chatgpt-mermaid-\_r_1np\_ .node rect,#chatgpt-mermaid-\_r_1np\_ .node circle,#chatgpt-mermaid-\_r_1np\_ .node ellipse,#chatgpt-mermaid-\_r_1np\_ .node polygon,#chatgpt-mermaid-\_r_1np\_ .node path{fill:rgb(229, 243, 255);stroke:rgba(0, 0, 0, 0.1);stroke-width:1px;}#chatgpt-mermaid-\_r_1np\_ .node rect{rx:16px;ry:16px;}#chatgpt-mermaid-\_r_1np\_ .mermaid-decision .label-container{fill:rgb(245, 250, 255);stroke:rgb(206, 219, 229);stroke-dasharray:2,2;}#chatgpt-mermaid-\_r_1np\_ .edgePaths .flowchart-link{stroke:rgb(143, 143, 143);stroke-width:1px;stroke-linecap:round;stroke-linejoin:round;}#chatgpt-mermaid-\_r_1np\_ .marker{fill:rgb(143, 143, 143);stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_1np\_ :root{--mermaid-font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";}Important level identifiedPrice approaches levelLevel breachedAcceptance beyond level?Monitor continuationObserve rejectionPrice reclaims prior range?Unconfirmed breachCheck volume, order flow andcandle responseIndependent evidencesupports failure?TRAP HYPOTHESIS /UNKNOWNFAILED BREAKOUT / TRAPCANDIDATEWait for follow-through andinvalidationE20 Evidence GovernanceYesNo / insufficient evidenceNoYesNoYes
+
+### **5.3 किस समय इसे इस्तेमाल करना है?**
+
+- Important highs/lows के पास।
+- Opening range breakout/breakdown के बाद।
+- PDH/PDL के पास।
+- EQH/EQL के पास।
+- Previous session extremes के पास।
+- Futures/options expiry context में।
+- जब price break के बाद expected follow-through न दे।
+
+### **5.4 कौन करेगा?**
+
+`TrapPsychologyEngine`
+
+यह E06 liquidity, E07 structure, E11–E13 flow, E14 volatility और E15–E16 positioning inputs लेगा।
+
+Output में यह अनिवार्य होगा:
+
+- Trap type
+- Reference level
+- Breach time
+- Reclaim time
+- Follow-through status
+- Supporting evidence IDs
+- Contradictory evidence IDs
+- Invalidation level
+- Confidence/calibration status
+- Hypothesis label
+
+# **6. चारों Psychology Engines को मौजूदा BNF-AI में कहाँ जोड़ना है?**
+
+मौजूदा E00–E36 engines को हटाना या उनके नाम बदलना नहीं है। Psychology engines को existing structure के ऊपर controlled analytical layer के रूप में जोड़ना है।
+
+\#chatgpt-mermaid-\_r_1o0\_{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:16px;fill:rgb(13, 13, 13);}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#chatgpt-mermaid-\_r_1o0\_ .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#chatgpt-mermaid-\_r_1o0\_ .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#chatgpt-mermaid-\_r_1o0\_ .error-icon{fill:rgb(243, 243, 243);}#chatgpt-mermaid-\_r_1o0\_ .error-text{fill:rgb(13, 13, 13);stroke:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_1o0\_ .edge-thickness-normal{stroke-width:1px;}#chatgpt-mermaid-\_r_1o0\_ .edge-thickness-thick{stroke-width:3.5px;}#chatgpt-mermaid-\_r_1o0\_ .edge-pattern-solid{stroke-dasharray:0;}#chatgpt-mermaid-\_r_1o0\_ .edge-thickness-invisible{stroke-width:0;fill:none;}#chatgpt-mermaid-\_r_1o0\_ .edge-pattern-dashed{stroke-dasharray:3;}#chatgpt-mermaid-\_r_1o0\_ .edge-pattern-dotted{stroke-dasharray:2;}#chatgpt-mermaid-\_r_1o0\_ .marker{fill:rgb(143, 143, 143);stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_1o0\_ .marker.cross{stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_1o0\_ svg{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:16px;}#chatgpt-mermaid-\_r_1o0\_ p{margin:0;}#chatgpt-mermaid-\_r_1o0\_ .label{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_1o0\_ .cluster-label text{fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_1o0\_ .cluster-label span{color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_1o0\_ .cluster-label span p{background-color:transparent;}#chatgpt-mermaid-\_r_1o0\_ .label text,#chatgpt-mermaid-\_r_1o0\_ span{fill:rgb(13, 13, 13);color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_1o0\_ .node rect,#chatgpt-mermaid-\_r_1o0\_ .node circle,#chatgpt-mermaid-\_r_1o0\_ .node ellipse,#chatgpt-mermaid-\_r_1o0\_ .node polygon,#chatgpt-mermaid-\_r_1o0\_ .node path{fill:rgb(222, 234, 251);stroke:rgb(83, 154, 248);stroke-width:1px;}#chatgpt-mermaid-\_r_1o0\_ .rough-node .label text,#chatgpt-mermaid-\_r_1o0\_ .node .label text,#chatgpt-mermaid-\_r_1o0\_ .image-shape .label,#chatgpt-mermaid-\_r_1o0\_ .icon-shape .label{text-anchor:middle;}#chatgpt-mermaid-\_r_1o0\_ .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#chatgpt-mermaid-\_r_1o0\_ .rough-node .label,#chatgpt-mermaid-\_r_1o0\_ .node .label,#chatgpt-mermaid-\_r_1o0\_ .image-shape .label,#chatgpt-mermaid-\_r_1o0\_ .icon-shape .label{text-align:center;}#chatgpt-mermaid-\_r_1o0\_ .node.clickable{cursor:pointer;}#chatgpt-mermaid-\_r_1o0\_ .root .anchor path{fill:rgb(143, 143, 143)!important;stroke-width:0;stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_1o0\_ .arrowheadPath{fill:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_1o0\_ .edgePath .path{stroke:rgb(143, 143, 143);stroke-width:1px;}#chatgpt-mermaid-\_r_1o0\_ .flowchart-link{stroke:rgb(143, 143, 143);fill:none;}#chatgpt-mermaid-\_r_1o0\_ .edgeLabel{background-color:rgb(252, 252, 252);text-align:center;}#chatgpt-mermaid-\_r_1o0\_ .edgeLabel p{background-color:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_1o0\_ .edgeLabel rect{opacity:0.5;background-color:rgb(252, 252, 252);fill:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_1o0\_ .labelBkg{background-color:rgba(252, 252, 252, 0.5);}#chatgpt-mermaid-\_r_1o0\_ .cluster rect{fill:rgb(243, 243, 243);stroke:rgba(0, 0, 0, 0.1);stroke-width:1px;}#chatgpt-mermaid-\_r_1o0\_ .cluster text{fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_1o0\_ .cluster span{color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_1o0\_ div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:12px;background:rgb(243, 243, 243);border:1px solid rgba(0, 0, 0, 0.1);border-radius:2px;pointer-events:none;z-index:100;}#chatgpt-mermaid-\_r_1o0\_ .flowchartTitleText{text-anchor:middle;font-size:18px;fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_1o0\_ rect.text{fill:none;stroke-width:0;}#chatgpt-mermaid-\_r_1o0\_ .icon-shape,#chatgpt-mermaid-\_r_1o0\_ .image-shape{background-color:rgb(252, 252, 252);text-align:center;}#chatgpt-mermaid-\_r_1o0\_ .icon-shape p,#chatgpt-mermaid-\_r_1o0\_ .image-shape p{background-color:rgb(252, 252, 252);padding:2px;}#chatgpt-mermaid-\_r_1o0\_ .icon-shape .label rect,#chatgpt-mermaid-\_r_1o0\_ .image-shape .label rect{opacity:0.5;background-color:rgb(252, 252, 252);fill:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_1o0\_ .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#chatgpt-mermaid-\_r_1o0\_ .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#chatgpt-mermaid-\_r_1o0\_ .node .neo-node{stroke:rgb(83, 154, 248);}#chatgpt-mermaid-\_r_1o0\_ [data-look="neo"].node rect,#chatgpt-mermaid-\_r_1o0\_ [data-look="neo"].cluster rect,#chatgpt-mermaid-\_r_1o0\_ [data-look="neo"].node polygon{stroke:url(#chatgpt-mermaid-\_r_1o0\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_1o0\_ [data-look="neo"].swimlane.cluster rect{filter:none;}#chatgpt-mermaid-\_r_1o0\_ [data-look="neo"].node path{stroke:url(#chatgpt-mermaid-\_r_1o0\_-gradient);stroke-width:1px;}#chatgpt-mermaid-\_r_1o0\_ [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_1o0\_ [data-look="neo"].node .neo-line path{stroke:rgb(83, 154, 248);filter:none;}#chatgpt-mermaid-\_r_1o0\_ [data-look="neo"].node circle{stroke:url(#chatgpt-mermaid-\_r_1o0\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_1o0\_ [data-look="neo"].node circle .state-start{fill:#000000;}#chatgpt-mermaid-\_r_1o0\_ [data-look="neo"].icon-shape .icon{fill:url(#chatgpt-mermaid-\_r_1o0\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_1o0\_ [data-look="neo"].icon-shape .icon-neo path{stroke:url(#chatgpt-mermaid-\_r_1o0\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_1o0\_ .node text{font-size:14px;font-weight:600;letter-spacing:normal;fill:rgb(0, 79, 153);}#chatgpt-mermaid-\_r_1o0\_ .edgeLabels text{font-size:13px;font-weight:600;letter-spacing:-0.08px;fill:rgb(0, 79, 153);}#chatgpt-mermaid-\_r_1o0\_ .node tspan[font-weight="normal"],#chatgpt-mermaid-\_r_1o0\_ .edgeLabels tspan[font-weight="normal"]{font-weight:600;}#chatgpt-mermaid-\_r_1o0\_ .edgeLabel .label rect{opacity:1;rx:13px;ry:13px;fill:rgb(245, 250, 255);stroke:rgb(206, 219, 229);stroke-width:1px;}#chatgpt-mermaid-\_r_1o0\_ .node rect,#chatgpt-mermaid-\_r_1o0\_ .node circle,#chatgpt-mermaid-\_r_1o0\_ .node ellipse,#chatgpt-mermaid-\_r_1o0\_ .node polygon,#chatgpt-mermaid-\_r_1o0\_ .node path{fill:rgb(229, 243, 255);stroke:rgba(0, 0, 0, 0.1);stroke-width:1px;}#chatgpt-mermaid-\_r_1o0\_ .node rect{rx:16px;ry:16px;}#chatgpt-mermaid-\_r_1o0\_ .mermaid-decision .label-container{fill:rgb(245, 250, 255);stroke:rgb(206, 219, 229);stroke-dasharray:2,2;}#chatgpt-mermaid-\_r_1o0\_ .edgePaths .flowchart-link{stroke:rgb(143, 143, 143);stroke-width:1px;stroke-linecap:round;stroke-linejoin:round;}#chatgpt-mermaid-\_r_1o0\_ .marker{fill:rgb(143, 143, 143);stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_1o0\_ :root{--mermaid-font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";}E00-E03: Instrument, Feed,Quality, BarsE04-E10: Price Structure,Liquidity, AuctionE11-E18: Flow, OI, Options,Volatility, ContextP1 Candle PsychologyP3 Chart Reading PsychologyP4 Trap PsychologyP2 Big Player BehaviourE19: Behavioural EvidenceE20: Evidence GovernanceE21: ClassificationE27-E32: Scenario IntelligenceScenario CompetitionDecision GovernanceRisk / Entry / SL / TargetValidatorSignal Validation / TelegramPaper Trade / OutcomeE33-E36: Attribution,Calibration, ReplayCentral AI Supervisor
+
+## **6.1 Psychology evidence को किस तरह store करना है?**
+
+हर observation का एक common contract होगा:
+
+```
+interface PsychologyEvidence {
+  evidenceId: string;
+  engineId: string;
+
+  instrumentId: string;
+  timeframe: string;
+
+  eventTime: string;
+  observationTime: string;
+
+  category:
+    | "CANDLE"
+    | "BIG_PLAYER_BEHAVIOUR"
+    | "CHART_CONTEXT"
+    | "TRAP";
+
+  label: string;
+
+  provenance:
+    | "OBSERVED"
+    | "DERIVED"
+    | "PROXY"
+    | "HYPOTHESIS"
+    | "UNKNOWN";
+
+  quality: string;
+
+  supportingEvidenceIds: string[];
+  contradictingEvidenceIds: string[];
+
+  independenceGroup: string;
+
+  invalidationCondition: string | null;
+  expiryCondition: string | null;
+
+  methodologyVersion: string;
+}
+```
+
+यह एक प्रस्तावित data contract है। इसे existing `types.ts` और `data_contract.ts` से मिलाकर integrate करना होगा, duplicate types नहीं बनाने हैं।
+
+### **Database tables**
+
+| Table                        | उद्देश्य                          |
+| ---------------------------- | --------------------------------- |
+| `psychology_observations`    | सभी psychology outputs            |
+| `psychology_evidence_links`  | Supporting/contradicting evidence |
+| `psychology_state_history`   | State changes                     |
+| `psychology_calibration`     | Historical reliability            |
+| `psychology_replay_results`  | Replay validation                 |
+| `psychology_method_versions` | Formula/version history           |
+
+एक observation बदलने पर पुराना record delete नहीं करना है। New version या state transition बनाना है।
+
+## **6.2 कौन-सा module कितनी बार चलेगा?**
+
+| Engine                   | Execution trigger                                         |
+| ------------------------ | --------------------------------------------------------- |
+| Candle Psychology        | Completed candle                                          |
+| Big Player Behaviour     | Valid flow/depth event या aggregated interval             |
+| Chart Reading Psychology | New completed timeframe bar / structure change            |
+| Trap Psychology          | Level breach, reclaim, rejection और follow-through events |
+| Evidence Governance      | New evidence arrival और decision evaluation               |
+| Calibration              | Completed, eligible historical outcomes                   |
+
+हर tick पर चारों engines को पूरा rerun करना अनावश्यक होगा। Event-driven execution और timeframe-aware caching इस्तेमाल करनी चाहिए।
+
+# **7. Psychology के evidence को Decision Engine कैसे इस्तेमाल करेगा?**
+
+यह सबसे महत्वपूर्ण integration rule है।
+
+**चारों psychology engines decision को context देंगे; decision को अपने आप approve नहीं करेंगे।**
+
+उदाहरण के लिए:
+
+| Psychology output         | Decision Engine में भूमिका            |
+| ------------------------- | ------------------------------------- |
+| Bullish candle rejection  | Supporting evidence candidate         |
+| Bearish structure context | Directional context                   |
+| Absorption hypothesis     | Supporting/contradicting hypothesis   |
+| Bull trap candidate       | Bullish scenario के विरुद्ध evidence  |
+| Bear trap candidate       | Bearish scenario के विरुद्ध evidence  |
+| Indecision                | Entry delay या NO-TRADE context       |
+| Failed follow-through     | Existing setup downgrade/revalidation |
+| HTF/LTF conflict          | Scenario conflict                     |
+
+### **7.1 Evidence independence rules**
+
+एक ही underlying price movement से:
+
+- Bearish BOS
+- Lower close
+- Long upper wick
+- Bearish candle
+
+निकले हों तो इन्हें चार independent confirmations नहीं मानना चाहिए।
+
+इनका dependency graph बनाना होगा।
+
+उदाहरण:
+
+\#chatgpt-mermaid-\_r_1og\_{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:16px;fill:rgb(13, 13, 13);}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#chatgpt-mermaid-\_r_1og\_ .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#chatgpt-mermaid-\_r_1og\_ .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#chatgpt-mermaid-\_r_1og\_ .error-icon{fill:rgb(243, 243, 243);}#chatgpt-mermaid-\_r_1og\_ .error-text{fill:rgb(13, 13, 13);stroke:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_1og\_ .edge-thickness-normal{stroke-width:1px;}#chatgpt-mermaid-\_r_1og\_ .edge-thickness-thick{stroke-width:3.5px;}#chatgpt-mermaid-\_r_1og\_ .edge-pattern-solid{stroke-dasharray:0;}#chatgpt-mermaid-\_r_1og\_ .edge-thickness-invisible{stroke-width:0;fill:none;}#chatgpt-mermaid-\_r_1og\_ .edge-pattern-dashed{stroke-dasharray:3;}#chatgpt-mermaid-\_r_1og\_ .edge-pattern-dotted{stroke-dasharray:2;}#chatgpt-mermaid-\_r_1og\_ .marker{fill:rgb(143, 143, 143);stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_1og\_ .marker.cross{stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_1og\_ svg{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:16px;}#chatgpt-mermaid-\_r_1og\_ p{margin:0;}#chatgpt-mermaid-\_r_1og\_ .label{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_1og\_ .cluster-label text{fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_1og\_ .cluster-label span{color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_1og\_ .cluster-label span p{background-color:transparent;}#chatgpt-mermaid-\_r_1og\_ .label text,#chatgpt-mermaid-\_r_1og\_ span{fill:rgb(13, 13, 13);color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_1og\_ .node rect,#chatgpt-mermaid-\_r_1og\_ .node circle,#chatgpt-mermaid-\_r_1og\_ .node ellipse,#chatgpt-mermaid-\_r_1og\_ .node polygon,#chatgpt-mermaid-\_r_1og\_ .node path{fill:rgb(222, 234, 251);stroke:rgb(83, 154, 248);stroke-width:1px;}#chatgpt-mermaid-\_r_1og\_ .rough-node .label text,#chatgpt-mermaid-\_r_1og\_ .node .label text,#chatgpt-mermaid-\_r_1og\_ .image-shape .label,#chatgpt-mermaid-\_r_1og\_ .icon-shape .label{text-anchor:middle;}#chatgpt-mermaid-\_r_1og\_ .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#chatgpt-mermaid-\_r_1og\_ .rough-node .label,#chatgpt-mermaid-\_r_1og\_ .node .label,#chatgpt-mermaid-\_r_1og\_ .image-shape .label,#chatgpt-mermaid-\_r_1og\_ .icon-shape .label{text-align:center;}#chatgpt-mermaid-\_r_1og\_ .node.clickable{cursor:pointer;}#chatgpt-mermaid-\_r_1og\_ .root .anchor path{fill:rgb(143, 143, 143)!important;stroke-width:0;stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_1og\_ .arrowheadPath{fill:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_1og\_ .edgePath .path{stroke:rgb(143, 143, 143);stroke-width:1px;}#chatgpt-mermaid-\_r_1og\_ .flowchart-link{stroke:rgb(143, 143, 143);fill:none;}#chatgpt-mermaid-\_r_1og\_ .edgeLabel{background-color:rgb(252, 252, 252);text-align:center;}#chatgpt-mermaid-\_r_1og\_ .edgeLabel p{background-color:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_1og\_ .edgeLabel rect{opacity:0.5;background-color:rgb(252, 252, 252);fill:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_1og\_ .labelBkg{background-color:rgba(252, 252, 252, 0.5);}#chatgpt-mermaid-\_r_1og\_ .cluster rect{fill:rgb(243, 243, 243);stroke:rgba(0, 0, 0, 0.1);stroke-width:1px;}#chatgpt-mermaid-\_r_1og\_ .cluster text{fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_1og\_ .cluster span{color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_1og\_ div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:12px;background:rgb(243, 243, 243);border:1px solid rgba(0, 0, 0, 0.1);border-radius:2px;pointer-events:none;z-index:100;}#chatgpt-mermaid-\_r_1og\_ .flowchartTitleText{text-anchor:middle;font-size:18px;fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_1og\_ rect.text{fill:none;stroke-width:0;}#chatgpt-mermaid-\_r_1og\_ .icon-shape,#chatgpt-mermaid-\_r_1og\_ .image-shape{background-color:rgb(252, 252, 252);text-align:center;}#chatgpt-mermaid-\_r_1og\_ .icon-shape p,#chatgpt-mermaid-\_r_1og\_ .image-shape p{background-color:rgb(252, 252, 252);padding:2px;}#chatgpt-mermaid-\_r_1og\_ .icon-shape .label rect,#chatgpt-mermaid-\_r_1og\_ .image-shape .label rect{opacity:0.5;background-color:rgb(252, 252, 252);fill:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_1og\_ .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#chatgpt-mermaid-\_r_1og\_ .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#chatgpt-mermaid-\_r_1og\_ .node .neo-node{stroke:rgb(83, 154, 248);}#chatgpt-mermaid-\_r_1og\_ [data-look="neo"].node rect,#chatgpt-mermaid-\_r_1og\_ [data-look="neo"].cluster rect,#chatgpt-mermaid-\_r_1og\_ [data-look="neo"].node polygon{stroke:url(#chatgpt-mermaid-\_r_1og\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_1og\_ [data-look="neo"].swimlane.cluster rect{filter:none;}#chatgpt-mermaid-\_r_1og\_ [data-look="neo"].node path{stroke:url(#chatgpt-mermaid-\_r_1og\_-gradient);stroke-width:1px;}#chatgpt-mermaid-\_r_1og\_ [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_1og\_ [data-look="neo"].node .neo-line path{stroke:rgb(83, 154, 248);filter:none;}#chatgpt-mermaid-\_r_1og\_ [data-look="neo"].node circle{stroke:url(#chatgpt-mermaid-\_r_1og\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_1og\_ [data-look="neo"].node circle .state-start{fill:#000000;}#chatgpt-mermaid-\_r_1og\_ [data-look="neo"].icon-shape .icon{fill:url(#chatgpt-mermaid-\_r_1og\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_1og\_ [data-look="neo"].icon-shape .icon-neo path{stroke:url(#chatgpt-mermaid-\_r_1og\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_1og\_ .node text{font-size:14px;font-weight:600;letter-spacing:normal;fill:rgb(0, 79, 153);}#chatgpt-mermaid-\_r_1og\_ .edgeLabels text{font-size:13px;font-weight:600;letter-spacing:-0.08px;fill:rgb(0, 79, 153);}#chatgpt-mermaid-\_r_1og\_ .node tspan[font-weight="normal"],#chatgpt-mermaid-\_r_1og\_ .edgeLabels tspan[font-weight="normal"]{font-weight:600;}#chatgpt-mermaid-\_r_1og\_ .edgeLabel .label rect{opacity:1;rx:13px;ry:13px;fill:rgb(245, 250, 255);stroke:rgb(206, 219, 229);stroke-width:1px;}#chatgpt-mermaid-\_r_1og\_ .node rect,#chatgpt-mermaid-\_r_1og\_ .node circle,#chatgpt-mermaid-\_r_1og\_ .node ellipse,#chatgpt-mermaid-\_r_1og\_ .node polygon,#chatgpt-mermaid-\_r_1og\_ .node path{fill:rgb(229, 243, 255);stroke:rgba(0, 0, 0, 0.1);stroke-width:1px;}#chatgpt-mermaid-\_r_1og\_ .node rect{rx:16px;ry:16px;}#chatgpt-mermaid-\_r_1og\_ .mermaid-decision .label-container{fill:rgb(245, 250, 255);stroke:rgb(206, 219, 229);stroke-dasharray:2,2;}#chatgpt-mermaid-\_r_1og\_ .edgePaths .flowchart-link{stroke:rgb(143, 143, 143);stroke-width:1px;stroke-linecap:round;stroke-linejoin:round;}#chatgpt-mermaid-\_r_1og\_ .marker{fill:rgb(143, 143, 143);stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_1og\_ :root{--mermaid-font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";}Same 5m OHLC candleBearish BOSLong upper wickLower closePrice Structure GroupCandle Response GroupEvidence IndependenceAuditorIndependent evidence count
+
+इसी तरह, volume और delta भी हमेशा independent नहीं होंगे। उनकी relationship audit करनी होगी।
+
+### **7.2 Confidence कैसे calculate होगा?**
+
+सभी engines के scores को जोड़कर एक percentage बनाना गलत होगा।
+
+तीन अलग values रखनी होंगी:
+
+1. **Evidence completeness:** आवश्यक evidence में कितना उपलब्ध है?
+2. **Scenario support:** उपलब्ध independent evidence scenario को कितना support करता है?
+3. **Empirical reliability:** इस तरह के setup ने historical out-of-sample data में कैसा प्रदर्शन किया?
+
+इनका अलग-अलग reporting होना जरूरी है।
+
+यदि calibrated historical sample उपलब्ध नहीं है, तो probability `UNKNOWN` रहेगी। केवल rule-based score को `85% accuracy` नहीं कहा जा सकता।
+
+# **8. Candle, Big Player, Chart और Trap Psychology को asset-wise कैसे लागू करेंगे?**
+
+| Research path | Candle                 | Big Player                     | Chart                         | Trap                           |
+| ------------- | ---------------------- | ------------------------------ | ----------------------------- | ------------------------------ |
+| Cash Equity   | OHLCV response         | उपलब्ध volume/depth के अनुसार  | HTF/LTF structure             | Breakout failure               |
+| Index Spot    | OHLC response          | Direct identity inference नहीं | Index structure               | Index-level liquidity sweep    |
+| Index Futures | OHLCV                  | OI, depth, basis, flow         | Futures + Spot context        | Futures breakout failure       |
+| Options CE/PE | Premium candle context | OI/IV/depth context            | Underlying + option structure | Strike/expiry-specific failure |
+| MCX Futures   | OHLCV                  | Contract OI/depth              | Commodity structure           | Session/contract-specific trap |
+
+### **Cash Equity में**
+
+सभी stocks पर same signal threshold नहीं लगाया जाएगा। Liquidity, spread, volatility और sector context के अनुसार eligibility तय होगी।
+
+### **Index Futures में**
+
+Spot और Futures की synchronized prices, contract expiry, OI, basis और available depth जरूरी होंगे।
+
+### **Options में**
+
+Underlying की direction के साथ option premium, strike, expiry, IV, Greeks, spread और OI को देखना होगा। Option premium की bullish candle का अर्थ हमेशा underlying bullish होना नहीं है।
+
+### **MCX में**
+
+Commodity-specific trading session, contract expiry, price limits और available market data capability के अनुसार rules अलग होंगे।
+
+# **9. नया complete implementation sequence**
+
+अब psychology सहित पूरा काम इस क्रम में होना चाहिए। कोई नया module पुराने data-integrity gates को bypass नहीं करेगा।
+
+| Phase | काम                             | मुख्य deliverable                    |
+| ----- | ------------------------------- | ------------------------------------ |
+| 0     | Original requirements freeze    | Traceability matrix                  |
+| 1     | Complete repository audit       | File/call/dependency graph           |
+| 2     | Instrument registry             | Canonical instrument identity        |
+| 3     | REST/WS ingestion               | Raw event ledger                     |
+| 4     | Data quality and reconciliation | Quality and timestamp contract       |
+| 5     | Timeframe bars                  | Verified multi-timeframe store       |
+| 6     | E04–E10 structure/liquidity     | Market structure snapshots           |
+| 7     | E11–E18 order flow/context      | Positioning and volatility snapshots |
+| 8     | P1 Candle Psychology            | Candle behaviour evidence            |
+| 9     | P2 Big Player Behaviour         | Flow-based hypotheses                |
+| 10    | P3 Chart Reading Psychology     | Multi-timeframe context              |
+| 11    | P4 Trap Psychology              | Trap lifecycle and evidence          |
+| 12    | E19–E20 evidence governance     | Independent evidence ledger          |
+| 13    | E21 and A–J scenarios           | Scenario eligibility                 |
+| 14    | E27–E32 scenario intelligence   | Scenario competition                 |
+| 15    | Decision governance             | Decision trace                       |
+| 16    | Risk and trade setup validation | Mathematical trade contract          |
+| 17    | Signal identity and Telegram    | Deduplicated research alerts         |
+| 18    | Paper lifecycle and outcomes    | Canonical outcome ledger             |
+| 19    | E33–E36 validation              | Calibration and OOS reports          |
+| 20    | Central AI Supervisor           | Monitoring and correction proposals  |
+| 21    | Windows 8GB deployment          | Resource and recovery acceptance     |
+
+# **10. हर psychology engine की accuracy कौन जाँचेगा?**
+
+इन engines को अपना खुद का judge नहीं बनाया जाएगा।
+
+तीन independent validators होंगे।
+
+**Validator A — Mathematical Validator**
+
+Candle ratios, range, ATR, price levels, tick-size rounding, volume normalization और timestamps की correctness जाँचेगा।
+
+**Validator B — Event and Behaviour Validator**
+
+देखेगा कि detection सही समय पर हुई या नहीं, बाद में घटना invalid हुई या नहीं और future candle का data पहले इस्तेमाल तो नहीं हुआ।
+
+**Validator C — Empirical Performance Validator**
+
+Historical replay, walk-forward और untouched out-of-sample results से जाँचेगा कि psychology observations उपयोगी थीं या नहीं।
+
+## **10.1 Psychology accuracy metrics**
+
+| Metric                     | क्या बताएगा                                      |
+| -------------------------- | ------------------------------------------------ |
+| Detection precision        | जिन events को detect किया, उनमें कितने सही निकले |
+| Detection recall           | उपलब्ध eligible events में कितने detect हुए      |
+| False positive rate        | कितनी गलत hypotheses बनीं                        |
+| False negative rate        | कितने relevant events छूटे                       |
+| Time-to-detection          | घटना के बाद कितनी देर में detect हुआ             |
+| Invalidation rate          | कितनी hypotheses बाद में invalid हुईं            |
+| Regime-wise performance    | Trend/range/volatile market में परिणाम           |
+| Timeframe-wise performance | 1m, 5m, 15m आदि पर परिणाम                        |
+| Incremental value          | Psychology जोड़ने से baseline बेहतर हुआ या नहीं  |
+
+सबसे जरूरी test:
+
+**Baseline strategy बनाम Psychology-enhanced strategy**
+
+दोनों को समान historical data, समान costs, समान execution assumptions और समान test periods पर चलाना होगा।
+
+यदि psychology layer जोड़ने से false positives कम नहीं होते या OOS performance बिगड़ती है, तो उस layer को decision authority नहीं मिलेगी।
+
+# **11. Failure attribution: setup गलत हुआ तो किसकी गलती थी?**
+
+यह तुम्हारी मूल requirement में बहुत महत्वपूर्ण है।
+
+हर failed research setup के लिए `Failure Attribution Engine` चाहिए।
+
+उदाहरण:
+
+| Failure category             | किसकी जिम्मेदारी जाँची जाएगी    |
+| ---------------------------- | ------------------------------- |
+| Stale data                   | Data quality/ingestion          |
+| Wrong candle classification  | Candle Psychology               |
+| False absorption hypothesis  | Big Player Behaviour            |
+| Wrong HTF context            | Chart Psychology                |
+| False trap detection         | Trap Psychology                 |
+| Wrong scenario selection     | Scenario Engine                 |
+| Weak evidence governance     | E20                             |
+| Wrong entry location         | Trade Plan Engine               |
+| Incorrect SL geometry        | Risk Validator                  |
+| Unrealistic simulated fill   | Paper Simulation                |
+| Duplicate signal/outcome     | Lifecycle/Telegram              |
+| Poor statistical performance | Calibration/Strategy Evaluation |
+
+एक trade fail होने का मतलब हमेशा code bug नहीं होता। Market uncertainty और सामान्य adverse outcomes भी होते हैं।
+
+इसीलिए failure report में `SYSTEM_DEFECT`, `MODEL_LIMITATION`, `MARKET_ADVERSE_OUTCOME`, `DATA_FAILURE`, `SIMULATION_ARTIFACT` और `UNKNOWN_CAUSE` अलग-अलग होने चाहिए।
+
+# **12. Central AI Supervisor में Psychology Auditors**
+
+अब Supervisor के scope में ये चार नए auditors जोड़ने होंगे:
+
+| AI Auditor                   | क्या monitor करेगा                                                     |
+| ---------------------------- | ---------------------------------------------------------------------- |
+| Candle Psychology Auditor    | Candle pattern false positives, incomplete bars, wick/body calculation |
+| Big Player Behaviour Auditor | Proxy misuse, unsupported institutional claims, order-flow quality     |
+| Chart Psychology Auditor     | HTF/LTF conflicts, stale structure, context mismatch                   |
+| Trap Psychology Auditor      | False sweep, failed reclaim, invalid trap lifecycle                    |
+
+इनके अलावा पुराने auditors भी रहेंगे:
+
+- Data Guardian
+- Engine Auditor
+- Scenario Auditor
+- Decision Auditor
+- Risk and Target Auditor
+- Trade Ledger Auditor
+- Simulation Auditor
+- Calibration Auditor
+- Operations Guardian
+- Code Quality Auditor
+
+AI Supervisor को local model से routine log classification और explanation कराई जा सकती है। लेकिन price mathematics, evidence gates और risk validation deterministic TypeScript code में रहने चाहिए।
+
+तुम्हारी 8GB Windows machine पर चार बड़े local AI models चलाने की जरूरत नहीं है। एक lightweight local model और existing deterministic engines पर्याप्त architecture है। Psychology engines को AI LLM से हर candle पढ़वाने के बजाय feature-based calculation से चलाना अधिक reproducible होगा।
+
+# **13. Psychology modules के mandatory test cases**
+
+Gemini को इन tests के बिना Psychology layer complete घोषित करने की अनुमति नहीं होनी चाहिए।
+
+| Test                                      | Expected behaviour                                        |
+| ----------------------------------------- | --------------------------------------------------------- |
+| Long upper wick in strong uptrend         | स्वतः bearish signal नहीं                                 |
+| Hammer in middle of range                 | Context के बिना weak evidence                             |
+| Heavy volume without price progress       | Absorption candidate, confirmed institutional buying नहीं |
+| Liquidity sweep without reclaim           | Trap confirmation नहीं                                    |
+| Breakout followed by sustained acceptance | False breakout label नहीं                                 |
+| HTF bullish + LTF bearish                 | Conflict reported                                         |
+| Old BOS with no freshness proof           | Expired/UNKNOWN                                           |
+| Missing bid/ask data                      | Delta UNKNOWN                                             |
+| Proxy order-flow input                    | Proxy label preserved                                     |
+| Same OHLC candle creates 4 signals        | Evidence independence check                               |
+| Trap invalidated later                    | State transition recorded                                 |
+| Incomplete candle                         | Provisional only                                          |
+| Future candle used accidentally           | No-lookahead test fails                                   |
+| Psychology disabled                       | Existing baseline engine unaffected                       |
+
+साथ ही अलग tests चाहिए कि psychology layer:
+
+- Historical data में future information न पढ़े।
+- Replayed events को real-time event से अलग पहचाने।
+- एक ही event दोबारा आने पर duplicate observation न बनाए।
+- Market regime बदलने पर पुरानी hypothesis को indefinite active न रखे।
+- Model/method version बदलने पर पुराने results overwrite न करे।
+
+# **14. Gemini के लिए नया consolidated master prompt**
+
+यह तुम्हारे पिछले implementation contract का updated version है। इसे तीनों PDFs और latest `BNF-AI-main(6).zip` के साथ देना। इसे एक ही बार में पूरा code rewrite करने को मत कहना। पहले Phase 0 और Phase 1 पूरा करवाना और review करना।
+
+# BNF-AI — MASTER SYSTEM IMPLEMENTATION CONTRACT
+
+## Complete Data Intelligence, Market Psychology, Decision Governance and Central AI Supervisor
+
+### PROJECT OBJECTIVE
+
+Build BNF-AI as a lightweight, read-only institutional-style market research and decision-intelligence platform.
+
+The system must understand and document:
+
+1. What market data arrived.
+2. Where it came from.
+3. When it was generated.
+4. When it was received.
+5. Whether it is valid and complete.
+6. How it was stored.
+7. Which engines processed it.
+8. Which features and evidence were derived.
+9. Why a scenario was selected or rejected.
+10. Why a research setup was or was not generated.
+11. Why a particular entry, SL and target were calculated.
+12. How the setup was independently validated.
+13. How the outcome was measured.
+14. Why the setup succeeded or failed.
+15. Whether the methodology adds measurable out-of-sample value.
+
+The goal is not to maximize signal count. The goal is to reject invalid, weak, conflicting and unsupported setups.
+
+### SOURCE OF TRUTH
+
+Read and reconcile:
+
+- BNF_AI_Master_Development_Blueprint.pdf
+- BNF_Agent_Final_System_Architecture_and_Implementation_Plan.pdf
+- BNF_AI_NIFTY_BANKNIFTY_FO_Analysis_Checklist.pdf
+- Every file in the latest BNF-AI repository ZIP.
+
+Preserve the original E00-E36 identities, P1-P5 priorities, scenario catalogues A-J, four research families and existing read-only broker boundary.
+
+Do not overwrite original files or historical records.
+
+---
+
+## PHASE 0 — REQUIREMENT FREEZE
+
+Extract every requirement from all source PDFs.
+
+Create a traceability matrix:
+
+Requirement ID | Original document | Page/section | Required behavior | Existing file | Implementation status | Test | Acceptance criterion
+
+Do not invent missing requirements.
+
+## PHASE 1 — COMPLETE REPOSITORY FORENSIC AUDIT
+
+Inventory and read every source file, test, configuration, script, database schema, API, Dashboard file and documentation file.
+
+Create:
+
+- File inventory.
+- Dependency graph.
+- Function call graph.
+- Database access graph.
+- API flow graph.
+- Engine execution graph.
+- Signal lifecycle graph.
+- Test coverage matrix.
+
+Do not mark unread or unverified files as audited.
+
+## PHASE 2 — INSTRUMENT AND SOURCE REGISTRY
+
+Create canonical identity for each:
+
+- Cash equity.
+- Index spot.
+- Futures contract.
+- Options contract.
+- MCX contract.
+
+Validate exchange, token, expiry, strike, option type, instrument type, source and timeframe.
+
+## PHASE 3 — DATA INGESTION
+
+Implement traceable REST and WebSocket ingestion.
+
+Track:
+
+- Event time.
+- Receive time.
+- Processing time.
+- Persistence time.
+- Sequence.
+- Source.
+- Instrument identity.
+- Connection generation.
+- Subscription identity.
+- Data quality.
+- Rejection reason.
+
+Detect missing, duplicate, late and out-of-order packets.
+
+Reconnection must not silently hide data gaps.
+
+## PHASE 4 — DATA QUALITY AND STORAGE
+
+Validate source integrity, timestamp alignment, completeness, instrument identity and freshness.
+
+Separate:
+
+- Attempted writes.
+- Successful inserts.
+- Duplicate skips.
+- Failed writes.
+- Retry pending.
+
+Persist raw events, tick audits, quality ledgers, OHLCV bars, revisions and provenance.
+
+UNKNOWN must never become zero.
+
+## PHASE 5 — MULTI-TIMEFRAME DATA
+
+Support the required 1m, 3m, 5m, 15m, 30m, 1H, 4H, Daily, Weekly and Monthly hierarchy where data is available.
+
+Preserve candle start/end, completeness, revisions and source lineage.
+
+No future candle or incomplete HTF candle may be used as confirmed evidence.
+
+## PHASE 6 — EXISTING E04-E18 INTELLIGENCE
+
+Audit and validate:
+
+- Market structure.
+- BOS/CHoCH.
+- Liquidity.
+- FVG and Order Blocks.
+- Displacement.
+- Auction profile.
+- Order flow.
+- Delta and CVD.
+- Volume.
+- OI and futures basis.
+- Options chain.
+- Greeks and IV.
+- Volatility.
+- Intermarket context.
+
+Document each engine's input, formula, output, provenance, limitations and tests.
+
+## PHASE 7 — CANDLE PSYCHOLOGY ENGINE
+
+Create a deterministic CandlePsychologyEngine.
+
+Features:
+
+- Body ratio.
+- Upper and lower wick ratios.
+- Close location.
+- Range expansion.
+- Relative volume.
+- Candle overlap.
+- Consecutive sequences.
+- Gap response.
+- Inside/outside bars.
+- Follow-through.
+- Rejection and acceptance.
+- Momentum and exhaustion candidates.
+
+Patterns must be interpreted in market context.
+
+Do not convert hammer, doji, engulfing, pin bar or any single candle into a standalone BUY/SELL signal.
+
+Run on completed candles. Incomplete candles remain provisional.
+
+## PHASE 8 — BIG PLAYER BEHAVIOUR INTELLIGENCE
+
+Create BigPlayerBehaviourEngine using available:
+
+- Trade size and volume anomalies.
+- Bid/ask classified activity.
+- Depth changes.
+- Replenishment.
+- Absorption candidates.
+- Price impact.
+- Futures OI and basis.
+- Options positioning.
+- IV and volume context.
+
+Distinguish observed activity from inferred behaviour.
+
+Do not identify an actual institution or claim knowledge of its intent.
+
+If L2/L3 data or aggressor-side classification is unavailable, label the relevant feature UNKNOWN or PROXY.
+
+Possible outputs:
+
+- LARGE_ACTIVITY
+- ABSORPTION_CANDIDATE
+- REPLENISHMENT_OBSERVED
+- LIQUIDITY_WITHDRAWAL
+- PRICE_IMPACT_HIGH
+- POSITIONING_CONTEXT
+- EXHAUSTION_CANDIDATE
+- INSTITUTIONAL_BEHAVIOUR_HYPOTHESIS
+
+No output from this engine can directly authorize a signal.
+
+## PHASE 9 — CHART READING PSYCHOLOGY
+
+Create ChartPsychologyEngine.
+
+Read:
+
+- Higher timeframe context.
+- Regime.
+- Trend.
+- Structure.
+- Premium/discount.
+- Important levels.
+- Liquidity.
+- FVG/OB.
+- Volume profile.
+- Auction acceptance/rejection.
+- Session context.
+- HTF/LTF alignment.
+- Invalidation and alternative scenarios.
+
+Produce a traceable CHART_CONTEXT_SNAPSHOT.
+
+Avoid double-counting correlated chart features.
+
+## PHASE 10 — TRAPPING AND LIQUIDITY PSYCHOLOGY
+
+Create TrapPsychologyEngine.
+
+Detect:
+
+- Bull trap candidates.
+- Bear trap candidates.
+- Buy-side liquidity sweeps.
+- Sell-side liquidity sweeps.
+- Failed breakouts.
+- Failed breakdowns.
+- Reclaims.
+- Failed auctions.
+- Follow-through failure.
+- Trapped-position hypotheses.
+
+A liquidity sweep alone is not a confirmed trap.
+
+Track:
+
+- Reference level.
+- Breach time.
+- Reclaim time.
+- Follow-through.
+- Supporting and contradictory evidence.
+- Invalidation.
+- Evidence age.
+- Hypothesis status.
+
+Use event-driven state transitions.
+
+## PHASE 11 — PSYCHOLOGY EVIDENCE GOVERNANCE
+
+All four psychology engines must publish versioned, timestamped evidence objects.
+
+Each object must contain:
+
+- Evidence ID.
+- Engine ID.
+- Instrument and timeframe.
+- Event and observation timestamps.
+- Provenance.
+- Quality.
+- Supporting evidence IDs.
+- Contradictory evidence IDs.
+- Independence group.
+- Expiry/invalidation.
+- Methodology version.
+
+Store all observations and state transitions.
+
+## PHASE 12 — E19/E20 EVIDENCE GOVERNANCE
+
+Evaluate:
+
+- Evidence validity.
+- Freshness.
+- Independence.
+- Missing information.
+- Contradictions.
+- Correlation.
+- Provenance.
+- Confidence limitations.
+
+Do not count multiple outputs derived from the same candle or price event as independent confirmations.
+
+## PHASE 13 — E21 AND A-J SCENARIO GOVERNANCE
+
+Preserve all original scenarios.
+
+Each scenario must define:
+
+- Prerequisites.
+- Required evidence.
+- Optional evidence.
+- Contradictory evidence.
+- Regime compatibility.
+- Timeframe requirements.
+- Invalidation.
+- Expiry.
+- Expected behavior.
+- Failure conditions.
+
+Scenario discovery is not automatic strategy approval.
+
+## PHASE 14 — E27-E32 SCENARIO COMPETITION
+
+Compare bullish, bearish, continuation, reversal and alternative scenarios.
+
+Evaluate conflicts and relative eligibility.
+
+Do not choose the highest numerical score if required evidence is missing or contradictory.
+
+## PHASE 15 — DECISION GOVERNANCE
+
+Implement the strict sequence:
+
+DATA VALIDITY\
+→ SCENARIO ELIGIBILITY\
+→ INDEPENDENT EVIDENCE\
+→ CONTRADICTION CHECK\
+→ REGIME COMPATIBILITY\
+→ SCENARIO COMPETITION\
+→ CANDIDATE SELECTION\
+→ RISK VALIDATION\
+→ RESEARCH DECISION.
+
+The engine must explain why BUY, SELL, WATCH, NO-TRADE or UNKNOWN was selected.
+
+Equity, Futures, Options and MCX must use appropriate asset-specific contracts.
+
+## PHASE 16 — SETUP MATHEMATICS
+
+Independently validate:
+
+- Entry.
+- Stop-loss.
+- Actual risk after tick rounding.
+- Targets.
+- Actual reward/risk after rounding.
+- Quantity.
+- Risk budget.
+- Notional.
+- Liquidity.
+- Costs and slippage.
+- Correlated exposure.
+
+Reject mathematically inconsistent plans.
+
+## PHASE 17 — SIGNAL AND TELEGRAM
+
+Require:
+
+- Unique signal identity.
+- Evidence snapshot.
+- Strategy/methodology version.
+- Data quality.
+- Scenario eligibility.
+- Risk validation.
+- Freshness.
+- Duplicate prevention.
+
+Telegram must not receive unvalidated or duplicate research events.
+
+## PHASE 18 — PAPER LIFECYCLE AND FAILURE ATTRIBUTION
+
+Track complete signal and outcome lifecycle.
+
+Separate:
+
+- Data failure.
+- Psychology classification failure.
+- Scenario failure.
+- Decision failure.
+- Entry/SL/target design failure.
+- Simulation artifact.
+- Market adverse outcome.
+- UNKNOWN cause.
+
+Deduplicate outcomes and preserve full event history.
+
+## PHASE 19 — CALIBRATION AND EMPIRICAL VALIDATION
+
+Test baseline against each psychology-enhanced variant.
+
+Use:
+
+- Historical replay.
+- Chronological walk-forward.
+- Untouched OOS.
+- Forward paper validation.
+- Regime-wise evaluation.
+- Instrument-wise evaluation.
+- Scenario-wise evaluation.
+- Cost sensitivity.
+- Sample size.
+- Confidence intervals.
+- Calibration.
+
+Measure precision, recall, false positives, false negatives, detection delay, invalidation rate and incremental value.
+
+Do not declare an improvement without statistically credible evidence.
+
+## PHASE 20 — CENTRAL AI SUPERVISOR
+
+Add auditors for:
+
+- Data integrity.
+- Engine integrity.
+- Candle psychology.
+- Big player behaviour.
+- Chart reading.
+- Trap detection.
+- Evidence governance.
+- Scenario governance.
+- Decision governance.
+- Risk mathematics.
+- Trade lifecycle.
+- Calibration.
+- Operations.
+- Code quality.
+
+AI must diagnose and propose corrections.
+
+Production decision logic, thresholds, historical outcomes and broker configuration require human approval.
+
+## PHASE 21 — RELEASE VALIDATION
+
+Test:
+
+- All existing engines.
+- All new psychology engines.
+- All data contracts.
+- All database migrations.
+- All APIs.
+- Dashboard.
+- Telegram deduplication.
+- Historical replay.
+- No-lookahead.
+- OOS validation.
+- Backup and recovery.
+- Windows 8GB RAM resource constraints.
+- WebSocket disconnection and recovery.
+- Long-running stability.
+
+Produce a complete acceptance matrix.
+
+A feature is COMPLETE only when its requirements, code, tests, runtime evidence and documented limitations agree.
+
+The system remains read-only and paper-validation-only.
+
+---
+
+## MANDATORY DEVELOPMENT RULE
+
+Do not implement all phases in one uncontrolled rewrite.
+
+Start with Phase 0 and Phase 1.
+
+Submit their reports and wait for approval.
+
+Then proceed phase by phase, preserving all previous passing tests and source files.
+
+Never fabricate data, tests, accuracy, confidence or institutional intent.
+
+# **15. Final acceptance: system को कब सही मानेंगे?**
+
+मेरे हिसाब से BNF-AI को complete कहने से पहले इन सभी शर्तों का evidence होना चाहिए:
+
+- हर incoming tick का source और timestamp trace हो।
+- Connection gap और stale data detect हों।
+- हर candle की completeness और revision history हो।
+- सभी engines के input/output contracts documented हों।
+- चारों psychology engines independently tested हों।
+- Big-player claims हमेशा evidence-based hypotheses हों।
+- Trap detection में breach, reclaim और follow-through lifecycle हो।
+- Correlated evidence को duplicate confirmation न गिना जाए।
+- सभी scenarios के prerequisites और rejection reasons उपलब्ध हों।
+- हर decision का complete audit trail हो।
+- हर entry, SL और target का mathematical proof हो।
+- हर signal का unique identity हो।
+- Duplicate outcomes performance को प्रभावित न करें।
+- Baseline और psychology-enhanced results की OOS तुलना हो।
+- AI Supervisor अपनी सीमाएँ और UNKNOWN states बताए।
+- कोई AI agent बिना approval production strategy न बदले।
+
+## **मेरी सबसे महत्वपूर्ण recommendation**
+
+Psychology को system में जोड़ने का मतलब चार और indicators जोड़ना नहीं है।
+
+इसे **Market Behaviour Intelligence Layer** बनाना है, जो इन चार सवालों का जवाब दे:
+
+1. **Price ने क्या किया?** — Candle Psychology
+2. **Market participation में क्या दिखाई दिया?** — Big Player Behaviour
+3. **यह घटना पूरे chart context में कहाँ हुई?** — Chart Reading Psychology
+4. **Breakout, liquidity event या participant expectation कहाँ fail हुई?** — Trap Psychology
+
+इन चारों के बाद ही evidence governance और scenario competition को निर्णय लेने देना चाहिए।
+
+और यदि data अधूरा है, institutional behaviour केवल hypothesis है, या scenarios में conflict है, तो system को साफ तौर पर `NO-TRADE / UNKNOWN` कहना चाहिए।
+
+**BNF-AI की असली intelligence अधिक signals निकालने में नहीं, बल्कि गलत signal बनने से पहले उसे रोकने और हर सही/गलत निर्णय का कारण साबित करने में होगी।**

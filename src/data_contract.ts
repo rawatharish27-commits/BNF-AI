@@ -2,6 +2,8 @@ import type {
   DataQualityIssue,
   FieldQualityEntry,
   FieldQualityStatus,
+  InstrumentDuplicateFinding,
+  InstrumentIdentity,
   InstrumentMeta,
   RawRow,
   ScopedDataContract,
@@ -56,6 +58,245 @@ export function safeFiniteNumber(value: unknown): number | null {
   }
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
+}
+
+export function normalizeInstrumentIdentity(
+  meta: InstrumentMeta,
+  mapKey?: string,
+  opts?: { masterVersion?: string; sourceProvenance?: string }
+): InstrumentIdentity {
+  const assetClass = normalizeAssetClass(meta.asset_class);
+  const [keyExch, keyToken] = String(mapKey || "").includes(":")
+    ? String(mapKey || "").split(":", 2)
+    : ["", ""];
+  const exchange = String(
+    meta.exchange ||
+      keyExch ||
+      (assetClass === "COMMODITY"
+        ? "MCX"
+        : assetClass === "FUTURES" || assetClass === "OPTIONS"
+        ? "NFO"
+        : "NSE")
+  )
+    .trim()
+    .toUpperCase();
+  const segment = String(
+    meta.segment ||
+      (exchange === "MCX"
+        ? "MCX"
+        : exchange === "NFO"
+        ? "FO"
+        : assetClass === "SPOT"
+        ? "INDICES"
+        : "CM")
+  )
+    .trim()
+    .toUpperCase();
+  const instrumentType = String(
+    meta.instrument_type ||
+      (assetClass === "SPOT"
+        ? "AMXIDX"
+        : assetClass === "EQUITY"
+        ? "EQ"
+        : assetClass === "OPTIONS"
+        ? "OPTIDX"
+        : assetClass === "COMMODITY"
+        ? "FUTCOM"
+        : "FUTIDX")
+  )
+    .trim()
+    .toUpperCase();
+  const canonical = String(meta.instrument || "").trim().toUpperCase();
+  const symbol = String(meta.symbol || canonical).trim().toUpperCase();
+  const tradingSymbol = String(meta.trading_symbol || canonical).trim().toUpperCase();
+  const token = String(meta.token || keyToken || "").trim();
+  const strikeVal = meta.strike != null ? safeFiniteNumber(meta.strike) : null;
+  const optRaw = meta.option_type ? String(meta.option_type).trim().toUpperCase() : null;
+  const optionType: "CE" | "PE" | null = optRaw === "CE" || optRaw === "PE" ? optRaw : null;
+
+  return {
+    exchange,
+    segment,
+    assetClass,
+    underlying: String(meta.underlying || "").trim().toUpperCase(),
+    symbol,
+    tradingSymbol,
+    token,
+    instrumentType,
+    expiry: meta.expiry ? String(meta.expiry).trim().slice(0, 10) : null,
+    strike: assetClass === "OPTIONS" ? strikeVal : null,
+    optionType: assetClass === "OPTIONS" ? optionType : null,
+    tickSize: meta.tick_size != null ? safeFiniteNumber(meta.tick_size) : null,
+    lotSize: meta.lot_size != null ? safeFiniteNumber(meta.lot_size) : null,
+    masterVersion: String(opts?.masterVersion || meta.master_version || "UNVERSIONED"),
+    canonicalInstrument: canonical,
+    sourceProvenance: String(opts?.sourceProvenance || meta.source_provenance || "REGISTRY"),
+  };
+}
+
+export function extractOptionPartsFromSymbol(
+  instrument: string
+): { strike: number | null; optionType: "CE" | "PE" | null } {
+  const up = String(instrument || "").trim().toUpperCase();
+  const cePeMatch = up.match(/-(\d+(?:\.\d+)?)-(CE|PE)(?:-|$)/);
+  if (cePeMatch) {
+    const k = Number(cePeMatch[1]);
+    return {
+      strike: Number.isFinite(k) ? k : null,
+      optionType: cePeMatch[2] as "CE" | "PE",
+    };
+  }
+  const suffixMatch = up.match(/(\d+(?:\.\d+)?)(CE|PE)$/);
+  if (suffixMatch) {
+    const k = Number(suffixMatch[1]);
+    return {
+      strike: Number.isFinite(k) ? k : null,
+      optionType: suffixMatch[2] as "CE" | "PE",
+    };
+  }
+  return { strike: null, optionType: null };
+}
+
+export function validateInstrumentIdentityRecord(
+  identity: InstrumentIdentity,
+  opts?: { referenceDateIso?: string; requireToken?: boolean }
+): { valid: boolean; reason: string; code: string } {
+  const canonical = String(identity.canonicalInstrument || identity.tradingSymbol || identity.symbol || "").trim().toUpperCase();
+  if (!canonical) {
+    return { valid: false, reason: "Missing canonical instrument symbol", code: "EMPTY_INSTRUMENT" };
+  }
+  if (!identity.underlying) {
+    return { valid: false, reason: `Missing underlying for ${canonical}`, code: "MISSING_UNDERLYING" };
+  }
+  if (opts?.requireToken && !identity.token) {
+    return { valid: false, reason: `Missing exchange token for ${canonical}`, code: "MISSING_TOKEN" };
+  }
+  if (identity.assetClass === "SPOT") {
+    if (canonical.includes("-FUT") || canonical.includes("-CE") || canonical.includes("-PE") || canonical.endsWith("-EQ")) {
+      return { valid: false, reason: `Spot identity ${canonical} contaminated with derivative/equity suffix`, code: "SPOT_CONTAMINATION" };
+    }
+    if (identity.expiry || identity.strike !== null || identity.optionType !== null) {
+      return { valid: false, reason: `Spot identity ${canonical} must not carry expiry/strike/optionType`, code: "SPOT_DERIVATIVE_FIELDS" };
+    }
+  } else if (identity.assetClass === "EQUITY") {
+    if (canonical.includes("-FUT") || canonical.includes("-CE") || canonical.includes("-PE") || canonical.endsWith("-SPOT")) {
+      return { valid: false, reason: `Cash Equity identity ${canonical} contaminated with derivative/spot suffix`, code: "EQUITY_CONTAMINATION" };
+    }
+    if (identity.expiry || identity.strike !== null || identity.optionType !== null) {
+      return { valid: false, reason: `Cash Equity identity ${canonical} must not carry derivative metadata`, code: "EQUITY_DERIVATIVE_FIELDS" };
+    }
+  } else if (identity.assetClass === "FUTURES") {
+    if (canonical.endsWith("-SPOT") || canonical.endsWith("-EQ") || canonical.includes("-CE-") || canonical.includes("-PE-")) {
+      return { valid: false, reason: `Futures identity ${canonical} contaminated with non-futures suffix`, code: "FUTURES_CONTAMINATION" };
+    }
+    if (!identity.expiry || !/^\d{4}-\d{2}-\d{2}$/.test(identity.expiry)) {
+      return { valid: false, reason: `Missing or invalid expiry on Futures contract ${canonical}`, code: "MISSING_EXPIRY" };
+    }
+  } else if (identity.assetClass === "OPTIONS") {
+    if (!identity.expiry || !/^\d{4}-\d{2}-\d{2}$/.test(identity.expiry)) {
+      return { valid: false, reason: `Missing or invalid expiry on Options contract ${canonical}`, code: "MISSING_EXPIRY" };
+    }
+    if (identity.strike === null || !Number.isFinite(identity.strike) || identity.strike <= 0) {
+      return { valid: false, reason: `Invalid or missing strike on Options contract ${canonical}`, code: "INVALID_OPTION_STRIKE" };
+    }
+    if (identity.optionType !== "CE" && identity.optionType !== "PE") {
+      return { valid: false, reason: `Missing or invalid CE/PE optionType on ${canonical}`, code: "INVALID_OPTION_TYPE" };
+    }
+    const parsedSym = extractOptionPartsFromSymbol(canonical);
+    if (parsedSym.optionType && parsedSym.optionType !== identity.optionType) {
+      return {
+        valid: false,
+        reason: `Option CE/PE mismatch on ${canonical}: symbol indicates ${parsedSym.optionType} vs ${identity.optionType}`,
+        code: "OPTION_TYPE_MISMATCH",
+      };
+    }
+    if (parsedSym.strike !== null && Math.abs(parsedSym.strike - identity.strike) > 1e-6) {
+      return {
+        valid: false,
+        reason: `Option strike mismatch on ${canonical}: symbol indicates ${parsedSym.strike} vs ${identity.strike}`,
+        code: "OPTION_STRIKE_MISMATCH",
+      };
+    }
+  } else if (identity.assetClass === "COMMODITY") {
+    if (canonical.endsWith("-SPOT") || canonical.endsWith("-EQ") || canonical.includes("-CE-") || canonical.includes("-PE-")) {
+      return { valid: false, reason: `MCX Commodity identity ${canonical} contaminated with non-commodity suffix`, code: "COMMODITY_CONTAMINATION" };
+    }
+    if (!identity.expiry || !/^\d{4}-\d{2}-\d{2}$/.test(identity.expiry)) {
+      return { valid: false, reason: `Missing or invalid expiry on MCX contract ${canonical}`, code: "MISSING_EXPIRY" };
+    }
+  }
+
+  if (identity.tickSize !== null && identity.tickSize <= 0) {
+    return { valid: false, reason: `Invalid non-positive tickSize on ${canonical}`, code: "INVALID_TICK_SIZE" };
+  }
+  if (identity.lotSize !== null && identity.lotSize <= 0) {
+    return { valid: false, reason: `Invalid non-positive lotSize on ${canonical}`, code: "INVALID_LOT_SIZE" };
+  }
+  if (
+    identity.expiry &&
+    opts?.referenceDateIso &&
+    (identity.assetClass === "FUTURES" || identity.assetClass === "OPTIONS" || identity.assetClass === "COMMODITY")
+  ) {
+    const refDay = opts.referenceDateIso.slice(0, 10);
+    if (identity.expiry < refDay) {
+      return {
+        valid: false,
+        reason: `Expired contract ${canonical}: expiry ${identity.expiry} < ${refDay}`,
+        code: "EXPIRED_CONTRACT",
+      };
+    }
+  }
+
+  return { valid: true, reason: "Valid instrument identity", code: "OK" };
+}
+
+export function detectDuplicateInstrumentIdentities(
+  instrumentMap: Record<string, InstrumentMeta>
+): InstrumentDuplicateFinding[] {
+  const findings: InstrumentDuplicateFinding[] = [];
+  const byToken = new Map<string, { key: string; instrument: string }>();
+  const byInstrument = new Map<string, { key: string; token: string }>();
+
+  for (const [key, meta] of Object.entries(instrumentMap)) {
+    const norm = normalizeInstrumentIdentity(meta, key);
+    const canonical = String(norm.canonicalInstrument || norm.symbol).toUpperCase();
+    const tokenKey = norm.token ? `${norm.exchange}:${norm.token}` : "";
+
+    if (tokenKey) {
+      const existingTok = byToken.get(tokenKey);
+      if (existingTok) {
+        findings.push({
+          kind: existingTok.instrument !== canonical ? "TOKEN_SYMBOL_CONFLICT" : "DUPLICATE_TOKEN",
+          key_a: existingTok.key,
+          key_b: key,
+          token: tokenKey,
+          instrument_a: existingTok.instrument,
+          instrument_b: canonical,
+          detail: `Token ${tokenKey} mapped to both '${existingTok.instrument}' (${existingTok.key}) and '${canonical}' (${key})`,
+        });
+      } else {
+        byToken.set(tokenKey, { key, instrument: canonical });
+      }
+    }
+
+    if (canonical) {
+      const existingInst = byInstrument.get(canonical);
+      if (existingInst) {
+        findings.push({
+          kind: existingInst.token !== tokenKey ? "TOKEN_SYMBOL_CONFLICT" : "DUPLICATE_SYMBOL",
+          key_a: existingInst.key,
+          key_b: key,
+          token: tokenKey || existingInst.token,
+          instrument_a: canonical,
+          instrument_b: canonical,
+          detail: `Canonical instrument '${canonical}' duplicated across keys '${existingInst.key}' and '${key}'`,
+        });
+      } else {
+        byInstrument.set(canonical, { key, token: tokenKey });
+      }
+    }
+  }
+  return findings;
 }
 
 export function isValidOhlcBar(bar: Pick<RawRow, "open" | "high" | "low" | "close">): boolean {

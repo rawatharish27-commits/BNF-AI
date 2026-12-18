@@ -28,6 +28,7 @@ import {
 import {
   ensureSession,
   refreshAllOptionGreeks,
+  restLifecycleMachine,
   sendTelegramAlert,
   SmartAPIError,
   startConnectionWorker,
@@ -216,6 +217,7 @@ app.get("/health", (_req, res) => {
     signal_analytics: store.getSignalAnalytics().analytics,
     market_stream: store.streamStatus.state === "NOT_CONFIGURED" ? null : store.streamStatus,
     ws_lifecycle_state: wsLifecycleMachine.getState(),
+    rest_lifecycle_state: restLifecycleMachine.getState(),
     tick_telemetry: store.tickTelemetry,
     subscription_coverage: store.getSubscriptionCoverageReport(),
     storage_policy: store.getStoragePolicy(),
@@ -254,6 +256,106 @@ app.get("/adaptive-decision", (req, res) => {
   const sym = parseUnderlying(req.query.underlying);
   const tf = parseTimeframe(req.query.tf);
   res.json(store.getAdaptiveDecision(sym, tf));
+});
+
+app.get("/psychology", (req, res) => {
+  const sym = parseUnderlying(req.query.underlying);
+  const tf = parseTimeframe(req.query.tf);
+  const asset = req.query.asset ? parseAsset(req.query.asset) : undefined;
+  const normalizedAsset = asset === "OPTIONS" ? undefined : asset;
+  const customInstrument =
+    typeof req.query.instrument === "string" && req.query.instrument.trim()
+      ? req.query.instrument.trim()
+      : undefined;
+  res.json(store.getPsychologyIntelligence(sym, tf, normalizedAsset, customInstrument));
+});
+
+app.get("/psychology/validators", (req, res) => {
+  const sym = parseUnderlying(req.query.underlying);
+  const tf = parseTimeframe(req.query.tf);
+  const asset = req.query.asset ? parseAsset(req.query.asset) : undefined;
+  const normalizedAsset = asset === "OPTIONS" ? undefined : asset;
+  const customInstrument =
+    typeof req.query.instrument === "string" && req.query.instrument.trim()
+      ? req.query.instrument.trim()
+      : undefined;
+  const report = store.getPsychologyIntelligence(sym, tf, normalizedAsset, customInstrument);
+  res.json({
+    instrument: report.instrument,
+    timeframe: report.timeframe,
+    validators: report.validators,
+    supervisor_audit: report.supervisor_audit,
+    method_versions: db.loadPsychologyMethodVersions(),
+  });
+});
+
+app.get("/psychology/compare", (req, res) => {
+  const sym = parseUnderlying(req.query.underlying);
+  const tf = parseTimeframe(req.query.tf);
+  const asset = req.query.asset ? parseAsset(req.query.asset) : undefined;
+  const normalizedAsset = asset === "OPTIONS" ? undefined : asset;
+  const customInstrument =
+    typeof req.query.instrument === "string" && req.query.instrument.trim()
+      ? req.query.instrument.trim()
+      : undefined;
+  res.json(store.getPsychologyComparison(sym, tf, normalizedAsset, customInstrument));
+});
+
+app.get("/psychology/history", (req, res) => {
+  const instrument =
+    typeof req.query.instrument === "string" && req.query.instrument.trim()
+      ? req.query.instrument.trim()
+      : undefined;
+  const limitRaw = Number(req.query.limit || 50);
+  const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(200, Math.floor(limitRaw)) : 50;
+  res.json({
+    instrument: instrument ?? "ALL",
+    observations: db.loadPsychologyObservations(instrument, limit),
+    state_history: db.loadPsychologyStateHistory(instrument, limit),
+    replay_results: db.loadPsychologyReplayResults(instrument, Math.min(30, limit)),
+    method_versions: db.loadPsychologyMethodVersions(),
+  });
+});
+
+app.get("/psychology/failure-attribution", (req, res) => {
+  const signalId = String(req.query.signal_id || req.query.signalId || "SIG_CHECK").trim() || "SIG_CHECK";
+  const sym = req.query.underlying ? parseUnderlying(req.query.underlying) : undefined;
+  const tf = req.query.tf ? parseTimeframe(req.query.tf) : undefined;
+  const pnlRaw = req.query.pnl_points != null ? Number(req.query.pnl_points) : null;
+  res.json(
+    store.runFailureAttribution({
+      signalId,
+      outcome: typeof req.query.outcome === "string" ? req.query.outcome : undefined,
+      pnlPoints: pnlRaw !== null && Number.isFinite(pnlRaw) ? pnlRaw : null,
+      underlying: sym,
+      tf,
+    })
+  );
+});
+
+app.post("/psychology/failure-attribution", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  const body = (req.body || {}) as Record<string, unknown>;
+  const signalId = String(body.signal_id || body.signalId || "").trim();
+  if (!signalId) {
+    return res.status(400).json({ detail: "signal_id is required." });
+  }
+  const sym = body.underlying ? parseUnderlying(body.underlying) : undefined;
+  const tf = body.tf ? parseTimeframe(body.tf) : undefined;
+  const out = store.runFailureAttribution({
+    signalId,
+    outcome: typeof body.outcome === "string" ? body.outcome : undefined,
+    pnlPoints: body.pnl_points != null && Number.isFinite(Number(body.pnl_points)) ? Number(body.pnl_points) : null,
+    entrySlippagePoints:
+      body.entry_slippage_points != null && Number.isFinite(Number(body.entry_slippage_points))
+        ? Number(body.entry_slippage_points)
+        : null,
+    duplicateSignalDetected: Boolean(body.duplicate_signal_detected),
+    scenarioPassed: typeof body.scenario_passed === "boolean" ? body.scenario_passed : undefined,
+    underlying: sym,
+    tf,
+  });
+  return res.json(out);
 });
 
 app.get("/thresholds/calibrate", (req, res) => {
@@ -408,6 +510,27 @@ app.get("/ticks/telemetry", (_req, res) => {
     counters: store.tickTelemetry,
     rejection_count: store.tickRejections.length,
     storage_policy: store.getStoragePolicy(),
+    ws_lifecycle: wsLifecycleMachine.getSnapshot(),
+    rest_lifecycle: restLifecycleMachine.getSnapshot(),
+    gaps_count: store.ingestionGaps.length,
+    recent_gaps: store.ingestionGaps.slice(0, 20),
+    raw_packets_captured: store.rawPacketCaptures.length,
+    recent_raw_packets: store.rawPacketCaptures.slice(0, 20),
+    subscription_confirmations: store.subscriptionConfirmations.slice(0, 20),
+  });
+});
+
+app.get("/ingestion/state", (_req, res) => {
+  res.json({
+    generated_at: new Date().toISOString(),
+    counters: store.tickTelemetry,
+    ws_lifecycle: wsLifecycleMachine.getSnapshot(),
+    rest_lifecycle: restLifecycleMachine.getSnapshot(),
+    gaps_count: store.ingestionGaps.length,
+    recent_gaps: store.ingestionGaps.slice(0, 50),
+    raw_packets_captured: store.rawPacketCaptures.length,
+    recent_raw_packets: store.rawPacketCaptures.slice(0, 50),
+    subscription_confirmations: store.subscriptionConfirmations.slice(0, 30),
   });
 });
 
@@ -840,6 +963,36 @@ app.get("/instruments", (_req, res) => {
   }
   pairs.sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
   res.json(pairs);
+});
+
+app.get("/instruments/versions", (req, res) => {
+  const limitRaw = Number(req.query.limit ?? 50);
+  const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(200, Math.floor(limitRaw)) : 50;
+  res.json({
+    active_master_version: store.activeMasterVersion,
+    active_source_provenance: store.activeMasterProvenance,
+    registered_count: Object.keys(store.instrumentMap).length,
+    versions: store.getInstrumentMasterVersions(limit),
+  });
+});
+
+app.get("/instruments/resolve-historical", (req, res) => {
+  const instrument = typeof req.query.instrument === "string" ? req.query.instrument : undefined;
+  const token = typeof req.query.token === "string" ? req.query.token : undefined;
+  const exchange = typeof req.query.exchange === "string" ? req.query.exchange : undefined;
+  const asOfTimestamp = typeof req.query.as_of === "string" ? req.query.as_of : undefined;
+  const masterVersion = typeof req.query.master_version === "string" ? req.query.master_version : undefined;
+  const identity = store.resolveHistoricalInstrumentIdentity({
+    instrument,
+    token,
+    exchange,
+    asOfTimestamp,
+    masterVersion,
+  });
+  res.json({
+    found: Boolean(identity),
+    identity,
+  });
 });
 
 app.get("/quality", (_req, res) => {

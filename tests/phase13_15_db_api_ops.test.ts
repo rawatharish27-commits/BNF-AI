@@ -245,7 +245,9 @@ test("Phase 8: Fresh SQLite initialization, legacy schema upgrade, and null/UNKN
     const reopenedDb = new ResearchDatabase(legacyPath);
     try {
       assert.equal(reopenedDb.integrityCheck().ok, true);
-      assert.equal(reopenedDb.listSchemaMigrations().length, 4);
+      const migs = reopenedDb.listSchemaMigrations();
+      assert.ok(migs.length >= 5);
+      assert.ok(migs.some((m) => m.migration_id === "2026-12-18-005-psychology-intelligence-tables"));
     } finally {
       reopenedDb.close();
     }

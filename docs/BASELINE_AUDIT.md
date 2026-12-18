@@ -12,7 +12,11 @@ Execution Boundary: Strictly read-only market research, deterministic replay, an
   - `2026-12-17-002-raw-timestamps`: 5-timestamp Blueprint provenance columns on `raw_events`.
   - `2026-12-17-003-engine-ledger-provenance`: Invocation `payload_json` on `engine_execution_ledger`.
   - `2026-12-17-004-purge-unexecuted-engine-ledger`: Purges legacy pre-v2.8.2 zero-count fake engine ledger rows.
-- Build & Automated Verification (`2026-12-17`): `tsc --noEmit` PASS (`0` errors), `tsc` build PASS (`0` errors), `npm test` PASS (`116/116` tests across all 22 suites, `0` failed).
+- Build & Automated Verification (`2026-12-17` legacy record): `tsc --noEmit` PASS (`0` errors), `tsc` build PASS (`0` errors), `npm test` claimed `116/116` tests across 22 suites.
+- **Phase 0/1 Master Contract Re-Audit (`2026-12-18`)**:
+  - **Initial Pre-Fix Baseline**: `npm test` across all 26 files (150 tests) resulted in **149 PASS, 1 FAIL** (`tests/audit_regressions.test.ts:65-89`, `Audit Regression 1` — `compileTradeDecision` returned early at `src/store.ts:7382` with `NO_MARKET_DATA` before evaluating expired near-futures `EXPIRY_CONTRACT_EXPIRED`, 0-DTE gamma, and correlated exposure warnings).
+  - **Post-Phase 1 Fix (`src/store.ts:7382`)**: Contract expiry, missing expiry, 0-DTE gamma warning, and correlated exposure warnings now evaluate on the empty-candle path; all **150/150** tests across all 26 suites PASS.
+  - **Active Infrastructure Findings Logged for Phases 2–29**: Split SQLite databases (`./True` holding 15,937 `history_candles` vs `./data/bnf_research.sqlite` holding 0 candles & 74 alerts), missing `"1M"` Monthly timeframe, missing Phase 16 12-stage decision trace & Phase 17 Math Re-Validator, 13-vs-11 `FailureCategory` mismatch, 2-arm vs 6-arm psychology replay, missing 17-agent Central AI Supervisor + Local LLM layer, and unprofiled 8 GB Windows runtime budget.
 
 ## Feature & Architecture Status Classification
 | Domain / Feature | Status | Verification Proof & Notes |

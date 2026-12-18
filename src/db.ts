@@ -11,12 +11,18 @@ import type {
   DepthSnapshot,
   EngineExecutionLedgerRecord,
   FeedEntitlementRecord,
+  InstrumentIdentity,
+  InstrumentMasterVersionRecord,
   LifecycleTransitionRecord,
   MarketConditionSeed,
   Nifty500MembershipHistoryRecord,
   OutcomeAttributionRecord,
   ProvisionalDiscoveryCandidate,
   ProvisionalReviewStatus,
+  PsychologyEvidence,
+  PsychologyMethodVersionRecord,
+  PsychologyReplayResultRecord,
+  PsychologyStateTransitionRecord,
   QuarantinedRecord,
   RawRow,
   RegimeTransitionRecord,
@@ -487,6 +493,125 @@ export class ResearchDatabase {
           passed INTEGER NOT NULL,
           detail TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS psychology_observations (
+          evidence_id TEXT PRIMARY KEY,
+          engine_id TEXT NOT NULL,
+          instrument_id TEXT NOT NULL,
+          asset_class TEXT NOT NULL,
+          timeframe TEXT NOT NULL,
+          event_time TEXT NOT NULL,
+          observation_time TEXT NOT NULL,
+          category TEXT NOT NULL,
+          label TEXT NOT NULL,
+          direction TEXT NOT NULL,
+          provenance TEXT NOT NULL,
+          quality TEXT NOT NULL,
+          state TEXT NOT NULL,
+          is_provisional INTEGER NOT NULL DEFAULT 0,
+          replay_mode TEXT NOT NULL DEFAULT 'UNKNOWN',
+          independence_group TEXT NOT NULL,
+          invalidation_condition TEXT,
+          expiry_condition TEXT,
+          methodology_version TEXT NOT NULL,
+          summary TEXT NOT NULL,
+          payload_json TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_psy_obs_inst ON psychology_observations(instrument_id, timeframe, event_time DESC);
+
+        CREATE TABLE IF NOT EXISTS psychology_evidence_links (
+          link_id TEXT PRIMARY KEY,
+          evidence_id TEXT NOT NULL,
+          related_evidence_id TEXT NOT NULL,
+          relation_type TEXT NOT NULL,
+          recorded_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_psy_links_ev ON psychology_evidence_links(evidence_id);
+
+        CREATE TABLE IF NOT EXISTS psychology_state_history (
+          transition_id TEXT PRIMARY KEY,
+          evidence_id TEXT NOT NULL,
+          engine_id TEXT NOT NULL,
+          instrument_id TEXT NOT NULL,
+          previous_state TEXT,
+          next_state TEXT NOT NULL,
+          reason TEXT NOT NULL,
+          event_time TEXT NOT NULL,
+          recorded_at TEXT NOT NULL,
+          methodology_version TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_psy_state_ev ON psychology_state_history(evidence_id, recorded_at DESC);
+
+        CREATE TABLE IF NOT EXISTS psychology_calibration (
+          calibration_id TEXT PRIMARY KEY,
+          engine_id TEXT NOT NULL,
+          label TEXT NOT NULL,
+          regime TEXT NOT NULL,
+          timeframe TEXT NOT NULL,
+          sample_size INTEGER NOT NULL,
+          precision_val REAL,
+          recall_val REAL,
+          invalidation_rate REAL,
+          updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS psychology_replay_results (
+          replay_id TEXT PRIMARY KEY,
+          instrument_id TEXT NOT NULL,
+          timeframe TEXT NOT NULL,
+          evaluated_at TEXT NOT NULL,
+          bars_evaluated INTEGER NOT NULL,
+          baseline_expectancy REAL,
+          psychology_expectancy REAL,
+          false_positive_reduction INTEGER NOT NULL,
+          verdict TEXT NOT NULL,
+          payload_json TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS psychology_method_versions (
+          version_key TEXT PRIMARY KEY,
+          engine_id TEXT NOT NULL,
+          methodology_version TEXT NOT NULL,
+          description TEXT NOT NULL,
+          recorded_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS instrument_master_versions (
+          master_version TEXT PRIMARY KEY,
+          source_provenance TEXT NOT NULL,
+          source_ref TEXT,
+          contract_count INTEGER NOT NULL,
+          duplicate_count INTEGER NOT NULL,
+          rejected_count INTEGER NOT NULL,
+          created_at TEXT NOT NULL,
+          checksum TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_inst_master_created ON instrument_master_versions(created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS instrument_identity_snapshots (
+          snapshot_id TEXT PRIMARY KEY,
+          master_version TEXT NOT NULL,
+          map_key TEXT NOT NULL,
+          exchange TEXT NOT NULL,
+          segment TEXT NOT NULL,
+          asset_class TEXT NOT NULL,
+          underlying TEXT NOT NULL,
+          canonical_instrument TEXT NOT NULL,
+          symbol TEXT NOT NULL,
+          trading_symbol TEXT NOT NULL,
+          token TEXT NOT NULL,
+          instrument_type TEXT NOT NULL,
+          expiry TEXT,
+          strike REAL,
+          option_type TEXT,
+          tick_size REAL,
+          lot_size REAL,
+          source_provenance TEXT NOT NULL,
+          captured_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_inst_snap_ver ON instrument_identity_snapshots(master_version);
+        CREATE INDEX IF NOT EXISTS idx_inst_snap_tok ON instrument_identity_snapshots(exchange, token, captured_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_inst_snap_sym ON instrument_identity_snapshots(canonical_instrument, captured_at DESC);
       `);
       this.migrateTables(db);
       try {
@@ -567,6 +692,10 @@ export class ResearchDatabase {
     safeAlter("ALTER TABLE raw_events ADD COLUMN confirmation_time TEXT");
     safeAlter("ALTER TABLE raw_events ADD COLUMN local_sequence INTEGER");
     safeAlter("ALTER TABLE engine_execution_ledger ADD COLUMN payload_json TEXT");
+    safeAlter("ALTER TABLE raw_events ADD COLUMN source_mode TEXT");
+    safeAlter("ALTER TABLE raw_events ADD COLUMN connection_generation TEXT");
+    safeAlter("ALTER TABLE raw_events ADD COLUMN process_time TEXT");
+    safeAlter("ALTER TABLE raw_events ADD COLUMN persist_time TEXT");
 
     try {
       const migrations: Array<[string, string, string]> = [
@@ -574,6 +703,8 @@ export class ResearchDatabase {
         ["2026-12-17-002-raw-timestamps", "Add 5-timestamp Blueprint provenance columns on raw_events", ""],
         ["2026-12-17-003-engine-ledger-provenance", "Add payload_json invocation provenance column to engine_execution_ledger", ""],
         ["2026-12-17-004-purge-unexecuted-engine-ledger", "Remove legacy unexecuted zero-count startup rows from engine_execution_ledger", ""],
+        ["2026-12-18-005-psychology-intelligence-tables", "Add psychology_observations, links, state history, calibration, replay results, and method versions tables", ""],
+        ["2026-12-18-006-instrument-master-versions", "Add immutable instrument_master_versions and instrument_identity_snapshots tables", ""],
       ];
       db.exec("BEGIN");
       try {
@@ -662,6 +793,12 @@ export class ResearchDatabase {
           feed_entitlement_status: countOf("feed_entitlement_status"),
           engine_execution_ledger: countOf("engine_execution_ledger"),
           telegram_regression_ledger: countOf("telegram_regression_ledger"),
+          psychology_observations: countOf("psychology_observations"),
+          psychology_evidence_links: countOf("psychology_evidence_links"),
+          psychology_state_history: countOf("psychology_state_history"),
+          psychology_calibration: countOf("psychology_calibration"),
+          psychology_replay_results: countOf("psychology_replay_results"),
+          psychology_method_versions: countOf("psychology_method_versions"),
           schema_migrations: countOf("schema_migrations"),
         },
       };
@@ -707,18 +844,33 @@ export class ResearchDatabase {
     }
   }
 
-  insertRawEvents(rows: RawRow[]): void {
-    if (!this.db || !rows.length) return;
+  insertRawEvents(rows: RawRow[]): { attempted: number; persisted: number; failed: number; persist_time: string | null; error?: string } {
+    if (!rows.length) {
+      return { attempted: 0, persisted: 0, failed: 0, persist_time: null };
+    }
+    if (!this.db) {
+      this.recordDbError("insertRawEvents", "DB_UNAVAILABLE");
+      return {
+        attempted: rows.length,
+        persisted: 0,
+        failed: rows.length,
+        persist_time: null,
+        error: "DB_UNAVAILABLE",
+      };
+    }
     try {
+      const persistTime = new Date().toISOString();
       const stmt = this.db.prepare(`
         INSERT OR IGNORE INTO raw_events (
           asset_class, instrument, timestamp, receive_time,
           open, high, low, close, volume, oi, bid, ask,
           bid_size, ask_size, trade_price, trade_size, source, evidence,
           event_id, raw_ref, sequence, timezone, method, quality, schema_version,
-          underlying, expiry, strike, option_type, iv
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          underlying, expiry, strike, option_type, iv,
+          source_mode, connection_generation, process_time, persist_time
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
+      let persistedCount = 0;
       this.db.exec("BEGIN");
       try {
         for (const r of rows) {
@@ -729,7 +881,7 @@ export class ResearchDatabase {
               .update(`${r.asset_class}|${r.instrument}|${r.timestamp}|${r.sequence ?? ""}`)
               .digest("hex")
               .slice(0, 20);
-          stmt.run(
+          const info = stmt.run(
             r.asset_class,
             r.instrument,
             r.timestamp,
@@ -759,8 +911,13 @@ export class ResearchDatabase {
             r.expiry ?? null,
             r.strike ?? null,
             r.option_type ?? null,
-            r.iv ?? null
+            r.iv ?? null,
+            r.source_mode ?? null,
+            r.connection_generation ?? null,
+            r.process_time ?? null,
+            persistTime
           );
+          persistedCount += Number(info.changes ?? 0);
         }
         this.db.exec(
           "DELETE FROM raw_events WHERE id NOT IN (SELECT id FROM raw_events ORDER BY id DESC LIMIT 25000)"
@@ -770,8 +927,21 @@ export class ResearchDatabase {
         this.db.exec("ROLLBACK");
         throw err;
       }
+      return {
+        attempted: rows.length,
+        persisted: persistedCount,
+        failed: 0,
+        persist_time: persistTime,
+      };
     } catch (err) {
       this.recordDbError("insertRawEvents", err);
+      return {
+        attempted: rows.length,
+        persisted: 0,
+        failed: rows.length,
+        persist_time: null,
+        error: err instanceof Error ? err.message : String(err),
+      };
     }
   }
 
@@ -831,20 +1001,27 @@ export class ResearchDatabase {
     source: string,
     fetchedAt: string,
     candles: RawRow[]
-  ): void {
-    if (!this.db || !candles.length) return;
+  ): { attempted: number; persisted: number; failed: number; error?: string } {
+    if (!candles.length) {
+      return { attempted: 0, persisted: 0, failed: 0 };
+    }
+    if (!this.db) {
+      this.recordDbError("saveHistoryCandles", "DB_UNAVAILABLE");
+      return { attempted: candles.length, persisted: 0, failed: candles.length, error: "DB_UNAVAILABLE" };
+    }
     try {
       const stmt = this.db.prepare(`
         INSERT OR REPLACE INTO history_candles (
           instrument, interval, timestamp, open, high, low, close, volume, source, fetched_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
+      let persistedCount = 0;
       this.db.exec("BEGIN");
       try {
         for (const c of candles) {
           const parsedMs = Date.parse(c.timestamp);
           const normTs = Number.isFinite(parsedMs) ? new Date(parsedMs).toISOString() : c.timestamp;
-          stmt.run(
+          const info = stmt.run(
             instrument,
             interval,
             normTs,
@@ -856,6 +1033,7 @@ export class ResearchDatabase {
             source,
             fetchedAt
           );
+          persistedCount += Number(info.changes ?? 0);
         }
         this.db.exec("COMMIT");
       } catch (err) {
@@ -871,8 +1049,15 @@ export class ResearchDatabase {
       if (instrument === "BANKNIFTY-SPOT" && interval === "FIVE_MINUTE") {
         this.setKv("history_meta", { instrument, interval, source, fetched_at: fetchedAt });
       }
+      return { attempted: candles.length, persisted: persistedCount, failed: 0 };
     } catch (err) {
       this.recordDbError("saveHistoryCandles", err);
+      return {
+        attempted: candles.length,
+        persisted: 0,
+        failed: candles.length,
+        error: err instanceof Error ? err.message : String(err),
+      };
     }
   }
 
@@ -3092,6 +3277,450 @@ export class ResearchDatabase {
       }));
     } catch {
       return [];
+    }
+  }
+
+  savePsychologyObservations(items: PsychologyEvidence[]): { inserted: number; skipped_duplicates: number } {
+    if (!this.db || !items.length) return { inserted: 0, skipped_duplicates: 0 };
+    try {
+      let inserted = 0;
+      let skipped = 0;
+      const obsStmt = this.db.prepare(
+        `INSERT OR IGNORE INTO psychology_observations (
+          evidence_id, engine_id, instrument_id, asset_class, timeframe,
+          event_time, observation_time, category, label, direction,
+          provenance, quality, state, is_provisional, replay_mode,
+          independence_group, invalidation_condition, expiry_condition,
+          methodology_version, summary, payload_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      const linkStmt = this.db.prepare(
+        `INSERT OR IGNORE INTO psychology_evidence_links (
+          link_id, evidence_id, related_evidence_id, relation_type, recorded_at
+        ) VALUES (?, ?, ?, ?, ?)`
+      );
+      this.db.exec("BEGIN");
+      try {
+        const nowIso = new Date().toISOString();
+        for (const ev of items) {
+          const res = obsStmt.run(
+            ev.evidenceId,
+            ev.engineId,
+            ev.instrumentId,
+            ev.assetClass,
+            String(ev.timeframe),
+            ev.eventTime,
+            ev.observationTime,
+            ev.category,
+            ev.label,
+            ev.direction,
+            ev.provenance,
+            String(ev.quality),
+            ev.state,
+            ev.isProvisional ? 1 : 0,
+            ev.replayMode,
+            ev.independenceGroup,
+            ev.invalidationCondition,
+            ev.expiryCondition,
+            ev.methodologyVersion,
+            ev.summary,
+            JSON.stringify(ev)
+          );
+          if (Number(res.changes || 0) > 0) inserted++;
+          else skipped++;
+
+          for (const supId of ev.supportingEvidenceIds) {
+            linkStmt.run(`${ev.evidenceId}:SUP:${supId}`, ev.evidenceId, supId, "SUPPORTING", nowIso);
+          }
+          for (const conId of ev.contradictingEvidenceIds) {
+            linkStmt.run(`${ev.evidenceId}:CON:${conId}`, ev.evidenceId, conId, "CONTRADICTING", nowIso);
+          }
+        }
+        this.db.exec(
+          "DELETE FROM psychology_observations WHERE rowid NOT IN (SELECT rowid FROM psychology_observations ORDER BY rowid DESC LIMIT 3000)"
+        );
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
+      return { inserted, skipped_duplicates: skipped };
+    } catch (err) {
+      this.recordDbError("savePsychologyObservations", err);
+      return { inserted: 0, skipped_duplicates: 0 };
+    }
+  }
+
+  loadPsychologyObservations(instrumentId?: string, limit = 100): PsychologyEvidence[] {
+    if (!this.db) return [];
+    try {
+      const rows = (
+        instrumentId
+          ? this.db
+              .prepare("SELECT payload_json FROM psychology_observations WHERE instrument_id = ? ORDER BY rowid DESC LIMIT ?")
+              .all(instrumentId, limit)
+          : this.db
+              .prepare("SELECT payload_json FROM psychology_observations ORDER BY rowid DESC LIMIT ?")
+              .all(limit)
+      ) as Array<{ payload_json?: string }>;
+      const out: PsychologyEvidence[] = [];
+      for (const r of rows) {
+        if (!r.payload_json) continue;
+        try {
+          out.push(JSON.parse(r.payload_json) as PsychologyEvidence);
+        } catch {
+          // ignore corrupt row
+        }
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  recordPsychologyStateTransition(entry: PsychologyStateTransitionRecord): boolean {
+    if (!this.db) return false;
+    try {
+      const res = this.db
+        .prepare(
+          `INSERT OR IGNORE INTO psychology_state_history (
+            transition_id, evidence_id, engine_id, instrument_id,
+            previous_state, next_state, reason, event_time, recorded_at, methodology_version
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          entry.transition_id,
+          entry.evidence_id,
+          entry.engine_id,
+          entry.instrument_id,
+          entry.previous_state,
+          entry.next_state,
+          entry.reason,
+          entry.event_time,
+          entry.recorded_at,
+          entry.methodology_version
+        );
+      return Number(res.changes || 0) > 0;
+    } catch (err) {
+      this.recordDbError("recordPsychologyStateTransition", err);
+      return false;
+    }
+  }
+
+  loadPsychologyStateHistory(instrumentId?: string, limit = 100): PsychologyStateTransitionRecord[] {
+    if (!this.db) return [];
+    try {
+      const rows = (
+        instrumentId
+          ? this.db
+              .prepare("SELECT * FROM psychology_state_history WHERE instrument_id = ? ORDER BY rowid DESC LIMIT ?")
+              .all(instrumentId, limit)
+          : this.db
+              .prepare("SELECT * FROM psychology_state_history ORDER BY rowid DESC LIMIT ?")
+              .all(limit)
+      ) as Array<Record<string, unknown>>;
+      return rows.map((r) => ({
+        transition_id: String(r.transition_id || ""),
+        evidence_id: String(r.evidence_id || ""),
+        engine_id: String(r.engine_id || ""),
+        instrument_id: String(r.instrument_id || ""),
+        previous_state: r.previous_state != null ? String(r.previous_state) : null,
+        next_state: String(r.next_state || ""),
+        reason: String(r.reason || ""),
+        event_time: String(r.event_time || ""),
+        recorded_at: String(r.recorded_at || ""),
+        methodology_version: String(r.methodology_version || ""),
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  upsertPsychologyMethodVersion(entry: PsychologyMethodVersionRecord): void {
+    if (!this.db) return;
+    try {
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO psychology_method_versions (
+            version_key, engine_id, methodology_version, description, recorded_at
+          ) VALUES (?, ?, ?, ?, ?)`
+        )
+        .run(
+          `${entry.engine_id}@${entry.methodology_version}`,
+          entry.engine_id,
+          entry.methodology_version,
+          entry.description,
+          entry.recorded_at
+        );
+    } catch (err) {
+      this.recordDbError("upsertPsychologyMethodVersion", err);
+    }
+  }
+
+  loadPsychologyMethodVersions(): PsychologyMethodVersionRecord[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM psychology_method_versions ORDER BY rowid DESC LIMIT 50")
+        .all() as Array<Record<string, unknown>>;
+      return rows.map((r) => ({
+        engine_id: String(r.engine_id || ""),
+        methodology_version: String(r.methodology_version || ""),
+        description: String(r.description || ""),
+        recorded_at: String(r.recorded_at || ""),
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  savePsychologyReplayResult(entry: PsychologyReplayResultRecord): void {
+    if (!this.db) return;
+    try {
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO psychology_replay_results (
+            replay_id, instrument_id, timeframe, evaluated_at, bars_evaluated,
+            baseline_expectancy, psychology_expectancy, false_positive_reduction, verdict, payload_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          entry.replay_id,
+          entry.instrument_id,
+          entry.timeframe,
+          entry.evaluated_at,
+          entry.bars_evaluated,
+          entry.baseline_expectancy,
+          entry.psychology_expectancy,
+          entry.false_positive_reduction,
+          entry.verdict,
+          entry.payload_json
+        );
+    } catch (err) {
+      this.recordDbError("savePsychologyReplayResult", err);
+    }
+  }
+
+  loadPsychologyReplayResults(instrumentId?: string, limit = 30): PsychologyReplayResultRecord[] {
+    if (!this.db) return [];
+    try {
+      const rows = (
+        instrumentId
+          ? this.db
+              .prepare("SELECT * FROM psychology_replay_results WHERE instrument_id = ? ORDER BY rowid DESC LIMIT ?")
+              .all(instrumentId, limit)
+          : this.db
+              .prepare("SELECT * FROM psychology_replay_results ORDER BY rowid DESC LIMIT ?")
+              .all(limit)
+      ) as Array<Record<string, unknown>>;
+      return rows.map((r) => ({
+        replay_id: String(r.replay_id || ""),
+        instrument_id: String(r.instrument_id || ""),
+        timeframe: String(r.timeframe || ""),
+        evaluated_at: String(r.evaluated_at || ""),
+        bars_evaluated: Number(r.bars_evaluated || 0),
+        baseline_expectancy: typeof r.baseline_expectancy === "number" ? r.baseline_expectancy : null,
+        psychology_expectancy: typeof r.psychology_expectancy === "number" ? r.psychology_expectancy : null,
+        false_positive_reduction: Number(r.false_positive_reduction || 0),
+        verdict: String(r.verdict || ""),
+        payload_json: String(r.payload_json || "{}"),
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  savePsychologyCalibration(row: {
+    calibration_id: string;
+    engine_id: string;
+    label: string;
+    regime: string;
+    timeframe: string;
+    sample_size: number;
+    precision_val: number | null;
+    recall_val: number | null;
+    invalidation_rate: number | null;
+    updated_at: string;
+  }): void {
+    if (!this.db) return;
+    try {
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO psychology_calibration (
+            calibration_id, engine_id, label, regime, timeframe,
+            sample_size, precision_val, recall_val, invalidation_rate, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          row.calibration_id,
+          row.engine_id,
+          row.label,
+          row.regime,
+          row.timeframe,
+          row.sample_size,
+          row.precision_val,
+          row.recall_val,
+          row.invalidation_rate,
+          row.updated_at
+        );
+    } catch (err) {
+      this.recordDbError("savePsychologyCalibration", err);
+    }
+  }
+
+  saveInstrumentMasterSnapshot(params: {
+    versionRecord: InstrumentMasterVersionRecord;
+    identities: Array<{ mapKey: string; identity: InstrumentIdentity; capturedAt: string }>;
+  }): void {
+    if (!this.db) return;
+    try {
+      const { versionRecord, identities } = params;
+      this.db.exec("BEGIN");
+      try {
+        this.db
+          .prepare(
+            `INSERT OR IGNORE INTO instrument_master_versions (
+              master_version, source_provenance, source_ref, contract_count,
+              duplicate_count, rejected_count, created_at, checksum
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            versionRecord.master_version,
+            versionRecord.source_provenance,
+            versionRecord.source_ref,
+            versionRecord.contract_count,
+            versionRecord.duplicate_count,
+            versionRecord.rejected_count,
+            versionRecord.created_at,
+            versionRecord.checksum
+          );
+
+        const stmt = this.db.prepare(
+          `INSERT OR IGNORE INTO instrument_identity_snapshots (
+            snapshot_id, master_version, map_key, exchange, segment, asset_class,
+            underlying, canonical_instrument, symbol, trading_symbol, token,
+            instrument_type, expiry, strike, option_type, tick_size, lot_size,
+            source_provenance, captured_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        );
+        for (const item of identities) {
+          const id = item.identity;
+          const canonical = String(id.canonicalInstrument || id.tradingSymbol || id.symbol).toUpperCase();
+          const snapshotId = crypto
+            .createHash("sha1")
+            .update(`${versionRecord.master_version}|${item.mapKey}|${canonical}|${id.token}`)
+            .digest("hex")
+            .slice(0, 24);
+          stmt.run(
+            snapshotId,
+            versionRecord.master_version,
+            item.mapKey,
+            id.exchange,
+            id.segment,
+            id.assetClass,
+            id.underlying,
+            canonical,
+            id.symbol,
+            id.tradingSymbol,
+            id.token,
+            id.instrumentType,
+            id.expiry,
+            id.strike,
+            id.optionType,
+            id.tickSize,
+            id.lotSize,
+            id.sourceProvenance || versionRecord.source_provenance,
+            item.capturedAt
+          );
+        }
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
+    } catch (err) {
+      this.recordDbError("saveInstrumentMasterSnapshot", err);
+    }
+  }
+
+  listInstrumentMasterVersions(limit = 50): InstrumentMasterVersionRecord[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM instrument_master_versions ORDER BY created_at DESC, rowid DESC LIMIT ?")
+        .all(limit) as Array<Record<string, unknown>>;
+      return rows.map((r) => ({
+        master_version: String(r.master_version || ""),
+        source_provenance: String(r.source_provenance || ""),
+        source_ref: r.source_ref != null ? String(r.source_ref) : null,
+        contract_count: Number(r.contract_count || 0),
+        duplicate_count: Number(r.duplicate_count || 0),
+        rejected_count: Number(r.rejected_count || 0),
+        created_at: String(r.created_at || ""),
+        checksum: String(r.checksum || ""),
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  resolveHistoricalInstrumentIdentity(params: {
+    instrument?: string;
+    token?: string;
+    exchange?: string;
+    asOfTimestamp?: string;
+    masterVersion?: string;
+  }): InstrumentIdentity | null {
+    if (!this.db) return null;
+    try {
+      const clauses: string[] = [];
+      const args: Array<string | number> = [];
+      if (params.masterVersion) {
+        clauses.push("master_version = ?");
+        args.push(params.masterVersion);
+      }
+      if (params.instrument) {
+        const up = params.instrument.trim().toUpperCase();
+        clauses.push("(canonical_instrument = ? OR symbol = ? OR trading_symbol = ?)");
+        args.push(up, up, up);
+      }
+      if (params.token) {
+        clauses.push("token = ?");
+        args.push(params.token.trim());
+      }
+      if (params.exchange) {
+        clauses.push("exchange = ?");
+        args.push(params.exchange.trim().toUpperCase());
+      }
+      if (params.asOfTimestamp) {
+        clauses.push("captured_at <= ?");
+        args.push(params.asOfTimestamp);
+      }
+      if (!clauses.length) return null;
+      const sql = `SELECT * FROM instrument_identity_snapshots WHERE ${clauses.join(" AND ")} ORDER BY captured_at DESC, rowid DESC LIMIT 1`;
+      const row = this.db.prepare(sql).get(...args) as Record<string, unknown> | undefined;
+      if (!row) return null;
+      return {
+        exchange: String(row.exchange || ""),
+        segment: String(row.segment || ""),
+        assetClass: String(row.asset_class || "SPOT") as InstrumentIdentity["assetClass"],
+        underlying: String(row.underlying || ""),
+        symbol: String(row.symbol || ""),
+        tradingSymbol: String(row.trading_symbol || ""),
+        token: String(row.token || ""),
+        instrumentType: String(row.instrument_type || ""),
+        expiry: row.expiry != null ? String(row.expiry) : null,
+        strike: typeof row.strike === "number" ? row.strike : null,
+        optionType:
+          row.option_type === "CE" || row.option_type === "PE" ? row.option_type : null,
+        tickSize: typeof row.tick_size === "number" ? row.tick_size : null,
+        lotSize: typeof row.lot_size === "number" ? row.lot_size : null,
+        masterVersion: String(row.master_version || ""),
+        canonicalInstrument: String(row.canonical_instrument || ""),
+        sourceProvenance: String(row.source_provenance || ""),
+      };
+    } catch {
+      return null;
     }
   }
 

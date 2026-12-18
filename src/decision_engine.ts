@@ -9,12 +9,14 @@ import {
   resolveThresholdProfile,
   resolveVolatilityBucket,
 } from "./threshold_profiles.js";
+import { evaluatePsychologyLayer } from "./psychology_governance.js";
 import type {
   AdaptiveDecisionReport,
   AdaptiveDecisionStatus,
   AdaptiveScenarioEvaluation,
   AdaptiveScenarioId,
   AdaptiveSignalContract,
+  DepthSnapshot,
   MarketRegimeState,
   MultiTimeframeRow,
   ProbabilityCalibrationSummary,
@@ -77,6 +79,12 @@ export interface AdaptiveDecisionCompileInput {
   spreadPoints?: number;
   rrCandidate?: number | null;
   marketRegimeOverride?: MarketRegimeState;
+  enablePsychology?: boolean;
+  isCompletedBar?: boolean;
+  aggressorBuyVolume?: number | null;
+  aggressorSellVolume?: number | null;
+  aggressorSource?: "SOURCE_PROVIDED" | "PROXY" | "UNKNOWN";
+  depthSnapshots?: DepthSnapshot[];
 }
 
 function buildSignalContract(
@@ -437,6 +445,46 @@ export function runAdaptiveDecisionEngine(input: AdaptiveDecisionCompileInput): 
     conflicts,
   });
 
+  const psychologyIntelligence = evaluatePsychologyLayer(
+    {
+      instrument: input.instrument,
+      assetClass: input.assetClass,
+      timeframe: input.timeframe,
+      bars: input.bars,
+      ltfBars: input.ltfBars,
+      ltfTimeframe: input.ltfTimeframe,
+      mtfRows: input.mtfRows,
+      dataContract: input.dataContract,
+      marketRegime,
+      evidenceModules,
+      sessionPhase,
+      isCompletedBar: input.isCompletedBar,
+      replayMode: input.modeTag === "LIVE" ? "LIVE" : "HISTORICAL_REPLAY",
+      swingLookback: input.swingLookback,
+      depthSnapshots: input.depthSnapshots,
+      depthImbalance: input.depthImbalance,
+      hasDepth: input.hasDepth,
+      depthAgeSec: input.depthAgeSec,
+      aggressorBuyVolume: input.aggressorBuyVolume,
+      aggressorSellVolume: input.aggressorSellVolume,
+      aggressorSource: input.aggressorSource,
+      cvdSlope: input.cvdSlope,
+      futOi: input.futOi,
+      oiDelta: input.oiDelta,
+      oiRegime: input.oiRegime,
+      oiPcr: input.oiPcr,
+      atmIv: input.atmIv,
+      basis: input.basis,
+      vwap: input.vwap,
+      poc: input.poc,
+      vah: input.vah,
+      val: input.val,
+      orHigh: input.orHigh,
+      orLow: input.orLow,
+    },
+    { enablePsychology: input.enablePsychology !== false }
+  );
+
   return {
     generated_at: new Date().toISOString(),
     underlying: input.underlying,
@@ -462,5 +510,6 @@ export function runAdaptiveDecisionEngine(input: AdaptiveDecisionCompileInput): 
     data_contract: input.dataContract,
     explanation,
     governance,
+    psychology_intelligence: psychologyIntelligence,
   };
 }

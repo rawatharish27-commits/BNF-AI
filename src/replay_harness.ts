@@ -3,6 +3,7 @@ import { assessScopedDataContract } from "./data_contract.js";
 import { runAdaptiveDecisionEngine } from "./decision_engine.js";
 import { CODE_VERSION, computeTrueRangeAtr, deriveCalibrationStage } from "./engines_core.js";
 import { runAdaptiveSignalsPaperSimulation, runChronologicalPaperSimulation, sanitizePaperBars } from "./paper_sim.js";
+import { evaluatePsychologyLayer } from "./psychology_governance.js";
 import type {
   AdaptiveRegimeMetrics,
   AdaptiveReplayReport,
@@ -11,8 +12,10 @@ import type {
   AdaptiveScenarioMetrics,
   AdaptiveScenarioName,
   AdaptiveSplitMetrics,
+  BaselineVsPsychologyComparison,
   MarketRegimeTag,
   MultiTimeframeRow,
+  PsychologyEmpiricalMetrics,
   RawRow,
   ReplayBenchmarkEntry,
   ReplayCausalChecks,
@@ -790,4 +793,239 @@ export function runAdaptiveHistoricalReplay(input: AdaptiveReplayInput): Adaptiv
     benchmark_comparison: benchmarkComparison,
     causal_checks: causalChecks,
   };
+}
+
+export function compareBaselineVsPsychologyReplay(params: {
+  underlying: UnderlyingSymbol;
+  instrument: string;
+  assetClass: string;
+  timeframe: TimeframeKey;
+  bars: RawRow[];
+  configVersion: string;
+  warmupBars?: number;
+  horizonBars?: number;
+  spreadPoints?: number;
+  slippagePoints?: number;
+}): {
+  comparison: BaselineVsPsychologyComparison;
+  empirical_metrics: PsychologyEmpiricalMetrics;
+} {
+  const sorted = [...params.bars].sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+  const warmup = Math.max(12, params.warmupBars ?? 15);
+  const horizon = Math.max(2, params.horizonBars ?? 6);
+  const roundtripCost = (params.spreadPoints ?? 2.5) + (params.slippagePoints ?? 2.0);
+
+  let baseTrades = 0;
+  let baseWins = 0;
+  let baseNetSum = 0;
+  let basePeak = 0;
+  let baseCum = 0;
+  let baseMaxDd = 0;
+
+  let psyTrades = 0;
+  let psyWins = 0;
+  let psyNetSum = 0;
+  let psyPeak = 0;
+  let psyCum = 0;
+  let psyMaxDd = 0;
+  let filteredWeakSignals = 0;
+
+  let psyDetections = 0;
+  let psyTruePos = 0;
+  let psyFalsePos = 0;
+  const invalidatedTrapIds = new Set<string>();
+  let eligibleEvents = 0;
+  const regimeMap = new Map<string, { det: number; tp: number; inv: number }>();
+
+  const maxStep = Math.max(warmup, sorted.length - horizon);
+  for (let i = warmup; i < maxStep; i++) {
+    const prefix = sorted.slice(0, i + 1);
+    const curBar = prefix[prefix.length - 1];
+    const dataContract = assessScopedDataContract({
+      instrument: params.instrument,
+      assetClass: params.assetClass,
+      timeframe: params.timeframe,
+      bars: prefix,
+      mode: "HISTORICAL",
+      nowMs: Date.parse(curBar.timestamp),
+    });
+
+    const baseDec = runAdaptiveDecisionEngine({
+      underlying: params.underlying,
+      instrument: params.instrument,
+      assetClass: params.assetClass,
+      timeframe: params.timeframe,
+      bars: prefix,
+      mtfRows: [],
+      dataContract,
+      marketState: "CLOSED",
+      configVersion: params.configVersion,
+      modeTag: "HISTORICAL",
+      quoteAgeSec: 0,
+      enablePsychology: false,
+    });
+
+    const psyReport = evaluatePsychologyLayer({
+      instrument: params.instrument,
+      assetClass: params.assetClass,
+      timeframe: params.timeframe,
+      bars: prefix,
+      dataContract,
+      marketRegime: baseDec.market_regime,
+      replayMode: "HISTORICAL_REPLAY",
+    });
+
+    const sig = baseDec.primary_signal;
+    const isActionable =
+      sig &&
+      (sig.status === "CONFIRMED_AS_RESEARCH" || sig.status === "CANDIDATE") &&
+      (sig.direction === "BULLISH" || sig.direction === "BEARISH");
+
+    const futureSlice = sorted.slice(i + 1, Math.min(sorted.length, i + 1 + horizon));
+    const exitBar = futureSlice[futureSlice.length - 1];
+    const signedMove = exitBar
+      ? (sig?.direction === "BEARISH" ? curBar.close - exitBar.close : exitBar.close - curBar.close)
+      : 0;
+    const netPts = signedMove - roundtripCost;
+
+    if (Math.abs(exitBar ? exitBar.close - curBar.close : 0) > 0) eligibleEvents++;
+
+    const trapCount = psyReport.trap_psychology.active_traps.length;
+    for (const invTr of psyReport.trap_psychology.invalidated_or_expired_traps) {
+      invalidatedTrapIds.add(invTr.trap_id);
+    }
+    if (
+      psyReport.candle_psychology.classification !== "INDECISION" &&
+      psyReport.candle_psychology.direction !== "UNKNOWN" &&
+      psyReport.candle_psychology.direction !== "NEUTRAL" &&
+      exitBar
+    ) {
+      psyDetections++;
+      const dirMove =
+        psyReport.candle_psychology.direction === "BULLISH"
+          ? exitBar.close - curBar.close
+          : curBar.close - exitBar.close;
+      const reg = baseDec.market_regime.primary_regime;
+      const regStats = regimeMap.get(reg) || { det: 0, tp: 0, inv: 0 };
+      regStats.det++;
+      if (dirMove > 0) {
+        psyTruePos++;
+        regStats.tp++;
+      } else {
+        psyFalsePos++;
+      }
+      if (trapCount > 0) regStats.inv++;
+      regimeMap.set(reg, regStats);
+    }
+
+    if (isActionable && exitBar) {
+      baseTrades++;
+      baseNetSum += netPts;
+      baseCum += netPts;
+      if (netPts > 0) baseWins++;
+      basePeak = Math.max(basePeak, baseCum);
+      baseMaxDd = Math.max(baseMaxDd, basePeak - baseCum);
+
+      const contradictsBull =
+        sig.direction === "BULLISH" &&
+        psyReport.governance.decision_roles.some((r) => r.role === "CONTRADICTING_BULL_SCENARIO");
+      const contradictsBear =
+        sig.direction === "BEARISH" &&
+        psyReport.governance.decision_roles.some((r) => r.role === "CONTRADICTING_BEAR_SCENARIO");
+      const noTradeContext =
+        psyReport.governance.htf_ltf_conflict &&
+        psyReport.candle_psychology.classification === "INDECISION";
+
+      if (contradictsBull || contradictsBear || noTradeContext) {
+        filteredWeakSignals++;
+      } else {
+        psyTrades++;
+        psyNetSum += netPts;
+        psyCum += netPts;
+        if (netPts > 0) psyWins++;
+        psyPeak = Math.max(psyPeak, psyCum);
+        psyMaxDd = Math.max(psyMaxDd, psyPeak - psyCum);
+      }
+    }
+  }
+
+  const baseExp = baseTrades > 0 ? round2(baseNetSum / baseTrades) : null;
+  const psyExp = psyTrades > 0 ? round2(psyNetSum / psyTrades) : null;
+  const baseFp = baseTrades - baseWins;
+  const psyFp = psyTrades - psyWins;
+  const fpReduction = Math.max(0, baseFp - psyFp);
+  const expDelta = baseExp !== null && psyExp !== null ? round2(psyExp - baseExp) : null;
+
+  const hasMinSample = baseTrades >= 10 && psyDetections >= 10;
+  const addedValue = hasMinSample && expDelta !== null && expDelta > 0 && fpReduction >= 0;
+  const verdict: BaselineVsPsychologyComparison["incremental_value"]["verdict"] = !hasMinSample
+    ? "INSUFFICIENT_SAMPLE_UNKNOWN"
+    : addedValue
+    ? "ADDED_VALUE"
+    : "NO_MEASURABLE_GAIN";
+
+  const comparison: BaselineVsPsychologyComparison = {
+    instrument: params.instrument,
+    timeframe: params.timeframe,
+    bars_evaluated: Math.max(0, maxStep - warmup),
+    baseline: {
+      signals_count: baseTrades,
+      win_rate_pct: baseTrades > 0 ? round2((baseWins / baseTrades) * 100) : null,
+      expectancy_pts: baseExp,
+      false_positives: baseFp,
+      max_drawdown_pts: round2(baseMaxDd),
+    },
+    psychology_enhanced: {
+      signals_count: psyTrades,
+      filtered_weak_signals: filteredWeakSignals,
+      win_rate_pct: psyTrades > 0 ? round2((psyWins / psyTrades) * 100) : null,
+      expectancy_pts: psyExp,
+      false_positives: psyFp,
+      max_drawdown_pts: round2(psyMaxDd),
+    },
+    incremental_value: {
+      expectancy_delta_pts: expDelta,
+      false_positive_reduction: fpReduction,
+      decision_authority_granted: addedValue,
+      verdict,
+      reason:
+        verdict === "INSUFFICIENT_SAMPLE_UNKNOWN"
+          ? `Need >=10 OOS signals/detections (got trades=${baseTrades}, psy=${psyDetections}) before granting decision authority.`
+          : verdict === "ADDED_VALUE"
+          ? `Psychology filtering improved expectancy by ${expDelta ?? 0} pts and reduced false positives by ${fpReduction}.`
+          : `Psychology layer did not improve OOS expectancy (delta=${expDelta ?? 0} pts); decision authority withheld.`,
+    },
+  };
+
+  const precision = psyDetections > 0 ? round4(psyTruePos / psyDetections) : null;
+  const falsePositiveRate = psyDetections > 0 ? round4(psyFalsePos / psyDetections) : null;
+  const recall = eligibleEvents > 0 ? round4(Math.min(1, psyTruePos / eligibleEvents)) : null;
+  const falseNegativeRate = recall !== null ? round4(1 - recall) : null;
+
+  const empirical_metrics: PsychologyEmpiricalMetrics = {
+    validator: "Validator C — Empirical Performance Validator",
+    detection_precision: psyDetections >= 10 ? precision : null,
+    detection_recall: psyDetections >= 10 ? recall : null,
+    false_positive_rate: psyDetections >= 10 ? falsePositiveRate : null,
+    false_negative_rate: psyDetections >= 10 ? falseNegativeRate : null,
+    avg_time_to_detection_bars: psyDetections > 0 ? 1 : null,
+    invalidation_rate: psyDetections > 0 ? round4(Math.min(1, invalidatedTrapIds.size / psyDetections)) : null,
+    sample_size: psyDetections,
+    calibration_status: psyDetections >= 10 ? "CALIBRATED" : "UNKNOWN",
+    regime_breakdown: Array.from(regimeMap.entries()).map(([regime, st]) => ({
+      regime,
+      detections: st.det,
+      precision: st.det >= 3 ? round4(st.tp / st.det) : null,
+      invalidation_rate: st.det > 0 ? round4(st.inv / st.det) : null,
+    })),
+    timeframe_breakdown: [
+      {
+        timeframe: params.timeframe,
+        detections: psyDetections,
+        precision: psyDetections >= 10 ? precision : null,
+      },
+    ],
+  };
+
+  return { comparison, empirical_metrics };
 }

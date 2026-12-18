@@ -3,7 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import WebSocket from "ws";
-import { db } from "./db.js";
+import { db, type ResearchDatabase } from "./db.js";
+import { validateInstrumentContract } from "./engines_core.js";
 import { logEvent } from "./logger.js";
 import { DATA_DIR, loadConfig, loadHolidays, marketState, resampleBars, ROOT, store } from "./store.js";
 import {
@@ -14,11 +15,18 @@ import {
 } from "./telegram_validator.js";
 import { normalizeMcxTickSize, resolveMcxContractsFromMaster } from "./mcx_commodities.js";
 import type {
+  BackfillCompletenessResult,
   CredentialsMap,
   DepthLevel,
   DepthSnapshot,
   InstrumentMeta,
+  MarketObservation,
+  RawPacketCaptureRecord,
   RawRow,
+  RestLifecycleSnapshot,
+  RestLifecycleState,
+  RestLifecycleTransition,
+  SubscriptionConfirmationRecord,
   TokenGroup,
   UnderlyingSymbol,
   WsLifecycleSnapshot,
@@ -156,6 +164,10 @@ function transitionFeedState(
 
 export class WsLifecycleMachine {
   private state: WsLifecycleState = "DISCONNECTED";
+  private authState: "UNAUTHENTICATED" | "AUTHENTICATED" | "AUTH_FAILED" = "UNAUTHENTICATED";
+  private subscriptionState: "IDLE" | "SUBSCRIBING" | "SUBSCRIBED" | "SUBSCRIPTION_FAILED" = "IDLE";
+  private generationCounter = 0;
+  private connectionGeneration = "WS-GEN-0";
   private authenticated = false;
   private subscribing = false;
   private subscribed = false;
@@ -167,6 +179,7 @@ export class WsLifecycleMachine {
   private reason = "WebSocket collector not started";
   private updatedAt = new Date().toISOString();
   private transitions: WsLifecycleTransition[] = [];
+  private subscriptionConfirmations: SubscriptionConfirmationRecord[] = [];
 
   private move(next: WsLifecycleState, reason: string, nowIso = new Date().toISOString()): void {
     const prev = this.state;
@@ -188,9 +201,43 @@ export class WsLifecycleMachine {
     return this.state;
   }
 
+  getAuthState(): "UNAUTHENTICATED" | "AUTHENTICATED" | "AUTH_FAILED" {
+    return this.authState;
+  }
+
+  getSubscriptionState(): "IDLE" | "SUBSCRIBING" | "SUBSCRIBED" | "SUBSCRIPTION_FAILED" {
+    return this.subscriptionState;
+  }
+
+  getConnectionGeneration(): string {
+    return this.connectionGeneration;
+  }
+
+  recordSubscriptionConfirmation(rec: Omit<SubscriptionConfirmationRecord, "connection_generation">): void {
+    const entry: SubscriptionConfirmationRecord = {
+      ...rec,
+      connection_generation: this.connectionGeneration,
+    };
+    const idx = this.subscriptionConfirmations.findIndex((c) => c.correlation_id === entry.correlation_id);
+    if (idx >= 0) {
+      this.subscriptionConfirmations[idx] = entry;
+    } else {
+      this.subscriptionConfirmations.unshift(entry);
+    }
+    if (this.subscriptionConfirmations.length > 50) {
+      this.subscriptionConfirmations.length = 50;
+    }
+    if (this === wsLifecycleMachine) {
+      store.recordSubscriptionConfirmation(entry);
+    }
+  }
+
   getSnapshot(): WsLifecycleSnapshot {
     return {
       state: this.state,
+      auth_state: this.authState,
+      subscription_state: this.subscriptionState,
+      connection_generation: this.connectionGeneration,
       authenticated: this.authenticated,
       subscribing: this.subscribing,
       subscribed: this.subscribed,
@@ -203,28 +250,35 @@ export class WsLifecycleMachine {
       resubscribe_count: this.resubscribeCount,
       transitions_count: this.transitions.length,
       recent_transitions: this.transitions.slice(-15),
+      subscription_confirmations: this.subscriptionConfirmations.slice(0, 20),
     };
   }
 
-  markConnecting(reason = "Initiating SmartAPI WebSocket handshake", nowIso?: string): { ok: boolean; state: WsLifecycleState } {
+  markConnecting(reason = "Initiating SmartAPI WebSocket handshake", nowIso?: string): { ok: boolean; state: WsLifecycleState; connection_generation: string } {
+    this.generationCounter += 1;
+    this.connectionGeneration = `WS-GEN-${this.generationCounter}`;
     this.subscribing = false;
     this.subscribed = false;
+    this.subscriptionState = "IDLE";
     this.firstValidTickAt = null;
     this.liveConfirmedAt = null;
     this.move("CONNECTING", reason, nowIso);
-    return { ok: true, state: this.state };
+    return { ok: true, state: this.state, connection_generation: this.connectionGeneration };
   }
 
   markAuthenticated(reason = "SmartAPI session JWT & feedToken validated", nowIso?: string): { ok: boolean; state: WsLifecycleState } {
     this.authenticated = true;
+    this.authState = "AUTHENTICATED";
     this.move("AUTHENTICATED", reason, nowIso);
     return { ok: true, state: this.state };
   }
 
   markAuthFailed(reason = "SmartAPI authentication failed", nowIso?: string): { ok: boolean; state: WsLifecycleState } {
     this.authenticated = false;
+    this.authState = "AUTH_FAILED";
     this.subscribing = false;
     this.subscribed = false;
+    this.subscriptionState = "IDLE";
     this.firstValidTickAt = null;
     this.liveConfirmedAt = null;
     this.move("AUTH_FAILED", reason, nowIso);
@@ -237,27 +291,60 @@ export class WsLifecycleMachine {
     }
     this.subscribing = true;
     this.subscribed = false;
+    this.subscriptionState = "SUBSCRIBING";
     this.move("SUBSCRIBING", reason, nowIso);
     return { ok: true, state: this.state };
   }
 
-  markSubscribed(reason = "Token subscription acknowledged on WebSocket channel", nowIso?: string): { ok: boolean; state: WsLifecycleState; blocked_reason?: string } {
+  markSubscribed(
+    reason = "Token subscription acknowledged on WebSocket channel",
+    nowIso?: string,
+    confirmation?: { correlationId?: string; modes?: number[]; exchangeTokensCount?: number }
+  ): { ok: boolean; state: WsLifecycleState; blocked_reason?: string } {
     if (!this.authenticated || !this.subscribing) {
       return { ok: false, state: this.state, blocked_reason: "CANNOT_MARK_SUBSCRIBED_WITHOUT_SUBSCRIBING_AND_AUTH" };
     }
+    const ts = nowIso || new Date().toISOString();
     this.subscribing = false;
     this.subscribed = true;
+    this.subscriptionState = "SUBSCRIBED";
     this.resubscribeCount += 1;
-    this.move("SUBSCRIBED", reason, nowIso);
+    this.recordSubscriptionConfirmation({
+      confirmation_id: `SUB_${this.connectionGeneration}_${this.resubscribeCount}`,
+      correlation_id: confirmation?.correlationId || `SUB_${this.resubscribeCount}`,
+      modes: confirmation?.modes || [],
+      exchange_tokens_count: confirmation?.exchangeTokensCount ?? 0,
+      requested_at: this.updatedAt,
+      confirmed_at: ts,
+      status: "CONFIRMED",
+      detail: reason,
+    });
+    this.move("SUBSCRIBED", reason, ts);
     return { ok: true, state: this.state };
   }
 
-  markSubscriptionFailed(reason = "WebSocket subscription rejected or empty", nowIso?: string): { ok: boolean; state: WsLifecycleState } {
+  markSubscriptionFailed(
+    reason = "WebSocket subscription rejected or empty",
+    nowIso?: string,
+    correlationId?: string
+  ): { ok: boolean; state: WsLifecycleState } {
+    const ts = nowIso || new Date().toISOString();
     this.subscribing = false;
     this.subscribed = false;
+    this.subscriptionState = "SUBSCRIPTION_FAILED";
     this.firstValidTickAt = null;
     this.liveConfirmedAt = null;
-    this.move("SUBSCRIPTION_FAILED", reason, nowIso);
+    this.recordSubscriptionConfirmation({
+      confirmation_id: `SUB_FAIL_${this.connectionGeneration}_${Date.now()}`,
+      correlation_id: correlationId || `SUB_FAIL_${this.connectionGeneration}`,
+      modes: [],
+      exchange_tokens_count: 0,
+      requested_at: ts,
+      confirmed_at: null,
+      status: "FAILED",
+      detail: reason,
+    });
+    this.move("SUBSCRIPTION_FAILED", reason, ts);
     return { ok: true, state: this.state };
   }
 
@@ -327,9 +414,13 @@ export class WsLifecycleMachine {
   markReconnecting(reason = "Scheduling SmartAPI WebSocket reconnect", nowIso?: string): { ok: boolean; state: WsLifecycleState } {
     this.subscribing = false;
     this.subscribed = false;
+    this.subscriptionState = "IDLE";
     this.firstValidTickAt = null;
     this.liveConfirmedAt = null;
     this.reconnectAttempts += 1;
+    if (this === wsLifecycleMachine) {
+      store.tickTelemetry.reconnect_count = this.reconnectAttempts;
+    }
     this.move("RECONNECTING", reason, nowIso);
     return { ok: true, state: this.state };
   }
@@ -343,6 +434,7 @@ export class WsLifecycleMachine {
   markDisconnected(reason = "WebSocket disconnected", nowIso?: string): { ok: boolean; state: WsLifecycleState } {
     this.subscribing = false;
     this.subscribed = false;
+    this.subscriptionState = "IDLE";
     this.firstValidTickAt = null;
     this.liveConfirmedAt = null;
     this.move("DISCONNECTED", reason, nowIso);
@@ -355,11 +447,133 @@ export class WsLifecycleMachine {
   }
 }
 
+export class RestLifecycleMachine {
+  private state: RestLifecycleState = "IDLE";
+  private authenticated = false;
+  private lastOperation: string | null = null;
+  private lastSuccessAt: string | null = null;
+  private lastNoValidQuoteAt: string | null = null;
+  private lastError: string | null = null;
+  private requestsTotal = 0;
+  private requestsOk = 0;
+  private requestsFailed = 0;
+  private noValidQuoteCount = 0;
+  private updatedAt = new Date().toISOString();
+  private transitions: RestLifecycleTransition[] = [];
+
+  private move(next: RestLifecycleState, reason: string, nowIso = new Date().toISOString()): void {
+    const prev = this.state;
+    this.state = next;
+    this.updatedAt = nowIso;
+    if (prev !== next) {
+      this.transitions.push({ from: prev, to: next, reason, timestamp: nowIso });
+      if (this.transitions.length > 100) this.transitions.shift();
+      try {
+        store.recordLifecycleTransition("FEED", "SMARTAPI_REST_LIFECYCLE", prev, next, reason, nowIso);
+      } catch {
+        // ignore if store not ready
+      }
+    }
+  }
+
+  getState(): RestLifecycleState {
+    return this.state;
+  }
+
+  getSnapshot(): RestLifecycleSnapshot {
+    return {
+      state: this.state,
+      authenticated: this.authenticated,
+      last_operation: this.lastOperation,
+      last_success_at: this.lastSuccessAt,
+      last_no_valid_quote_at: this.lastNoValidQuoteAt,
+      last_error: this.lastError,
+      requests_total: this.requestsTotal,
+      requests_ok: this.requestsOk,
+      requests_failed: this.requestsFailed,
+      no_valid_quote_count: this.noValidQuoteCount,
+      updated_at: this.updatedAt,
+      recent_transitions: this.transitions.slice(-15),
+    };
+  }
+
+  markAuthenticating(reason = "Authenticating REST session", nowIso?: string): RestLifecycleState {
+    this.move("AUTHENTICATING", reason, nowIso);
+    return this.state;
+  }
+
+  markAuthenticated(reason = "REST session JWT active", nowIso?: string): RestLifecycleState {
+    this.authenticated = true;
+    this.lastError = null;
+    this.move("READY", reason, nowIso);
+    return this.state;
+  }
+
+  markAuthFailed(reason = "REST authentication failed", nowIso?: string): RestLifecycleState {
+    this.authenticated = false;
+    this.lastError = reason;
+    this.move("AUTH_FAILED", reason, nowIso);
+    return this.state;
+  }
+
+  beginRequest(operation: string, nowIso?: string): RestLifecycleState {
+    this.lastOperation = operation;
+    this.requestsTotal += 1;
+    this.move("REQUESTING", `Executing REST operation: ${operation}`, nowIso);
+    return this.state;
+  }
+
+  markSuccess(operation: string, validQuoteCount: number, nowIso = new Date().toISOString()): RestLifecycleState {
+    this.lastOperation = operation;
+    this.requestsOk += 1;
+    if (validQuoteCount <= 0) {
+      this.noValidQuoteCount += 1;
+      this.lastNoValidQuoteAt = nowIso;
+      this.move("NO_VALID_QUOTE", `${operation} succeeded with zero valid quotes`, nowIso);
+      return this.state;
+    }
+    this.lastSuccessAt = nowIso;
+    this.lastError = null;
+    this.move("READY", `${operation} returned ${validQuoteCount} valid record(s)`, nowIso);
+    return this.state;
+  }
+
+  markNoValidQuote(operation: string, reason = "REST call succeeded with zero valid quotes", nowIso = new Date().toISOString()): RestLifecycleState {
+    this.lastOperation = operation;
+    this.requestsOk += 1;
+    this.noValidQuoteCount += 1;
+    this.lastNoValidQuoteAt = nowIso;
+    this.move("NO_VALID_QUOTE", reason, nowIso);
+    return this.state;
+  }
+
+  markRateLimited(operation: string, reason = "SmartAPI REST rate limit exceeded", nowIso = new Date().toISOString()): RestLifecycleState {
+    this.lastOperation = operation;
+    this.requestsFailed += 1;
+    this.lastError = reason;
+    this.move("RATE_LIMITED", reason, nowIso);
+    return this.state;
+  }
+
+  markFailed(operation: string, reason: string, nowIso = new Date().toISOString()): RestLifecycleState {
+    this.lastOperation = operation;
+    this.requestsFailed += 1;
+    this.lastError = reason;
+    this.move("DEGRADED", reason, nowIso);
+    return this.state;
+  }
+}
+
 export function createWsLifecycleMachine(): WsLifecycleMachine {
   return new WsLifecycleMachine();
 }
 
+export function createRestLifecycleMachine(): RestLifecycleMachine {
+  return new RestLifecycleMachine();
+}
+
 export const wsLifecycleMachine = new WsLifecycleMachine();
+export const restLifecycleMachine = new RestLifecycleMachine();
 
 function mapLifecycleToLegacyStreamState(life: WsLifecycleState): string {
   switch (life) {
@@ -383,11 +597,14 @@ function mapLifecycleToLegacyStreamState(life: WsLifecycleState): string {
 
 function syncStreamStatusLifecycle() {
   const snap = wsLifecycleMachine.getSnapshot();
+  const restSnap = restLifecycleMachine.getSnapshot();
   store.streamStatus = {
     ...store.streamStatus,
     state: mapLifecycleToLegacyStreamState(snap.state),
     ws_lifecycle_state: snap.state,
     ws_lifecycle_detail: snap,
+    rest_lifecycle_state: restSnap.state,
+    rest_lifecycle_detail: restSnap,
   };
 }
 
@@ -605,6 +822,7 @@ export async function getProfile(): Promise<Record<string, unknown>> {
 }
 
 export async function ensureSession(force = false): Promise<{ source: string; validated: boolean }> {
+  restLifecycleMachine.markAuthenticating("Validating Angel One REST session");
   try {
     needCred("ANGEL_API_KEY");
     needCred("ANGEL_CLIENT_CODE");
@@ -613,6 +831,7 @@ export async function ensureSession(force = false): Promise<{ source: string; va
     if (!force && store.session?.jwt && store.session?.feed) {
       try {
         await getProfile();
+        restLifecycleMachine.markAuthenticated("Validated existing SmartAPI session via getProfile");
         wsLifecycleMachine.markAuthenticated("Validated existing SmartAPI session via getProfile");
         syncStreamStatusLifecycle();
         return { source: "existing_session", validated: true };
@@ -629,6 +848,7 @@ export async function ensureSession(force = false): Promise<{ source: string; va
     if (store.session?.refresh && store.session?.jwt && !force) {
       try {
         await refreshSession(store.session.refresh);
+        restLifecycleMachine.markAuthenticated("Validated SmartAPI session via refreshSession");
         wsLifecycleMachine.markAuthenticated("Validated SmartAPI session via refreshSession");
         syncStreamStatusLifecycle();
         return { source: "refresh_token", validated: true };
@@ -637,27 +857,26 @@ export async function ensureSession(force = false): Promise<{ source: string; va
       }
     }
     await login();
+    restLifecycleMachine.markAuthenticated("Authenticated SmartAPI session via loginByPassword");
     wsLifecycleMachine.markAuthenticated("Authenticated SmartAPI session via loginByPassword");
     syncStreamStatusLifecycle();
     return { source: "login", validated: true };
   } catch (err) {
-    wsLifecycleMachine.markAuthFailed(err instanceof Error ? err.message : String(err));
+    const msg = err instanceof Error ? err.message : String(err);
+    restLifecycleMachine.markAuthFailed(msg);
+    wsLifecycleMachine.markAuthFailed(msg);
     syncStreamStatusLifecycle();
     throw err;
   }
 }
 
-export async function fetchFullQuotes(exchangeTokens: Record<string, string[]>) {
-  const obj = await callSmartApi(
-    QUOTE_URL,
-    { mode: "FULL", exchangeTokens },
-    buildHeaders(getJwtToken()),
-    "POST"
-  );
-  const data = (obj.data as Record<string, unknown>) || {};
-  const fetched = (data.fetched as Array<Record<string, unknown>>) || [];
-  const unfetched = (data.unfetched as unknown[]) || [];
-  const nowIso = new Date().toISOString();
+export function processRestQuoteFetchedPayload(
+  fetched: Array<Record<string, unknown>>,
+  opts?: { nowIso?: string; restMachine?: RestLifecycleMachine; database?: ResearchDatabase }
+) {
+  const nowIso = opts?.nowIso || new Date().toISOString();
+  const rm = opts?.restMachine || restLifecycleMachine;
+  const targetDb = opts?.database || db;
 
   const records: Array<{
     instrument: string;
@@ -742,7 +961,7 @@ export async function fetchFullQuotes(exchangeTokens: Record<string, string[]>) 
     records.push(rec);
   }
   if (rejected.length) {
-    db.insertQuarantinedRecords(
+    targetDb.insertQuarantinedRecords(
       rejected.map((r, i) => ({
         quarantine_id: `Q_REST_${r.symbol_token || i}_${Date.now()}`,
         quarantined_at: nowIso,
@@ -754,13 +973,40 @@ export async function fetchFullQuotes(exchangeTokens: Record<string, string[]>) 
       }))
     );
   }
-  return {
-    records,
-    unfetched,
-    rejected,
-    received: records.length,
-    received_at: nowIso,
-  };
+  if (records.length === 0) {
+    rm.markNoValidQuote("fetchFullQuotes", `REST quote response contained 0 valid records (${rejected.length} rejected)`);
+  } else {
+    rm.markSuccess("fetchFullQuotes", records.length, nowIso);
+  }
+  return { records, rejected, received: records.length, received_at: nowIso };
+}
+
+export async function fetchFullQuotes(exchangeTokens: Record<string, string[]>) {
+  restLifecycleMachine.beginRequest("fetchFullQuotes");
+  try {
+    const obj = await callSmartApi(
+      QUOTE_URL,
+      { mode: "FULL", exchangeTokens },
+      buildHeaders(getJwtToken()),
+      "POST"
+    );
+    const data = (obj.data as Record<string, unknown>) || {};
+    const fetched = (data.fetched as Array<Record<string, unknown>>) || [];
+    const unfetched = (data.unfetched as unknown[]) || [];
+    const processed = processRestQuoteFetchedPayload(fetched);
+    return {
+      ...processed,
+      unfetched,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes("429") || /rate|exceed/i.test(msg)) {
+      restLifecycleMachine.markRateLimited("fetchFullQuotes", msg);
+    } else {
+      restLifecycleMachine.markFailed("fetchFullQuotes", msg);
+    }
+    throw err;
+  }
 }
 
 export async function fetchHistoricalCandles(
@@ -1113,30 +1359,51 @@ async function resolveUnderlyingSuite(
   const nfoTokens: string[] = [String(fut.token)];
 
   entries[`NSE:${spot.token}`] = {
+    token: String(spot.token),
+    exchange: "NSE",
+    segment: "INDICES",
     instrument: `${underlying}-SPOT`,
+    symbol: String(spot.symbol || underlying),
+    trading_symbol: String(spot.symbol || underlying),
+    instrument_type: String(spot.instrumenttype || "AMXIDX"),
     asset_class: "SPOT",
     underlying,
+    source_provenance: "ANGEL_ONE_OPENAPI_SCRIPMASTER",
   };
   const futExpIso = isoDateUtc(parseMasterDate(fut.expiry)!);
   entries[`NFO:${fut.token}`] = {
+    token: String(fut.token),
+    exchange: "NFO",
+    segment: "FO",
     instrument: `${underlying}-FUT-${futExpIso.replace(/-/g, "")}`,
+    symbol: String(fut.symbol || fut.name || underlying),
+    trading_symbol: String(fut.symbol || `${underlying}FUT`),
+    instrument_type: String(fut.instrumenttype || "FUTIDX"),
     asset_class: "FUTURES",
     underlying,
     expiry: futExpIso,
     tick_size: normalizeSmartApiTickSize(fut.tick_size, null),
     lot_size: Number(fut.lotsize) || null,
+    source_provenance: "ANGEL_ONE_OPENAPI_SCRIPMASTER",
   };
 
   if (nextFut) {
     nfoTokens.push(String(nextFut.token));
     const nextExpIso = isoDateUtc(parseMasterDate(nextFut.expiry)!);
     entries[`NFO:${nextFut.token}`] = {
+      token: String(nextFut.token),
+      exchange: "NFO",
+      segment: "FO",
       instrument: `${underlying}-FUT-NEXT-${nextExpIso.replace(/-/g, "")}`,
+      symbol: String(nextFut.symbol || nextFut.name || underlying),
+      trading_symbol: String(nextFut.symbol || `${underlying}FUT`),
+      instrument_type: String(nextFut.instrumenttype || "FUTIDX"),
       asset_class: "FUTURES",
       underlying,
       expiry: nextExpIso,
       tick_size: normalizeSmartApiTickSize(nextFut.tick_size, null),
       lot_size: Number(nextFut.lotsize) || null,
+      source_provenance: "ANGEL_ONE_OPENAPI_SCRIPMASTER",
     };
   }
 
@@ -1148,7 +1415,13 @@ async function resolveUnderlyingSuite(
     if (!typ) continue;
     nfoTokens.push(String(x.token));
     entries[`NFO:${x.token}`] = {
+      token: String(x.token),
+      exchange: "NFO",
+      segment: "FO",
       instrument: `${underlying}-${Math.trunc(k)}-${typ}-${optExpIso.replace(/-/g, "")}`,
+      symbol: sym || underlying,
+      trading_symbol: sym || `${underlying}${Math.trunc(k)}${typ}`,
+      instrument_type: String(x.instrumenttype || "OPTIDX"),
       asset_class: "OPTIONS",
       underlying,
       expiry: optExpIso,
@@ -1156,6 +1429,7 @@ async function resolveUnderlyingSuite(
       option_type: typ,
       tick_size: normalizeSmartApiTickSize(x.tick_size, null),
       lot_size: Number(x.lotsize) || null,
+      source_provenance: "ANGEL_ONE_OPENAPI_SCRIPMASTER",
     };
   }
 
@@ -1212,12 +1486,18 @@ export function resolveEquityStocksFromMaster(
       tier3Tokens.push(tok);
     }
     eqEntries[`NSE:${tok}`] = {
-      instrument: `${cleanSym}-EQ`,
+      token: tok,
       exchange: "NSE",
+      segment: "CM",
+      instrument: `${cleanSym}-EQ`,
+      symbol: cleanSym,
+      trading_symbol: String(match.symbol || targetSym),
+      instrument_type: String(match.instrumenttype || "EQ"),
       asset_class: "EQUITY",
       underlying: cleanSym,
       tick_size: normalizeSmartApiTickSize(match.tick_size, 0.05) ?? 0.05,
       lot_size: 1,
+      source_provenance: "ANGEL_ONE_OPENAPI_SCRIPMASTER",
     };
   }
   return { eqTokens, tier2Tokens, tier3Tokens, eqEntries, missingSymbols };
@@ -1261,10 +1541,16 @@ async function setupInstrumentsFromMaster(
   if (vix) {
     nseTokens.push(String(vix.token));
     imap[`NSE:${vix.token}`] = {
+      token: String(vix.token),
       instrument: "INDIA-VIX",
       exchange: "NSE",
+      segment: "INDICES",
+      symbol: String(vix.symbol || "INDIA VIX"),
+      trading_symbol: String(vix.symbol || "INDIA VIX"),
+      instrument_type: String(vix.instrumenttype || "AMXIDX"),
       asset_class: "SPOT",
       underlying: "INDIAVIX",
+      source_provenance: "ANGEL_ONE_OPENAPI_SCRIPMASTER",
     };
   }
 
@@ -1301,7 +1587,12 @@ async function setupInstrumentsFromMaster(
     }
   }
 
-  store.instrumentMap = imap;
+  const regResult = store.registerInstrumentMaster(imap, {
+    sourceProvenance: "ANGEL_ONE_OPENAPI_SCRIPMASTER",
+    sourceRef: "OpenAPIScripMaster.json",
+    requireToken: true,
+    referenceDateIso: nowIstDate.toISOString(),
+  });
   store.tokensList = tokens;
   const totalSubscribed = nseTokens.length + nfoTokens.length + mcxRes.mcxTokens.length + subscribedEqTokens.length;
   store.updateSubscriptionCoverage({
@@ -1319,19 +1610,19 @@ async function setupInstrumentsFromMaster(
     backfill_failed_count: store.subscriptionCoverage.backfill_failed_count,
     rate_limit_throttle_events: store.subscriptionCoverage.rate_limit_throttle_events,
     depth_entitlement_claimed: false, // NSE Equity NIFTY 500 uses Quote Mode 2 (depth not claimed)
-    note: `Tiered subscriptions: Tier1=${nseTokens.length + nfoTokens.length}, MCX=${mcxRes.mcxTokens.length}, NIFTY500_WS=${subscribedEqTokens.length}/${eqRes.eqTokens.length} (missing tokens=${eqRes.missingSymbols.length}, backfill queued=${queuedBackfillCount})`,
+    note: `Tiered subscriptions (${regResult.masterVersion}, accepted=${regResult.acceptedCount}, rejected=${regResult.rejectedCount}): Tier1=${nseTokens.length + nfoTokens.length}, MCX=${mcxRes.mcxTokens.length}, NIFTY500_WS=${subscribedEqTokens.length}/${eqRes.eqTokens.length} (missing tokens=${eqRes.missingSymbols.length}, backfill queued=${queuedBackfillCount})`,
   });
   try {
     fs.mkdirSync(path.join(ROOT, "config"), { recursive: true });
     fs.writeFileSync(path.join(ROOT, "config/smartapi_tokens.json"), JSON.stringify(tokens, null, 2));
-    fs.writeFileSync(path.join(ROOT, "config/smartapi_instruments.json"), JSON.stringify(imap, null, 2));
+    fs.writeFileSync(path.join(ROOT, "config/smartapi_instruments.json"), JSON.stringify(store.instrumentMap, null, 2));
   } catch {
     // ignore disk cache error
   }
   return totalSubscribed;
 }
 
-function decodePacket(buf: Buffer) {
+export function decodePacket(buf: Buffer) {
   if (buf.length < 51) throw new Error(`packet too short: ${buf.length}`);
   const mode = buf[0];
   if (mode !== 1 && mode !== 2 && mode !== 3) {
@@ -1340,6 +1631,7 @@ function decodePacket(buf: Buffer) {
   const tokenRaw = buf.subarray(2, 27);
   const nullIdx = tokenRaw.indexOf(0);
   const symbolToken = tokenRaw.subarray(0, nullIdx === -1 ? tokenRaw.length : nullIdx).toString("ascii");
+  const rawSeq = Number(buf.readBigInt64LE(27));
   const exchangeTimestampMs = Number(buf.readBigInt64LE(35));
   const lastPrice = Number(buf.readBigInt64LE(43)) / 100.0;
 
@@ -1347,6 +1639,7 @@ function decodePacket(buf: Buffer) {
     subscription_mode: mode,
     exchange_type: buf[1],
     symbol_token: symbolToken,
+    ...(Number.isFinite(rawSeq) && rawSeq > 0 ? { sequence_number: rawSeq } : {}),
     exchange_timestamp_ms: exchangeTimestampMs,
     last_price: lastPrice,
   };
@@ -1371,6 +1664,52 @@ function decodePacket(buf: Buffer) {
   out.best_five_buy = buys;
   out.best_five_sell = sells;
   return out;
+}
+
+export function captureRawPacket(
+  data: Buffer | string,
+  connectionGeneration: string,
+  receiveTimeIso: string,
+  decodeStatus: "DECODED" | "DECODE_FAILED" | "CONTROL_FRAME" = "DECODED",
+  decodeError: string | null = null
+): RawPacketCaptureRecord {
+  const buf = Buffer.isBuffer(data) ? data : Buffer.from(data, "utf-8");
+  const rec: RawPacketCaptureRecord = {
+    capture_id: `PKT_${crypto.createHash("sha1").update(`${connectionGeneration}|${receiveTimeIso}|${buf.length}|${buf.subarray(0, 32).toString("hex")}`).digest("hex").slice(0, 14)}`,
+    connection_generation: connectionGeneration,
+    receive_time: receiveTimeIso,
+    is_binary: Buffer.isBuffer(data),
+    byte_length: buf.length,
+    raw_hex_preview: buf.subarray(0, 64).toString("hex"),
+    decode_status: decodeStatus,
+    decode_error: decodeError,
+  };
+  store.recordRawPacketCapture(rec);
+  return rec;
+}
+
+export function buildMarketObservation(point: RawRow, opts?: { timeframe?: string | null; qualityStatus?: string }): MarketObservation {
+  return {
+    observationId: point.event_id || `${point.instrument}:${point.timestamp}`,
+    instrumentId: point.instrument,
+    source: point.source || "ANGEL_ONE_SMARTAPI",
+    sourceMode: point.source_mode || "WEBSOCKET_LIVE",
+    eventTime: point.exchange_time ?? point.timestamp ?? null,
+    receiveTime: point.receive_time || point.timestamp,
+    processTime: point.process_time || new Date().toISOString(),
+    persistTime: point.persist_time ?? null,
+    sequence: typeof point.sequence === "number" ? point.sequence : point.sequence != null && Number.isFinite(Number(point.sequence)) ? Number(point.sequence) : null,
+    connectionGeneration: point.connection_generation ?? null,
+    timeframe: opts?.timeframe ?? point.method ?? null,
+    open: point.open ?? null,
+    high: point.high ?? null,
+    low: point.low ?? null,
+    close: point.close ?? null,
+    volume: point.volume ?? null,
+    qualityStatus: opts?.qualityStatus || String(point.quality || "HEALTHY"),
+    provenance: point.raw_ref || `${point.source_mode || "STREAM"}:${point.instrument}`,
+    rejectionReason: point.rejection_reason ?? null,
+  };
 }
 
 export function validateExchangeTimestampIntegrity(
@@ -1403,10 +1742,31 @@ export function recordQuoteSample(
   point: RawRow,
   bids: DepthLevel[],
   asks: DepthLevel[],
-  cumulativeDayVolume: number | null = null
-): { accepted: boolean; reason: string | null } {
-  const exMs = Date.parse(point.exchange_time || point.timestamp);
-  const rawSeq = point.exchange_sequence ?? point.sequence ?? null;
+  cumulativeDayVolume: number | null = null,
+  opts?: { database?: ResearchDatabase; connectionGeneration?: string; bypassRawThrottle?: boolean }
+): {
+  accepted: boolean;
+  reason: string | null;
+  gap_detected: number;
+  persisted: boolean;
+  persist_error: string | null;
+  observation?: MarketObservation;
+} {
+  const targetDb = opts?.database || db;
+  const connGen = opts?.connectionGeneration || point.connection_generation || wsLifecycleMachine.getConnectionGeneration();
+  const sourceMode =
+    point.source_mode || (source === "ANGEL_ONE_SMARTAPI_WEBSOCKET" ? "WEBSOCKET_LIVE" : "REST_SNAPSHOT");
+  const processIso = new Date().toISOString();
+  const enrichedPoint: RawRow = {
+    ...point,
+    source: point.source || source,
+    source_mode: sourceMode,
+    connection_generation: connGen,
+    process_time: processIso,
+  };
+
+  const exMs = Date.parse(enrichedPoint.exchange_time || enrichedPoint.timestamp);
+  const rawSeq = enrichedPoint.exchange_sequence ?? enrichedPoint.sequence ?? null;
   const parsedSeq = typeof rawSeq === "number" ? rawSeq : rawSeq != null && rawSeq !== "" ? Number(rawSeq) : null;
   const seq: number | null = parsedSeq != null && Number.isFinite(parsedSeq) ? parsedSeq : null;
   const prevQuote = store.lastAcceptedQuoteStateByInstrument.get(meta.instrument);
@@ -1420,20 +1780,21 @@ export function recordQuoteSample(
       timestamp: nowRej,
       received_at: nowRej,
       exchange: meta.exchange || "UNKNOWN",
-      symbol_token: String(point.raw_ref || "").split(":").pop() || "",
+      symbol_token: String(enrichedPoint.raw_ref || "").split(":").pop() || "",
       token: null,
       instrument: meta.instrument,
       reason: "UNPARSEABLE_TICK_TIMESTAMP",
       classification: "INVALID",
       exchange_timestamp_raw: null,
-      raw_price: point.close,
+      raw_price: enrichedPoint.close,
       raw_exchange_ts: null,
       quality_state: "INVALID",
-      local_sequence: Number(point.local_sequence ?? point.sequence ?? 0),
+      local_sequence: Number(enrichedPoint.local_sequence ?? enrichedPoint.sequence ?? 0),
     });
-    return { accepted: false, reason: "UNPARSEABLE_TICK_TIMESTAMP" };
+    return { accepted: false, reason: "UNPARSEABLE_TICK_TIMESTAMP", gap_detected: 0, persisted: false, persist_error: null };
   }
 
+  let gapDetected = 0;
   if (prevQuote) {
     if (exMs < prevQuote.epochMs) {
       const nowRej = new Date().toISOString();
@@ -1445,43 +1806,72 @@ export function recordQuoteSample(
         timestamp: nowRej,
         received_at: nowRej,
         exchange: meta.exchange || "UNKNOWN",
-        symbol_token: String(point.raw_ref || "").split(":").pop() || "",
+        symbol_token: String(enrichedPoint.raw_ref || "").split(":").pop() || "",
         token: null,
         instrument: meta.instrument,
         reason: `OUT_OF_ORDER_PACKET_REGRESSION:${exMs}<${prevQuote.epochMs}`,
         classification: "OUT_OF_ORDER",
         exchange_timestamp_raw: exMs,
-        raw_price: point.close,
+        raw_price: enrichedPoint.close,
         raw_exchange_ts: exMs,
         quality_state: "OUT_OF_ORDER",
-        local_sequence: Number(point.local_sequence ?? point.sequence ?? 0),
+        local_sequence: Number(enrichedPoint.local_sequence ?? enrichedPoint.sequence ?? 0),
       });
-      return { accepted: false, reason: "OUT_OF_ORDER_PACKET_REGRESSION" };
+      return {
+        accepted: false,
+        reason: "OUT_OF_ORDER_PACKET_REGRESSION",
+        gap_detected: 0,
+        persisted: false,
+        persist_error: null,
+      };
     }
-    const sameExchangeTimeAndPrice = exMs === prevQuote.epochMs && point.close === prevQuote.price;
+    const sameExchangeTimeAndPrice = exMs === prevQuote.epochMs && enrichedPoint.close === prevQuote.price;
     const dupWithSeq = seq != null && prevQuote.seq != null && seq <= prevQuote.seq && sameExchangeTimeAndPrice;
     const dupWithoutSeq =
       seq == null &&
       prevQuote.seq == null &&
       sameExchangeTimeAndPrice &&
-      (cumulativeDayVolume ?? point.volume ?? null) === (prevQuote.volume ?? null) &&
-      (point.oi ?? null) === (prevQuote.oi ?? null);
+      (cumulativeDayVolume ?? enrichedPoint.volume ?? null) === (prevQuote.volume ?? null) &&
+      (enrichedPoint.oi ?? null) === (prevQuote.oi ?? null);
     if (dupWithSeq || dupWithoutSeq) {
       store.tickTelemetry.duplicate_ticks += 1;
       store.tickTelemetry.dropped_records += 1;
-      return { accepted: false, reason: "DUPLICATE_TICK" };
+      return { accepted: false, reason: "DUPLICATE_TICK", gap_detected: 0, persisted: false, persist_error: null };
+    }
+    if (
+      seq != null &&
+      prevQuote.seq != null &&
+      seq > prevQuote.seq + 1 &&
+      enrichedPoint.exchange_sequence != null
+    ) {
+      gapDetected = seq - prevQuote.seq - 1;
+      store.recordIngestionGap({
+        gap_id: `GAP_${meta.instrument}_${prevQuote.seq}_${seq}`,
+        instrument: meta.instrument,
+        exchange: meta.exchange || "UNKNOWN",
+        connection_generation: connGen,
+        prev_sequence: prevQuote.seq,
+        current_sequence: seq,
+        missing_count: gapDetected,
+        detected_at: processIso,
+        recovered: false,
+        backfill_source: null,
+        verified_complete: false,
+      });
     }
   }
 
   store.lastAcceptedQuoteStateByInstrument.set(meta.instrument, {
     epochMs: exMs,
     seq,
-    price: point.close,
-    volume: cumulativeDayVolume ?? point.volume ?? null,
-    oi: point.oi ?? null,
+    price: enrichedPoint.close,
+    volume: cumulativeDayVolume ?? enrichedPoint.volume ?? null,
+    oi: enrichedPoint.oi ?? null,
   });
+  store.tickTelemetry.valid_ticks += 1;
+  store.tickTelemetry.last_valid_tick_time = enrichedPoint.exchange_time || enrichedPoint.timestamp;
   store.tickTelemetry.accepted_ticks += 1;
-  store.tickTelemetry.last_accepted_at = point.receive_time || new Date().toISOString();
+  store.tickTelemetry.last_accepted_at = enrichedPoint.receive_time || processIso;
   store.noteEngineExecution("E01", true, {
     instrument_id: meta.instrument,
     asset_class: meta.asset_class,
@@ -1504,7 +1894,7 @@ export function recordQuoteSample(
     };
     store.liveSeries.push(series);
   }
-  series.points.push(point);
+  series.points.push(enrichedPoint);
   const maxKeep = meta.asset_class === "OPTIONS" ? 240 : policy.live_series_max_points;
   if (series.points.length > maxKeep) {
     series.points.splice(0, series.points.length - maxKeep);
@@ -1516,17 +1906,19 @@ export function recordQuoteSample(
     exchange: meta.exchange || (meta.asset_class === "COMMODITY" ? "MCX" : meta.asset_class === "EQUITY" || meta.asset_class === "SPOT" ? "NSE" : "NFO"),
     instrument: meta.instrument,
     source,
+    source_mode: sourceMode,
+    connection_generation: connGen,
     interval: intervalLabel,
-    timestamp: point.timestamp,
-    exchange_time: point.exchange_time || point.timestamp,
-    receive_time: point.receive_time || point.timestamp,
-    last_price: point.close,
-    volume: cumulativeDayVolume ?? point.volume ?? null,
-    oi: point.oi ?? null,
-    bid: point.bid ?? null,
-    ask: point.ask ?? null,
-    bid_size: point.bid_size ?? null,
-    ask_size: point.ask_size ?? null,
+    timestamp: enrichedPoint.timestamp,
+    exchange_time: enrichedPoint.exchange_time || enrichedPoint.timestamp,
+    receive_time: enrichedPoint.receive_time || enrichedPoint.timestamp,
+    last_price: enrichedPoint.close,
+    volume: cumulativeDayVolume ?? enrichedPoint.volume ?? null,
+    oi: enrichedPoint.oi ?? null,
+    bid: enrichedPoint.bid ?? null,
+    ask: enrichedPoint.ask ?? null,
+    bid_size: enrichedPoint.bid_size ?? null,
+    ask_size: enrichedPoint.ask_size ?? null,
   };
   if (existingIdx >= 0) {
     store.liveLatest[existingIdx] = latestEntry;
@@ -1534,6 +1926,8 @@ export function recordQuoteSample(
     store.liveLatest.push(latestEntry);
   }
 
+  let persisted = false;
+  let persistError: string | null = null;
   const nowMs = Date.now();
   const rawThrottleMs =
     meta.asset_class === "SPOT" || meta.asset_class === "FUTURES"
@@ -1544,28 +1938,38 @@ export function recordQuoteSample(
       ? policy.options_raw_tick_ms
       : policy.equity_raw_tick_ms;
   const prevRawMs = lastTickRawSaveMs.get(meta.instrument) || 0;
-  if (nowMs - prevRawMs >= rawThrottleMs) {
+  if (opts?.bypassRawThrottle || nowMs - prevRawMs >= rawThrottleMs) {
     lastTickRawSaveMs.set(meta.instrument, nowMs);
-    store.rawEvents.push(point);
+    store.rawEvents.push(enrichedPoint);
     if (store.rawEvents.length > policy.raw_events_memory_cap) store.rawEvents.shift();
-    db.insertRawEvents([point]);
-    store.tickTelemetry.sampled_records += 1;
-    store.tickTelemetry.persisted_raw_ticks += 1;
-    if (policy.persist_every_raw_tick_audit) {
-      db.recordRawTickAudit({
-        tick_id: point.event_id || `${meta.instrument}:${exMs}`,
+    store.tickTelemetry.persistence_attempted += 1;
+    const writeRes = targetDb.insertRawEvents([enrichedPoint]);
+    if (writeRes.failed > 0) {
+      store.tickTelemetry.failed_writes += writeRes.failed;
+      persistError = writeRes.error || "DB_WRITE_FAILED";
+    } else if (writeRes.persisted > 0) {
+      persisted = true;
+      enrichedPoint.persist_time = writeRes.persist_time || new Date().toISOString();
+      store.tickTelemetry.sampled_records += writeRes.persisted;
+      store.tickTelemetry.persisted_raw_ticks += writeRes.persisted;
+      store.tickTelemetry.persisted_ticks += writeRes.persisted;
+      store.tickTelemetry.last_persisted_tick_time = enrichedPoint.persist_time;
+    }
+    if (persisted && policy.persist_every_raw_tick_audit) {
+      targetDb.recordRawTickAudit({
+        tick_id: enrichedPoint.event_id || `${meta.instrument}:${exMs}`,
         exchange: meta.exchange || "UNKNOWN",
-        token: String(point.raw_ref || "").split(":").pop() || "",
+        token: String(enrichedPoint.raw_ref || "").split(":").pop() || "",
         instrument: meta.instrument,
-        method: point.method || source,
-        quality: String(point.quality || "HEALTHY"),
-        event_time: point.exchange_time || point.timestamp,
-        receive_time: point.receive_time || point.timestamp,
-        exchange_sequence: point.exchange_sequence ?? null,
-        local_sequence: Number(point.local_sequence ?? point.sequence ?? 0),
-        price: point.close,
-        volume: point.volume ?? null,
-        oi: point.oi ?? null,
+        method: enrichedPoint.method || source,
+        quality: String(enrichedPoint.quality || "HEALTHY"),
+        event_time: enrichedPoint.exchange_time || enrichedPoint.timestamp,
+        receive_time: enrichedPoint.receive_time || enrichedPoint.timestamp,
+        exchange_sequence: enrichedPoint.exchange_sequence ?? null,
+        local_sequence: Number(enrichedPoint.local_sequence ?? enrichedPoint.sequence ?? 0),
+        price: enrichedPoint.close,
+        volume: enrichedPoint.volume ?? null,
+        oi: enrichedPoint.oi ?? null,
       });
     }
   } else {
@@ -1574,8 +1978,8 @@ export function recordQuoteSample(
 
   if (meta.asset_class !== "SPOT" && bids.length && asks.length) {
     const snap: DepthSnapshot = {
-      timestamp: point.timestamp,
-      receive_time: point.receive_time,
+      timestamp: enrichedPoint.timestamp,
+      receive_time: enrichedPoint.receive_time,
       instrument: meta.instrument,
       asset_class: meta.asset_class,
       bids,
@@ -1594,10 +1998,85 @@ export function recordQuoteSample(
       lastDepthSaveMs.set(meta.instrument, nowMs);
       store.depthEvents.push(snap);
       if (store.depthEvents.length > 1000) store.depthEvents.shift();
-      db.insertDepthEvents([snap]);
+      targetDb.insertDepthEvents([snap]);
     }
   }
-  return { accepted: true, reason: null };
+  return {
+    accepted: true,
+    reason: null,
+    gap_detected: gapDetected,
+    persisted,
+    persist_error: persistError,
+    observation: buildMarketObservation(enrichedPoint, { timeframe: intervalLabel }),
+  };
+}
+
+export function tagBackfillBars(
+  bars: RawRow[],
+  backfillSource = "ANGEL_ONE_SMARTAPI_HISTORICAL_BACKFILL"
+): RawRow[] {
+  const processIso = new Date().toISOString();
+  return bars.map((b) => ({
+    ...b,
+    source: backfillSource,
+    source_mode: "HISTORICAL_BACKFILL",
+    provenance: backfillSource,
+    process_time: processIso,
+  }));
+}
+
+export function verifyRecoveredBackfillCompleteness(params: {
+  instrument: string;
+  interval: string;
+  bars: RawRow[];
+  expectedStepMs: number;
+  fromMs: number;
+  toMs: number;
+  source?: string;
+  database?: ResearchDatabase;
+}): BackfillCompletenessResult {
+  const source = params.source || "ANGEL_ONE_SMARTAPI_HISTORICAL_BACKFILL";
+  const tagged = tagBackfillBars(params.bars, source);
+  const targetDb = params.database || db;
+  const stepMs = Math.max(60_000, params.expectedStepMs);
+  const barEpochs = new Set<number>();
+  for (const b of tagged) {
+    const ms = Date.parse(b.timestamp);
+    if (Number.isFinite(ms)) {
+      const bucket = Math.floor(ms / stepMs) * stepMs;
+      barEpochs.add(bucket);
+    }
+  }
+  const missingTimestamps: string[] = [];
+  let expectedIntervals = 0;
+  let presentIntervals = 0;
+  const startBucket = Math.ceil(params.fromMs / stepMs) * stepMs;
+  const endBucket = Math.floor(params.toMs / stepMs) * stepMs;
+  for (let t = startBucket; t <= endBucket; t += stepMs) {
+    expectedIntervals += 1;
+    if (barEpochs.has(t)) {
+      presentIntervals += 1;
+    } else {
+      missingTimestamps.push(new Date(t).toISOString());
+    }
+  }
+  const complete = expectedIntervals > 0 && missingTimestamps.length === 0;
+  if (tagged.length) {
+    targetDb.saveHistoryCandles(params.instrument, params.interval, source, new Date().toISOString(), tagged);
+  }
+  const recoveredGaps = complete ? store.markIngestionGapsRecovered(params.instrument, source) : 0;
+  return {
+    instrument: params.instrument,
+    interval: params.interval,
+    source,
+    source_mode: "HISTORICAL_BACKFILL",
+    expected_intervals: expectedIntervals,
+    present_intervals: presentIntervals,
+    missing_timestamps: missingTimestamps,
+    complete,
+    recovered_gaps: recoveredGaps,
+    checked_at: new Date().toISOString(),
+  };
 }
 
 async function pollRestQuoteSnapshot(): Promise<number> {
@@ -1646,8 +2125,11 @@ async function pollRestQuoteSnapshot(): Promise<number> {
         sequence: feedSequenceCounter,
         timezone: "Asia/Kolkata",
         method: "REST_FULL_QUOTE",
+        source_mode: "REST_SNAPSHOT",
         quality: "HEALTHY",
         schema_version: "1.0.0",
+        exchange: rec.exchange,
+        token: rec.symbol_token,
         instrument: meta.instrument,
         asset_class: meta.asset_class,
         underlying: meta.underlying,
@@ -1675,6 +2157,9 @@ async function pollRestQuoteSnapshot(): Promise<number> {
         isSpot ? null : rec.volume
       );
     }
+  }
+  if (totalReceived === 0) {
+    restLifecycleMachine.markNoValidQuote("pollRestQuoteSnapshot", "REST poll completed with 0 valid quote records");
   }
   wsLifecycleMachine.onRestSnapshot(`REST FULL quote snapshot fetched (${totalReceived} instruments); WS live unchanged`);
   syncStreamStatusLifecycle();
@@ -2395,6 +2880,338 @@ export function stopLiveCollector() {
   };
 }
 
+export function processIncomingWsFrame(
+  data: Buffer | string,
+  receiveTimeIso = new Date().toISOString(),
+  opts?: {
+    isBinary?: boolean;
+    machine?: WsLifecycleMachine;
+    database?: ResearchDatabase;
+    nowEpochMs?: number;
+    countIncrement?: () => number;
+    bypassRawThrottle?: boolean;
+    syncStatus?: boolean;
+  }
+): {
+  accepted: boolean;
+  control_frame: boolean;
+  reason: string | null;
+  persisted?: boolean;
+  persist_error?: string | null;
+  gap_detected?: number;
+  observation?: MarketObservation;
+  capture: RawPacketCaptureRecord;
+} {
+  const machine = opts?.machine || wsLifecycleMachine;
+  const connGen = machine.getConnectionGeneration();
+  const isBinary = opts?.isBinary ?? Buffer.isBuffer(data);
+  if (!isBinary || !Buffer.isBuffer(data)) {
+    const capture = captureRawPacket(data, connGen, receiveTimeIso, "CONTROL_FRAME", null);
+    try {
+      const text = typeof data === "string" ? data : Buffer.isBuffer(data) ? data.toString("utf-8") : "";
+      if (text && text !== "pong" && text.trim().startsWith("{")) {
+        const obj = JSON.parse(text) as Record<string, unknown>;
+        if (obj.status === false || obj.errorCode || obj.error) {
+          const reason = String(obj.message || obj.error || obj.errorCode || "WS JSON error frame");
+          machine.markSubscriptionFailed(
+            reason,
+            receiveTimeIso,
+            typeof obj.correlationID === "string" ? obj.correlationID : undefined
+          );
+          if (opts?.syncStatus !== false) syncStreamStatusLifecycle();
+          return { accepted: false, control_frame: true, reason, capture };
+        }
+      }
+    } catch {
+      // ignore heartbeat/text frames
+    }
+    return { accepted: false, control_frame: true, reason: null, capture };
+  }
+
+  store.tickTelemetry.received_packets += 1;
+  store.tickTelemetry.last_packet_at = receiveTimeIso;
+  try {
+    const tick = decodePacket(data);
+    const capture = captureRawPacket(data, connGen, receiveTimeIso, "DECODED", null);
+    store.tickTelemetry.decoded_packets += 1;
+    const exch = EXCH_NAME[Number(tick.exchange_type)] || "";
+    const tok = String(tick.symbol_token || "");
+    const key = `${exch}:${tok}`;
+    const meta = store.instrumentMap[key];
+    const actualMode = Number(tick.subscription_mode || subscriptionModeByKey.get(key) || 3);
+    const nextCount = opts?.countIncrement ? opts.countIncrement() : Number(store.streamStatus.received || 0) + 1;
+    if (opts?.syncStatus !== false) {
+      store.streamStatus = {
+        state: mapLifecycleToLegacyStreamState(machine.getState()),
+        ws_lifecycle_state: machine.getState(),
+        ws_lifecycle_detail: machine.getSnapshot(),
+        updated_at: receiveTimeIso,
+        mode: actualMode,
+        modes: Array.from(new Set(store.tokensList.map((g) => g.mode || 3))).sort((a, b) => a - b),
+        token_groups: store.tokensList.length,
+        received: nextCount,
+        last_tick: receiveTimeIso,
+      };
+    }
+
+    if (!meta) {
+      const reason = `UNRECOGNIZED_INSTRUMENT_KEY:${key}`;
+      store.tickTelemetry.rejected_ticks += 1;
+      store.tickTelemetry.dropped_records += 1;
+      store.recordTickRejection({
+        rejection_id: `REJ_UNREC_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: receiveTimeIso,
+        received_at: receiveTimeIso,
+        exchange: exch || "UNKNOWN",
+        symbol_token: tok,
+        token: tok,
+        instrument: null,
+        reason,
+        classification: "UNRECOGNIZED",
+        exchange_timestamp_raw: Number(tick.exchange_timestamp_ms) || null,
+        raw_price: typeof tick.last_price === "number" ? tick.last_price : null,
+        raw_exchange_ts: Number(tick.exchange_timestamp_ms) || null,
+        quality_state: "UNKNOWN",
+        local_sequence: feedSequenceCounter,
+      });
+      return { accepted: false, control_frame: false, reason, capture };
+    }
+
+    const contractCheck = validateInstrumentContract(
+      {
+        instrument: meta.instrument,
+        asset_class: meta.asset_class,
+        expiry: meta.expiry ?? null,
+        strike: meta.strike ?? null,
+        option_type: meta.option_type ?? null,
+        underlying: meta.underlying,
+        exchange: exch || meta.exchange,
+        token: tok,
+        timestamp: receiveTimeIso,
+      },
+      store.instrumentMap,
+      receiveTimeIso,
+      { rejectUnknown: true }
+    );
+    if (!contractCheck.valid) {
+      const reason = contractCheck.code
+        ? `${contractCheck.code}:${contractCheck.reason || "INVALID_CONTRACT"}`
+        : contractCheck.reason || "INVALID_INSTRUMENT_CONTRACT";
+      store.tickTelemetry.rejected_ticks += 1;
+      store.tickTelemetry.dropped_records += 1;
+      store.recordTickRejection({
+        rejection_id: `REJ_CONTRACT_${meta.instrument}_${Date.now()}`,
+        timestamp: receiveTimeIso,
+        received_at: receiveTimeIso,
+        exchange: exch || meta.exchange || "UNKNOWN",
+        symbol_token: tok,
+        token: tok,
+        instrument: meta.instrument,
+        reason,
+        classification: "INVALID",
+        exchange_timestamp_raw: Number(tick.exchange_timestamp_ms) || null,
+        raw_price: typeof tick.last_price === "number" ? tick.last_price : null,
+        raw_exchange_ts: Number(tick.exchange_timestamp_ms) || null,
+        quality_state: "INVALID",
+        local_sequence: feedSequenceCounter,
+      });
+      return { accepted: false, control_frame: false, reason, capture };
+    }
+
+    store.tickTelemetry.recognized_instrument_packets += 1;
+    if (typeof tick.last_price !== "number" || !Number.isFinite(tick.last_price) || tick.last_price <= 0) {
+      const reason = `INVALID_LAST_PRICE:${String(tick.last_price)}`;
+      store.tickTelemetry.rejected_ticks += 1;
+      store.tickTelemetry.dropped_records += 1;
+      store.recordTickRejection({
+        rejection_id: `REJ_PRICE_${meta.instrument}_${Date.now()}`,
+        timestamp: receiveTimeIso,
+        received_at: receiveTimeIso,
+        exchange: exch || "UNKNOWN",
+        symbol_token: tok,
+        token: tok,
+        instrument: meta.instrument,
+        reason,
+        classification: "INVALID",
+        exchange_timestamp_raw: Number(tick.exchange_timestamp_ms) || null,
+        raw_price: Number(tick.last_price) || null,
+        raw_exchange_ts: Number(tick.exchange_timestamp_ms) || null,
+        quality_state: "INVALID",
+        local_sequence: feedSequenceCounter,
+      });
+      return { accepted: false, control_frame: false, reason, capture };
+    }
+    store.tickTelemetry.valid_price_ticks += 1;
+
+    const exMsRaw = Number(tick.exchange_timestamp_ms);
+    const nowEpoch = opts?.nowEpochMs ?? Date.now();
+    const maxSkewMs = Math.max(60_000, (loadConfig().max_timestamp_skew_seconds || 60) * 1000);
+    const tsCheck = validateExchangeTimestampIntegrity(exMsRaw, nowEpoch, maxSkewMs);
+    if (!tsCheck.valid || tsCheck.normalizedExMs == null) {
+      const reason = tsCheck.reason || "INVALID_EXCHANGE_TIMESTAMP";
+      store.tickTelemetry.rejected_ticks += 1;
+      store.tickTelemetry.dropped_records += 1;
+      store.recordTickRejection({
+        rejection_id: `REJ_TS_${meta.instrument}_${Date.now()}`,
+        timestamp: receiveTimeIso,
+        received_at: receiveTimeIso,
+        exchange: exch || "UNKNOWN",
+        symbol_token: tok,
+        token: tok,
+        instrument: meta.instrument,
+        reason,
+        classification: "INVALID",
+        exchange_timestamp_raw: Number.isFinite(exMsRaw) ? exMsRaw : null,
+        raw_price: tick.last_price,
+        raw_exchange_ts: Number.isFinite(exMsRaw) ? exMsRaw : null,
+        quality_state: "INVALID",
+        local_sequence: feedSequenceCounter,
+      });
+      return { accepted: false, control_frame: false, reason, capture };
+    }
+
+    const normalizedExMs = tsCheck.normalizedExMs;
+    const isSpot = meta.asset_class === "SPOT";
+    const buys = Array.isArray(tick.best_five_buy)
+      ? (tick.best_five_buy as DepthLevel[]).filter((b) => b.price > 0)
+      : [];
+    const sells = Array.isArray(tick.best_five_sell)
+      ? (tick.best_five_sell as DepthLevel[]).filter((a) => a.price > 0)
+      : [];
+    const cumVol =
+      !isSpot && typeof tick.volume_trade_for_day === "number" && Number.isFinite(tick.volume_trade_for_day)
+        ? tick.volume_trade_for_day
+        : null;
+    let deltaVol: number | null = null;
+    if (cumVol !== null) {
+      const prev = prevCumVolByInstrument.get(meta.instrument);
+      deltaVol = prev !== undefined ? Math.max(0, cumVol - prev) : 0;
+      prevCumVolByInstrument.set(meta.instrument, cumVol);
+    }
+    const tickTimestamp = new Date(normalizedExMs).toISOString();
+    feedSequenceCounter += 1;
+    const exSeq =
+      typeof tick.sequence_number === "number" && Number.isFinite(tick.sequence_number)
+        ? tick.sequence_number
+        : null;
+    const point: RawRow = {
+      event_id: `ws:${exch}:${tok}:${normalizedExMs}:${exSeq ?? feedSequenceCounter}`,
+      timestamp: tickTimestamp,
+      exchange_time: tickTimestamp,
+      receive_time: receiveTimeIso,
+      process_time: receiveTimeIso,
+      detection_time: receiveTimeIso,
+      recording_time: receiveTimeIso,
+      confirmation_time: receiveTimeIso,
+      raw_ref: `smartapi:ws:${exch}:${tok}`,
+      source: "ANGEL_ONE_SMARTAPI_WEBSOCKET",
+      source_mode: "WEBSOCKET_LIVE",
+      connection_generation: connGen,
+      sequence: exSeq ?? feedSequenceCounter,
+      exchange_sequence: exSeq,
+      local_sequence: feedSequenceCounter,
+      timezone: "Asia/Kolkata",
+      method: `WS_MODE_${actualMode}`,
+      quality: "HEALTHY",
+      schema_version: "1.1.0",
+      exchange: exch || meta.exchange,
+      token: tok,
+      instrument: meta.instrument,
+      asset_class: meta.asset_class,
+      underlying: meta.underlying,
+      expiry: meta.expiry ?? null,
+      strike: meta.strike ?? null,
+      option_type: meta.option_type ?? null,
+      open: tick.last_price,
+      high: tick.last_price,
+      low: tick.last_price,
+      close: tick.last_price,
+      volume: !isSpot ? deltaVol : null,
+      oi: !isSpot && typeof tick.open_interest === "number" && tick.open_interest > 0 ? tick.open_interest : null,
+      bid: !isSpot && buys[0] ? buys[0].price : null,
+      bid_size: !isSpot && buys[0] ? buys[0].quantity : null,
+      ask: !isSpot && sells[0] ? sells[0].price : null,
+      ask_size: !isSpot && sells[0] ? sells[0].quantity : null,
+      trade_price: !isSpot ? tick.last_price : null,
+      trade_size:
+        !isSpot && typeof tick.last_traded_quantity === "number" && tick.last_traded_quantity > 0
+          ? tick.last_traded_quantity
+          : null,
+    };
+
+    const sampleRes = recordQuoteSample(
+      meta,
+      "ANGEL_ONE_SMARTAPI_WEBSOCKET",
+      `WS Mode ${actualMode} stream`,
+      point,
+      isSpot ? [] : buys,
+      isSpot ? [] : sells,
+      !isSpot ? cumVol : null,
+      {
+        database: opts?.database,
+        connectionGeneration: connGen,
+        bypassRawThrottle: opts?.bypassRawThrottle,
+      }
+    );
+    if (sampleRes.accepted) {
+      const wsTickRes = machine.onValidMappedWsTick({
+        exchangeTimestampValid: tsCheck.valid && tsCheck.normalizedExMs != null,
+        mappedInstrument: meta.instrument,
+        nowIso: receiveTimeIso,
+      });
+      if (opts?.syncStatus !== false) {
+        syncStreamStatusLifecycle();
+        if (wsTickRes.ok) {
+          const { holidays } = loadHolidays();
+          store.liveStatus = {
+            state: "LIVE_ANALYSING",
+            ws_lifecycle_state: machine.getState(),
+            updated_at: receiveTimeIso,
+            market: marketState(new Date(nowEpoch), holidays),
+            ticks: { ticks: nextCount, last_tick_at: receiveTimeIso },
+            analysis_runs: Number(store.liveStatus.analysis_runs || 0) + 1,
+            trade_alert_status: store.liveStatus.trade_alert_status || "NO_VALID_SETUP",
+            options_alert_status: store.liveStatus.options_alert_status || "MONITORING_CE_PE_GREEKS",
+          };
+        }
+      }
+    }
+    return {
+      accepted: sampleRes.accepted,
+      control_frame: false,
+      reason: sampleRes.reason,
+      persisted: sampleRes.persisted,
+      persist_error: sampleRes.persist_error,
+      gap_detected: sampleRes.gap_detected,
+      observation: sampleRes.observation,
+      capture,
+    };
+  } catch (err) {
+    const errMsg = safeError(err).slice(0, 120);
+    const capture = captureRawPacket(data, connGen, receiveTimeIso, "DECODE_FAILED", errMsg);
+    const reason = `DECODE_ERROR:${errMsg}`;
+    store.tickTelemetry.rejected_ticks += 1;
+    store.tickTelemetry.dropped_records += 1;
+    store.recordTickRejection({
+      rejection_id: `REJ_DEC_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: receiveTimeIso,
+      received_at: receiveTimeIso,
+      exchange: "UNKNOWN",
+      symbol_token: "",
+      token: null,
+      instrument: null,
+      reason,
+      classification: "INVALID",
+      exchange_timestamp_raw: null,
+      raw_price: null,
+      raw_exchange_ts: null,
+      quality_state: "INVALID",
+      local_sequence: feedSequenceCounter,
+    });
+    return { accepted: false, control_frame: false, reason, capture };
+  }
+}
+
 function connectWebSocketLoop(reconnectDelayMs = 5000) {
   if (stopRequested) return;
   const { holidays } = loadHolidays();
@@ -2413,6 +3230,8 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
     state: "CONNECTING",
     ws_lifecycle_state: wsLifecycleMachine.getState(),
     ws_lifecycle_detail: wsLifecycleMachine.getSnapshot(),
+    rest_lifecycle_state: restLifecycleMachine.getState(),
+    rest_lifecycle_detail: restLifecycleMachine.getSnapshot(),
     updated_at: new Date().toISOString(),
     mode: 3,
     token_groups: store.tokensList.length,
@@ -2444,13 +3263,20 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
     }
     let idx = 1;
     const subscribedModes: number[] = [];
+    const correlationIds: string[] = [];
+    let totalTokensCount = 0;
     let sendError: string | null = null;
     for (const [m, grp] of byMode.entries()) {
       subscribedModes.push(m);
+      const corrId = `BNFAGENT${String(idx++).padStart(2, "0")}`;
+      correlationIds.push(corrId);
+      for (const g of grp) {
+        totalTokensCount += g.tokens.length;
+      }
       try {
         ws.send(
           JSON.stringify({
-            correlationID: `BNFAGENT${String(idx++).padStart(2, "0")}`,
+            correlationID: corrId,
             action: 1,
             params: { mode: m, tokenList: grp },
           })
@@ -2459,16 +3285,30 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
         sendError = err instanceof Error ? err.message : String(err);
       }
     }
-    if (!store.tokensList.length || sendError) {
-      wsLifecycleMachine.markSubscriptionFailed(sendError || "Empty SmartAPI token subscription list");
+    if (!store.tokensList.length || totalTokensCount === 0 || sendError) {
+      wsLifecycleMachine.markSubscriptionFailed(
+        sendError || "Empty SmartAPI token subscription list",
+        undefined,
+        correlationIds[0]
+      );
     } else {
-      wsLifecycleMachine.markSubscribed(`Subscribed ${subscribedModes.length} mode group(s); awaiting first valid mapped tick`);
+      wsLifecycleMachine.markSubscribed(
+        `Subscribed ${subscribedModes.length} mode group(s) (${totalTokensCount} tokens); awaiting first valid mapped tick`,
+        undefined,
+        {
+          correlationId: correlationIds.join(",") || "BNFAGENT01",
+          modes: subscribedModes.sort((a, b) => a - b),
+          exchangeTokensCount: totalTokensCount,
+        }
+      );
     }
     transitionFeedState("CONNECTED", "SmartAPI WebSocket connected & subscribed");
     store.streamStatus = {
       state: mapLifecycleToLegacyStreamState(wsLifecycleMachine.getState()),
       ws_lifecycle_state: wsLifecycleMachine.getState(),
       ws_lifecycle_detail: wsLifecycleMachine.getSnapshot(),
+      rest_lifecycle_state: restLifecycleMachine.getState(),
+      rest_lifecycle_detail: restLifecycleMachine.getSnapshot(),
       updated_at: new Date().toISOString(),
       modes: subscribedModes.sort((a, b) => a - b),
       mode: subscribedModes.length === 1 ? subscribedModes[0] : subscribedModes,
@@ -2478,7 +3318,7 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
     };
     store.liveStatus = {
       state:
-        !store.tokensList.length || sendError
+        !store.tokensList.length || totalTokensCount === 0 || sendError
           ? "SUBSCRIPTION_FAILED"
           : "AWAITING_FIRST_TICK",
       ws_lifecycle_state: wsLifecycleMachine.getState(),
@@ -2503,226 +3343,23 @@ function connectWebSocketLoop(reconnectDelayMs = 5000) {
   });
 
   ws.on("message", (data, isBinary) => {
-    if (!isBinary || !Buffer.isBuffer(data)) {
-      try {
-        const text = typeof data === "string" ? data : Buffer.isBuffer(data) ? data.toString("utf-8") : "";
-        if (text && text !== "pong" && text.trim().startsWith("{")) {
-          const obj = JSON.parse(text) as Record<string, unknown>;
-          if (obj.status === false || obj.errorCode || obj.error) {
-            wsLifecycleMachine.markSubscriptionFailed(String(obj.message || obj.error || obj.errorCode || "WS JSON error frame"));
-            syncStreamStatusLifecycle();
-          }
-        }
-      } catch {
-        // ignore heartbeat/text frames
-      }
-      return;
-    }
-    const nowIso = new Date().toISOString();
-    store.tickTelemetry.received_packets += 1;
-    store.tickTelemetry.last_packet_at = nowIso;
-    try {
-      const tick = decodePacket(data);
-      store.tickTelemetry.decoded_packets += 1;
-      const exch = EXCH_NAME[Number(tick.exchange_type)] || "";
-      const key = `${exch}:${tick.symbol_token}`;
-      const meta = store.instrumentMap[key];
-      const actualMode = Number(tick.subscription_mode || subscriptionModeByKey.get(key) || 3);
-      count += 1;
-      store.streamStatus = {
-        state: mapLifecycleToLegacyStreamState(wsLifecycleMachine.getState()),
-        ws_lifecycle_state: wsLifecycleMachine.getState(),
-        ws_lifecycle_detail: wsLifecycleMachine.getSnapshot(),
-        updated_at: nowIso,
-        mode: actualMode,
-        modes: Array.from(new Set(store.tokensList.map((g) => g.mode || 3))).sort((a, b) => a - b),
-        token_groups: store.tokensList.length,
-        received: count,
-        last_tick: nowIso,
-      };
-      if (!meta) {
-        store.tickTelemetry.rejected_ticks += 1;
-        store.tickTelemetry.dropped_records += 1;
-        store.recordTickRejection({
-          rejection_id: `REJ_UNREC_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          timestamp: nowIso,
-          received_at: nowIso,
-          exchange: exch || "UNKNOWN",
-          symbol_token: String(tick.symbol_token || ""),
-          token: String(tick.symbol_token || ""),
-          instrument: null,
-          reason: `UNRECOGNIZED_INSTRUMENT_KEY:${key}`,
-          classification: "UNRECOGNIZED",
-          exchange_timestamp_raw: Number(tick.exchange_timestamp_ms) || null,
-          raw_price: typeof tick.last_price === "number" ? tick.last_price : null,
-          raw_exchange_ts: Number(tick.exchange_timestamp_ms) || null,
-          quality_state: "UNKNOWN",
-          local_sequence: feedSequenceCounter,
-        });
-        return;
-      }
-      store.tickTelemetry.recognized_instrument_packets += 1;
-      if (typeof tick.last_price !== "number" || !Number.isFinite(tick.last_price) || tick.last_price <= 0) {
-        store.tickTelemetry.rejected_ticks += 1;
-        store.tickTelemetry.dropped_records += 1;
-        store.recordTickRejection({
-          rejection_id: `REJ_PRICE_${meta.instrument}_${Date.now()}`,
-          timestamp: nowIso,
-          received_at: nowIso,
-          exchange: exch || "UNKNOWN",
-          symbol_token: String(tick.symbol_token || ""),
-          token: String(tick.symbol_token || ""),
-          instrument: meta.instrument,
-          reason: `INVALID_LAST_PRICE:${String(tick.last_price)}`,
-          classification: "INVALID",
-          exchange_timestamp_raw: Number(tick.exchange_timestamp_ms) || null,
-          raw_price: Number(tick.last_price) || null,
-          raw_exchange_ts: Number(tick.exchange_timestamp_ms) || null,
-          quality_state: "INVALID",
-          local_sequence: feedSequenceCounter,
-        });
-        return;
-      }
-      store.tickTelemetry.valid_price_ticks += 1;
-
-      const exMsRaw = Number(tick.exchange_timestamp_ms);
-      const nowEpoch = Date.now();
-      const maxSkewMs = Math.max(60_000, (loadConfig().max_timestamp_skew_seconds || 60) * 1000);
-      const tsCheck = validateExchangeTimestampIntegrity(exMsRaw, nowEpoch, maxSkewMs);
-      if (!tsCheck.valid || tsCheck.normalizedExMs == null) {
-        store.tickTelemetry.rejected_ticks += 1;
-        store.tickTelemetry.dropped_records += 1;
-        store.recordTickRejection({
-          rejection_id: `REJ_TS_${meta.instrument}_${Date.now()}`,
-          timestamp: nowIso,
-          received_at: nowIso,
-          exchange: exch || "UNKNOWN",
-          symbol_token: String(tick.symbol_token || ""),
-          token: String(tick.symbol_token || ""),
-          instrument: meta.instrument,
-          reason: tsCheck.reason || "INVALID_EXCHANGE_TIMESTAMP",
-          classification: "INVALID",
-          exchange_timestamp_raw: Number.isFinite(exMsRaw) ? exMsRaw : null,
-          raw_price: tick.last_price,
-          raw_exchange_ts: Number.isFinite(exMsRaw) ? exMsRaw : null,
-          quality_state: "INVALID",
-          local_sequence: feedSequenceCounter,
-        });
-        return;
-      }
-
-      const normalizedExMs = tsCheck.normalizedExMs;
-      const isSpot = meta.asset_class === "SPOT";
-      const buys = Array.isArray(tick.best_five_buy)
-        ? (tick.best_five_buy as DepthLevel[]).filter((b) => b.price > 0)
-        : [];
-      const sells = Array.isArray(tick.best_five_sell)
-        ? (tick.best_five_sell as DepthLevel[]).filter((a) => a.price > 0)
-        : [];
-      const cumVol =
-        !isSpot && typeof tick.volume_trade_for_day === "number" && Number.isFinite(tick.volume_trade_for_day)
-          ? tick.volume_trade_for_day
-          : null;
-      let deltaVol: number | null = null;
-      if (cumVol !== null) {
-        const prev = prevCumVolByInstrument.get(meta.instrument);
-        deltaVol = prev !== undefined ? Math.max(0, cumVol - prev) : 0;
-        prevCumVolByInstrument.set(meta.instrument, cumVol);
-      }
-      const tickTimestamp = new Date(normalizedExMs).toISOString();
-      feedSequenceCounter += 1;
-      const exSeq =
-        typeof tick.sequence_number === "number" && Number.isFinite(tick.sequence_number)
-          ? tick.sequence_number
-          : null;
-      const point: RawRow = {
-        event_id: `ws:${exch}:${tick.symbol_token}:${normalizedExMs}:${exSeq ?? feedSequenceCounter}`,
-        timestamp: tickTimestamp,
-        exchange_time: tickTimestamp,
-        receive_time: nowIso,
-        detection_time: nowIso,
-        recording_time: nowIso,
-        confirmation_time: nowIso,
-        raw_ref: `smartapi:ws:${exch}:${tick.symbol_token}`,
-        sequence: exSeq ?? feedSequenceCounter,
-        exchange_sequence: exSeq,
-        local_sequence: feedSequenceCounter,
-        timezone: "Asia/Kolkata",
-        method: `WS_MODE_${actualMode}`,
-        quality: "HEALTHY",
-        schema_version: "1.1.0",
-        exchange: exch || meta.exchange,
-        instrument: meta.instrument,
-        asset_class: meta.asset_class,
-        underlying: meta.underlying,
-        expiry: meta.expiry ?? null,
-        strike: meta.strike ?? null,
-        option_type: meta.option_type ?? null,
-        open: tick.last_price,
-        high: tick.last_price,
-        low: tick.last_price,
-        close: tick.last_price,
-        volume: !isSpot ? deltaVol : null,
-        oi: !isSpot && typeof tick.open_interest === "number" && tick.open_interest > 0 ? tick.open_interest : null,
-        bid: !isSpot && buys[0] ? buys[0].price : null,
-        bid_size: !isSpot && buys[0] ? buys[0].quantity : null,
-        ask: !isSpot && sells[0] ? sells[0].price : null,
-        ask_size: !isSpot && sells[0] ? sells[0].quantity : null,
-        trade_price: !isSpot ? tick.last_price : null,
-        trade_size:
-          !isSpot && typeof tick.last_traded_quantity === "number" && tick.last_traded_quantity > 0
-            ? tick.last_traded_quantity
-            : null,
-      };
-      const sampleRes = recordQuoteSample(
-        meta,
-        "ANGEL_ONE_SMARTAPI_WEBSOCKET",
-        `WS Mode ${actualMode} stream`,
-        point,
-        isSpot ? [] : buys,
-        isSpot ? [] : sells,
-        !isSpot ? cumVol : null
-      );
-      if (sampleRes.accepted) {
-        const wsTickRes = wsLifecycleMachine.onValidMappedWsTick({
-          exchangeTimestampValid: tsCheck.valid && tsCheck.normalizedExMs != null,
-          mappedInstrument: meta.instrument,
-          nowIso,
-        });
-        syncStreamStatusLifecycle();
-        if (wsTickRes.ok) {
-          store.liveStatus = {
-            state: "LIVE_ANALYSING",
-            ws_lifecycle_state: wsLifecycleMachine.getState(),
-            updated_at: nowIso,
-            market: marketState(new Date(), holidays),
-            ticks: { ticks: count, last_tick_at: nowIso },
-            analysis_runs: Number(store.liveStatus.analysis_runs || 0) + 1,
-            trade_alert_status: store.liveStatus.trade_alert_status || "NO_VALID_SETUP",
-            options_alert_status: store.liveStatus.options_alert_status || "MONITORING_CE_PE_GREEKS",
-          };
-        }
-      }
-    } catch (err) {
-      store.tickTelemetry.rejected_ticks += 1;
-      store.tickTelemetry.dropped_records += 1;
-      store.recordTickRejection({
-        rejection_id: `REJ_DEC_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        timestamp: nowIso,
-        received_at: nowIso,
-        exchange: "UNKNOWN",
-        symbol_token: "",
-        token: null,
-        instrument: null,
-        reason: `DECODE_ERROR:${safeError(err).slice(0, 120)}`,
-        classification: "INVALID",
-        exchange_timestamp_raw: null,
-        raw_price: null,
-        raw_exchange_ts: null,
-        quality_state: "INVALID",
-        local_sequence: feedSequenceCounter,
-      });
-    }
+    const raw = Buffer.isBuffer(data)
+      ? data
+      : Array.isArray(data)
+      ? Buffer.concat(data)
+      : data instanceof ArrayBuffer
+      ? Buffer.from(data)
+      : String(data);
+    processIncomingWsFrame(raw, new Date().toISOString(), {
+      isBinary: Boolean(isBinary),
+      machine: wsLifecycleMachine,
+      database: db,
+      countIncrement: () => {
+        count += 1;
+        return count;
+      },
+      syncStatus: true,
+    });
   });
 
   ws.on("error", (err) => {

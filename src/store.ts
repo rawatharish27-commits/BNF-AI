@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { db } from "./db.js";
+import { db, type ResearchDatabase } from "./db.js";
 import {
   ALL_ENGINE_CONTRACTS,
   assessBarCompleteness,
@@ -56,11 +56,25 @@ import {
   type ExternalFeedsIngestPayload,
   type ExternalFeedsSnapshot,
 } from "./external_feeds.js";
-import { assessScopedDataContract, safeFiniteNumber } from "./data_contract.js";
+import {
+  assessScopedDataContract,
+  detectDuplicateInstrumentIdentities,
+  normalizeInstrumentIdentity,
+  safeFiniteNumber,
+  validateInstrumentIdentityRecord,
+} from "./data_contract.js";
 import { detectAdaptiveMarketRegime } from "./regime_engine.js";
 import { runAdaptiveDecisionEngine } from "./decision_engine.js";
 import { runWalkForwardThresholdCalibration } from "./threshold_profiles.js";
-import { runAdaptiveHistoricalReplay } from "./replay_harness.js";
+import {
+  compareBaselineVsPsychologyReplay,
+  runAdaptiveHistoricalReplay,
+} from "./replay_harness.js";
+import { PSYCHOLOGY_METHOD_VERSIONS } from "./psychology_engines.js";
+import {
+  attributeSetupFailure,
+  evaluatePsychologyLayer,
+} from "./psychology_governance.js";
 import {
   buildDailyVsIntradayContext,
   reconcileUnderlyingPrices,
@@ -96,7 +110,11 @@ import type {
   EngineReport,
   EngineStatus,
   FeedEntitlementRecord,
+  IngestionGapRecord,
+  InstrumentDuplicateFinding,
   InstrumentFreshnessReport,
+  InstrumentIdentity,
+  InstrumentMasterVersionRecord,
   InstrumentMeta,
   LifecycleTransitionRecord,
   MarketConditionSeed,
@@ -116,9 +134,14 @@ import type {
   OptionsRiskSummary,
   OptionSpreadQuality,
   PerInstrumentFreshnessState,
+  BaselineVsPsychologyComparison,
+  FailureAttributionReport,
   ProvisionalDiscoveryCandidate,
   ProvisionalReviewStatus,
+  PsychologyEmpiricalMetrics,
+  PsychologyIntelligenceReport,
   QuarantinedRecord,
+  RawPacketCaptureRecord,
   RawRow,
   RegimeTransitionRecord,
   ResearchConfig,
@@ -131,6 +154,7 @@ import type {
   SharedRiskSizingStatus,
   SignalAnalytics,
   SignalEligibilityStatus,
+  SubscriptionConfirmationRecord,
   SignalRecord,
   SignalStopTransition,
   StoragePolicyConfig,
@@ -1439,6 +1463,8 @@ class MemoryStore {
   configVersions: Array<Record<string, unknown>> = [];
   activeSignals: Array<Record<string, unknown>> = [];
   sentSignalIds = new Set<string>();
+  private psychologyVersionsRegistered = false;
+  private lastTrapStates = new Map<string, string>();
 
   riskSettings: RiskSettings = {
     capital: 500000,
@@ -1495,6 +1521,9 @@ class MemoryStore {
   };
 
   instrumentMap: Record<string, InstrumentMeta> = {};
+  instrumentIdentities: Record<string, InstrumentIdentity> = {};
+  activeMasterVersion = "UNVERSIONED";
+  activeMasterProvenance = "REGISTRY";
   tokensList: TokenGroup[] = [];
 
   liveSeries: MarketSeries[] = [];
@@ -1532,18 +1561,30 @@ class MemoryStore {
     decoded_packets: 0,
     recognized_instrument_packets: 0,
     valid_price_ticks: 0,
+    valid_ticks: 0,
     accepted_ticks: 0,
     rejected_ticks: 0,
     duplicate_ticks: 0,
     out_of_order_ticks: 0,
+    persistence_attempted: 0,
+    persisted_ticks: 0,
     persisted_raw_ticks: 0,
+    failed_writes: 0,
+    reconnect_count: 0,
     sampled_records: 0,
     dropped_records: 0,
+    sequence_gaps_detected: 0,
+    raw_packets_captured: 0,
     last_packet_at: null,
+    last_valid_tick_time: null,
     last_accepted_at: null,
+    last_persisted_tick_time: null,
     last_rejected_at: null,
   };
   tickRejections: TickRejectionRecord[] = [];
+  rawPacketCaptures: RawPacketCaptureRecord[] = [];
+  ingestionGaps: IngestionGapRecord[] = [];
+  subscriptionConfirmations: SubscriptionConfirmationRecord[] = [];
   subscriptionCoverage: SubscriptionCoverageSummary = {
     generated_at: new Date().toISOString(),
     broker_session_active: false,
@@ -1920,6 +1961,47 @@ class MemoryStore {
   updateSubscriptionCoverage(summary: SubscriptionCoverageSummary): void {
     this.subscriptionCoverage = summary;
     db.saveSubscriptionCoverage(summary);
+  }
+
+  recordRawPacketCapture(rec: RawPacketCaptureRecord): void {
+    this.rawPacketCaptures.unshift(rec);
+    if (this.rawPacketCaptures.length > 500) {
+      this.rawPacketCaptures.length = 500;
+    }
+    this.tickTelemetry.raw_packets_captured += 1;
+  }
+
+  recordIngestionGap(gap: IngestionGapRecord): void {
+    this.ingestionGaps.unshift(gap);
+    if (this.ingestionGaps.length > 500) {
+      this.ingestionGaps.length = 500;
+    }
+    this.tickTelemetry.sequence_gaps_detected += 1;
+  }
+
+  markIngestionGapsRecovered(instrument: string, backfillSource: string): number {
+    let recovered = 0;
+    for (const g of this.ingestionGaps) {
+      if (g.instrument === instrument && !g.recovered) {
+        g.recovered = true;
+        g.backfill_source = backfillSource;
+        g.verified_complete = true;
+        recovered += 1;
+      }
+    }
+    return recovered;
+  }
+
+  recordSubscriptionConfirmation(rec: SubscriptionConfirmationRecord): void {
+    const idx = this.subscriptionConfirmations.findIndex((c) => c.correlation_id === rec.correlation_id);
+    if (idx >= 0) {
+      this.subscriptionConfirmations[idx] = rec;
+    } else {
+      this.subscriptionConfirmations.unshift(rec);
+    }
+    if (this.subscriptionConfirmations.length > 100) {
+      this.subscriptionConfirmations.length = 100;
+    }
   }
 
   private persistNifty500MembershipAndSectorWeights(defaultAction: "INITIAL" | "ADDED" | "UPDATED" = "INITIAL"): void {
@@ -2957,7 +3039,14 @@ class MemoryStore {
       this.barRevisions = this.barRevisions.slice(-100);
     }
     if (newlyAdded.length) {
-      db.insertRawEvents(newlyAdded);
+      this.tickTelemetry.persistence_attempted += newlyAdded.length;
+      const writeRes = db.insertRawEvents(newlyAdded);
+      if (writeRes.failed > 0) {
+        this.tickTelemetry.failed_writes += writeRes.failed;
+      } else if (writeRes.persisted > 0) {
+        this.tickTelemetry.persisted_ticks += writeRes.persisted;
+        this.tickTelemetry.last_persisted_tick_time = writeRes.persist_time || new Date().toISOString();
+      }
     }
     if (this.rawEvents.length > MAX_RAW_EVENTS) {
       this.rawEvents = this.rawEvents.slice(-MAX_RAW_EVENTS);
@@ -7366,6 +7455,28 @@ class MemoryStore {
         : `${underlying}-SPOT`;
 
     if (!sourceSeries.length) {
+      const emptyReasons: string[] = ["NO_MARKET_DATA"];
+      if (nearFutResolved.expired) {
+        emptyReasons.push("EXPIRY_CONTRACT_EXPIRED");
+      } else if (nearFutResolved.expiry_status === "MISSING_EXPIRY") {
+        emptyReasons.push("MISSING_EXPIRY");
+      }
+      const emptyExpiryDayGammaWarning =
+        nearFutResolved.dte === 0
+          ? "EXPIRY_DAY_0DTE: DTE 0 expiry-day gamma & basis pin risk active; elevated intraday whipsaw probability."
+          : null;
+      const emptyOpenSameUnderlying = this.activeSignals.filter(
+        (s) =>
+          (s.state === "ACTIVE" || s.state === "TARGET_1_HIT" || s.state === "TARGET_2_HIT") &&
+          (s.underlying === underlying ||
+            (underlying === "BANKNIFTY" &&
+              ["HDFCBANK-EQ", "ICICIBANK-EQ", "SBIN-EQ", "KOTAKBANK-EQ", "AXISBANK-EQ"].includes(String(s.instrument))))
+      );
+      const emptyCorrelatedExposureWarnings = emptyOpenSameUnderlying.length
+        ? [
+            `Correlated exposure warning: ${emptyOpenSameUnderlying.length} active signal(s) already tracked on ${underlying}/constituents (${emptyOpenSameUnderlying.map((s) => `${s.instrument}:${s.direction}`).join(", ")}).`,
+          ]
+        : [];
       return {
         generated_at: new Date().toISOString(),
         underlying,
@@ -7373,6 +7484,12 @@ class MemoryStore {
         verdict_label: "AWAITING DATA",
         execution_mode: "AWAITING_DATA",
         instrument: null,
+        selected_asset: assetClass,
+        selected_instrument: null,
+        spot_instrument: `${underlying}-SPOT`,
+        futures_instrument: nearFutResolved.instrument,
+        futures_expiry: nearFutResolved.expiry,
+        futures_contract_status: nearFutResolved.expired ? "EXPIRED" : "UNAVAILABLE",
         source_label: `No live ${underlying} Futures ticks or Spot candles loaded`,
         confidence_score: 0,
         confirmed_pillars: 0,
@@ -7404,7 +7521,9 @@ class MemoryStore {
         ],
         rationale: `Connect Angel One or click Sync History to load multi-timeframe ${underlying} candles.`,
         signal_eligibility: "NOT_ELIGIBLE",
-        eligibility_reasons: ["NO_MARKET_DATA"],
+        eligibility_reasons: emptyReasons,
+        expiry_day_gamma_warning: emptyExpiryDayGammaWarning,
+        correlated_exposure_warnings: emptyCorrelatedExposureWarnings,
         telegram_eligible: false,
       };
     }
@@ -7874,6 +7993,7 @@ class MemoryStore {
       slippagePoints: this.riskSettings.slippage_per_unit ?? 2,
       rrCandidate: rewardRatio,
       marketRegimeOverride: analytics5m.market_regime,
+      depthSnapshots: this.depthEvents.slice(-20),
     });
 
     const legacyDirection = direction;
@@ -8292,6 +8412,7 @@ class MemoryStore {
       calibrations: calMap,
       slippagePoints: this.riskSettings.slippage_per_unit ?? 2,
       marketRegimeOverride: an.market_regime,
+      depthSnapshots: this.depthEvents.slice(-20),
     });
   }
 
@@ -11055,6 +11176,438 @@ class MemoryStore {
     });
     this.invalidateEngineCaches();
     return updated;
+  }
+
+  private ensurePsychologyMethodVersions(): void {
+    if (this.psychologyVersionsRegistered) return;
+    const nowIso = new Date().toISOString();
+    const notes: Record<keyof typeof PSYCHOLOGY_METHOD_VERSIONS, string> = {
+      CandlePsychologyEngine: "Deterministic candle wick/body geometry, zero-range safety, and trend/S&R context gating.",
+      BigPlayerBehaviourEngine: "Strict hypothesis/proxy inference for absorption, sweep-without-reclaim, and depth imbalance.",
+      ChartPsychologyEngine: "10-step auction narrative, HTF/LTF conflict preservation, and BOS freshness decay.",
+      TrapPsychologyEngine: "Retail stop-cluster trap lifecycle with reclaim-before-confirmation and invalidation tracking.",
+    };
+    (Object.keys(PSYCHOLOGY_METHOD_VERSIONS) as Array<keyof typeof PSYCHOLOGY_METHOD_VERSIONS>).forEach(
+      (engineId) => {
+        db.upsertPsychologyMethodVersion({
+          engine_id: engineId,
+          methodology_version: PSYCHOLOGY_METHOD_VERSIONS[engineId],
+          description: notes[engineId],
+          recorded_at: nowIso,
+        });
+      }
+    );
+    this.psychologyVersionsRegistered = true;
+  }
+
+  getPsychologyIntelligence(
+    underlying: UnderlyingSymbol = "BANKNIFTY",
+    tf: TimeframeKey = "5m",
+    preferredAsset?: "SPOT" | "FUTURES" | "EQUITY" | "COMMODITY",
+    customInstrument?: string
+  ): PsychologyIntelligenceReport {
+    this.ensurePsychologyMethodVersions();
+    const resolvedAsset: "SPOT" | "FUTURES" | "EQUITY" | "COMMODITY" =
+      preferredAsset ??
+      (customInstrument?.startsWith("MCX-")
+        ? "COMMODITY"
+        : customInstrument?.endsWith("-EQ")
+        ? "EQUITY"
+        : this.getBarsForTimeframe(underlying, "FUTURES", tf).length >= 6
+        ? "FUTURES"
+        : "SPOT");
+    const an = this.getIndexAnalytics(underlying, tf, resolvedAsset, customInstrument, {
+      researchFallback: true,
+    });
+    const cfg = loadConfig();
+    const bars = this.getBarsForTimeframe(
+      underlying,
+      an.primary_asset,
+      tf,
+      customInstrument || an.instrument
+    );
+    const ltfTf: TimeframeKey = tf === "15m" ? "5m" : "3m";
+    const ltfBars = this.getBarsForTimeframe(
+      underlying,
+      an.primary_asset,
+      ltfTf,
+      customInstrument || an.instrument
+    );
+    const mtfRows = this.evaluateMtfMatrix(underlying, an.primary_asset);
+    const cvdSeries = an.futures_flow.vwap_series;
+    const cvdSlope =
+      cvdSeries.length >= 2
+        ? cvdSeries[cvdSeries.length - 1].cvd - cvdSeries[Math.max(0, cvdSeries.length - 6)].cvd
+        : 0;
+
+    const latestReplayRows = db.loadPsychologyReplayResults(an.instrument, 5);
+    const matchingCal = latestReplayRows.find((r) => r.timeframe === tf);
+    let parsedReplay: {
+      comparison?: BaselineVsPsychologyComparison;
+      empirical_metrics?: PsychologyEmpiricalMetrics;
+    } | null = null;
+    if (matchingCal?.payload_json) {
+      try {
+        parsedReplay = JSON.parse(matchingCal.payload_json) as {
+          comparison?: BaselineVsPsychologyComparison;
+          empirical_metrics?: PsychologyEmpiricalMetrics;
+        };
+      } catch {
+        parsedReplay = null;
+      }
+    }
+    const empiricalCalibration: PsychologyEmpiricalMetrics | null = parsedReplay?.empirical_metrics ?? null;
+
+    const report = evaluatePsychologyLayer(
+      {
+        instrument: an.instrument,
+        assetClass: an.primary_asset,
+        timeframe: tf,
+        bars,
+        ltfBars,
+        ltfTimeframe: ltfTf,
+        mtfRows,
+        dataContract: an.data_contract,
+        marketRegime: an.market_regime,
+        replayMode: an.freshness.mode_tag === "LIVE" ? "LIVE" : "HISTORICAL_REPLAY",
+        swingLookback: cfg.swing_lookback,
+        depthSnapshots: this.depthEvents.slice(-20),
+        depthImbalance: an.futures_flow.depth_imbalance,
+        hasDepth: an.futures_flow.depth !== null,
+        depthAgeSec: an.freshness.depth_age_sec,
+        cvdSlope,
+        futOi: safeFiniteNumber(an.futures_flow.oi),
+        oiDelta: an.futures_flow.oi_delta,
+        oiRegime: an.futures_flow.oi_regime,
+        oiPcr: an.options.oi_pcr,
+        atmIv: an.volatility.atm_iv,
+        basis: an.basis,
+        vwap: an.futures_flow.vwap,
+        poc: an.futures_flow.volume_profile.poc,
+        vah: an.futures_flow.volume_profile.vah,
+        val: an.futures_flow.volume_profile.val,
+        orHigh: an.structure.opening_range.or_high,
+        orLow: an.structure.opening_range.or_low,
+      },
+      {
+        enablePsychology: true,
+        empiricalCalibration,
+        baselineComparison: parsedReplay?.comparison ?? null,
+      }
+    );
+
+    // Non-destructive append-only persistence
+    const allObs = [
+      ...report.candle_psychology.evidence_items,
+      ...report.big_player_behaviour.evidence_items,
+      ...report.chart_psychology.evidence_items,
+      ...report.trap_psychology.evidence_items,
+    ];
+    if (allObs.length > 0) {
+      db.savePsychologyObservations(allObs);
+    }
+    const allTraps = [
+      ...report.trap_psychology.active_traps,
+      ...report.trap_psychology.invalidated_or_expired_traps,
+    ];
+    for (const tr of allTraps) {
+      const stateKey = `${an.instrument}:${tf}:${tr.trap_id}`;
+      const prev = this.lastTrapStates.get(stateKey) ?? null;
+      if (prev !== tr.lifecycle_stage) {
+        const lastTrans = tr.state_transitions[tr.state_transitions.length - 1];
+        const trHash = crypto
+          .createHash("sha1")
+          .update(`${tr.trap_id}:${tr.lifecycle_stage}:${lastTrans?.timestamp || report.generated_at}`)
+          .digest("hex")
+          .slice(0, 12);
+        db.recordPsychologyStateTransition({
+          transition_id: `PSY_TR_${trHash}`,
+          evidence_id: tr.trap_id,
+          engine_id: "TrapPsychologyEngine",
+          instrument_id: an.instrument,
+          previous_state: prev,
+          next_state: tr.lifecycle_stage,
+          reason: lastTrans?.reason || `${tr.trap_type} transitioned to ${tr.lifecycle_stage}`,
+          event_time: lastTrans?.timestamp || report.generated_at,
+          recorded_at: new Date().toISOString(),
+          methodology_version: PSYCHOLOGY_METHOD_VERSIONS.TrapPsychologyEngine,
+        });
+        this.lastTrapStates.set(stateKey, tr.lifecycle_stage);
+      }
+    }
+
+    return report;
+  }
+
+  getPsychologyComparison(
+    underlying: UnderlyingSymbol = "BANKNIFTY",
+    tf: TimeframeKey = "5m",
+    preferredAsset?: "SPOT" | "FUTURES" | "EQUITY" | "COMMODITY",
+    customInstrument?: string
+  ): {
+    comparison: BaselineVsPsychologyComparison;
+    empirical_metrics: PsychologyEmpiricalMetrics;
+  } {
+    this.ensurePsychologyMethodVersions();
+    const resolvedAsset: "SPOT" | "FUTURES" | "EQUITY" | "COMMODITY" =
+      preferredAsset ??
+      (customInstrument?.startsWith("MCX-")
+        ? "COMMODITY"
+        : customInstrument?.endsWith("-EQ")
+        ? "EQUITY"
+        : this.getBarsForTimeframe(underlying, "FUTURES", tf).length >= 6
+        ? "FUTURES"
+        : "SPOT");
+    const an = this.getIndexAnalytics(underlying, tf, resolvedAsset, customInstrument, {
+      researchFallback: true,
+    });
+    const cfg = loadConfig();
+    const bars = this.getBarsForTimeframe(
+      underlying,
+      an.primary_asset,
+      tf,
+      customInstrument || an.instrument
+    );
+
+    const out = compareBaselineVsPsychologyReplay({
+      underlying,
+      instrument: an.instrument,
+      assetClass: an.primary_asset,
+      timeframe: tf,
+      bars: bars.slice(-140),
+      configVersion: cfg.version,
+      spreadPoints: an.primary_asset === "SPOT" ? 2.0 : 2.5,
+      slippagePoints: this.riskSettings.slippage_per_unit ?? 2.0,
+    });
+
+    const runId = `PSY_CMP_${crypto.createHash("sha1").update(`${an.instrument}:${tf}:${bars.length}:${out.comparison.bars_evaluated}`).digest("hex").slice(0, 10)}`;
+    db.savePsychologyReplayResult({
+      replay_id: runId,
+      instrument_id: an.instrument,
+      timeframe: tf,
+      evaluated_at: new Date().toISOString(),
+      bars_evaluated: out.comparison.bars_evaluated,
+      baseline_expectancy: out.comparison.baseline.expectancy_pts,
+      psychology_expectancy: out.comparison.psychology_enhanced.expectancy_pts,
+      false_positive_reduction: out.comparison.incremental_value.false_positive_reduction,
+      verdict: out.comparison.incremental_value.verdict,
+      payload_json: JSON.stringify(out),
+    });
+
+    if (out.empirical_metrics.sample_size > 0) {
+      db.savePsychologyCalibration({
+        calibration_id: `${an.instrument}:${tf}:ALL`,
+        engine_id: "CandlePsychologyEngine",
+        label: "ALL",
+        regime: "ALL",
+        timeframe: tf,
+        sample_size: out.empirical_metrics.sample_size,
+        precision_val: out.empirical_metrics.detection_precision,
+        recall_val: out.empirical_metrics.detection_recall,
+        invalidation_rate: out.empirical_metrics.invalidation_rate,
+        updated_at: new Date().toISOString(),
+      });
+    }
+
+    return out;
+  }
+
+  runFailureAttribution(params: {
+    signalId: string;
+    outcome?: string;
+    pnlPoints?: number | null;
+    entrySlippagePoints?: number | null;
+    duplicateSignalDetected?: boolean;
+    scenarioPassed?: boolean;
+    underlying?: UnderlyingSymbol;
+    tf?: TimeframeKey;
+  }): FailureAttributionReport {
+    const matched = (this.activeSignals as Array<Record<string, unknown>>).find(
+      (s) => String(s.signal_id || "") === params.signalId
+    );
+    const underlying: UnderlyingSymbol =
+      params.underlying ||
+      (String(matched?.underlying || "").toUpperCase() === "NIFTY" ? "NIFTY" : "BANKNIFTY");
+    const tf: TimeframeKey = params.tf || ((matched?.timeframe as TimeframeKey) || "5m");
+    const instrument = String(matched?.instrument || `${underlying}-SPOT`);
+    const psyReport = this.getPsychologyIntelligence(underlying, tf, undefined, instrument.includes("-EQ") || instrument.startsWith("MCX-") ? instrument : undefined);
+
+    return attributeSetupFailure({
+      signalId: params.signalId,
+      instrument,
+      timeframe: tf,
+      outcome: params.outcome || String(matched?.outcome || "LOSS"),
+      pnlPoints: params.pnlPoints ?? (matched?.pnl_points != null ? Number(matched.pnl_points) : null),
+      dataQualityStatus: psyReport ? undefined : "UNKNOWN",
+      entrySlippagePoints: params.entrySlippagePoints ?? null,
+      riskPoints: matched?.risk_points != null ? Number(matched.risk_points) : null,
+      rewardRatio: matched?.reward_ratio != null ? Number(matched.reward_ratio) : null,
+      duplicateSignalDetected: params.duplicateSignalDetected ?? false,
+      psychologyReport: psyReport,
+      scenarioPassed: params.scenarioPassed,
+    });
+  }
+
+  registerInstrumentMaster(
+    entries: Record<string, InstrumentMeta>,
+    opts?: {
+      sourceProvenance?: string;
+      sourceRef?: string | null;
+      masterVersion?: string;
+      referenceDateIso?: string;
+      capturedAt?: string;
+      requireToken?: boolean;
+      database?: ResearchDatabase;
+    }
+  ): {
+    masterVersion: string;
+    sourceProvenance: string;
+    acceptedCount: number;
+    rejectedCount: number;
+    duplicateFindings: InstrumentDuplicateFinding[];
+    quarantined: QuarantinedRecord[];
+    acceptedIdentities: Record<string, InstrumentIdentity>;
+  } {
+    const targetDb = opts?.database || db;
+    const capturedAt = opts?.capturedAt || new Date().toISOString();
+    const sourceProvenance = opts?.sourceProvenance || "ANGEL_ONE_OPENAPI_SCRIPMASTER";
+    const duplicateFindings = detectDuplicateInstrumentIdentities(entries);
+    const conflictKeyReasons = new Map<string, string>();
+    for (const dup of duplicateFindings) {
+      if (!conflictKeyReasons.has(dup.key_b)) {
+        conflictKeyReasons.set(dup.key_b, `${dup.kind}: ${dup.detail}`);
+      }
+    }
+
+    const tempPairs: Array<{ key: string; meta: InstrumentMeta; identity: InstrumentIdentity }> = [];
+    const quarantined: QuarantinedRecord[] = [];
+    const referenceDateIso = opts?.referenceDateIso || capturedAt;
+
+    for (const [key, rawMeta] of Object.entries(entries)) {
+      const identity = normalizeInstrumentIdentity(rawMeta, key, {
+        sourceProvenance: rawMeta.source_provenance || sourceProvenance,
+      });
+      const dupReason = conflictKeyReasons.get(key);
+      if (dupReason) {
+        quarantined.push({
+          quarantine_id: crypto.createHash("sha1").update(`MASTER|${capturedAt}|${key}|${dupReason}`).digest("hex").slice(0, 16),
+          quarantined_at: capturedAt,
+          asset_class: identity.assetClass,
+          instrument: identity.canonicalInstrument || rawMeta.instrument || key,
+          timestamp: capturedAt,
+          reason: dupReason,
+          raw_ref: `MASTER:${sourceProvenance}:${key}`,
+        });
+        continue;
+      }
+
+      const check = validateInstrumentIdentityRecord(identity, {
+        referenceDateIso,
+        requireToken: opts?.requireToken,
+      });
+      if (!check.valid) {
+        quarantined.push({
+          quarantine_id: crypto.createHash("sha1").update(`MASTER|${capturedAt}|${key}|${check.reason}`).digest("hex").slice(0, 16),
+          quarantined_at: capturedAt,
+          asset_class: identity.assetClass,
+          instrument: identity.canonicalInstrument || rawMeta.instrument || key,
+          timestamp: capturedAt,
+          reason: `${check.code}: ${check.reason}`,
+          raw_ref: `MASTER:${sourceProvenance}:${key}`,
+        });
+        continue;
+      }
+      tempPairs.push({ key, meta: rawMeta, identity });
+    }
+
+    const checksumInput = tempPairs
+      .map(
+        (p) =>
+          `${p.key}|${p.identity.exchange}|${p.identity.token}|${p.identity.canonicalInstrument}|${p.identity.symbol}|${p.identity.tradingSymbol}|${p.identity.expiry || ""}|${p.identity.strike ?? ""}|${p.identity.optionType || ""}`
+      )
+      .sort()
+      .join("\n");
+    const checksum = crypto.createHash("sha256").update(checksumInput).digest("hex").slice(0, 16);
+    const masterVersion =
+      opts?.masterVersion || `IM-${capturedAt.slice(0, 10).replace(/-/g, "")}-${checksum.slice(0, 8)}`;
+
+    const nextMap: Record<string, InstrumentMeta> = {};
+    const acceptedIdentities: Record<string, InstrumentIdentity> = {};
+    const snapshotItems: Array<{ mapKey: string; identity: InstrumentIdentity; capturedAt: string }> = [];
+
+    for (const pair of tempPairs) {
+      const stampedIdentity: InstrumentIdentity = {
+        ...pair.identity,
+        masterVersion,
+        sourceProvenance: pair.meta.source_provenance || sourceProvenance,
+      };
+      nextMap[pair.key] = {
+        ...pair.meta,
+        token: stampedIdentity.token || pair.meta.token,
+        exchange: stampedIdentity.exchange,
+        segment: stampedIdentity.segment,
+        symbol: stampedIdentity.symbol,
+        trading_symbol: stampedIdentity.tradingSymbol,
+        instrument_type: stampedIdentity.instrumentType,
+        master_version: masterVersion,
+        source_provenance: stampedIdentity.sourceProvenance,
+      };
+      acceptedIdentities[pair.key] = stampedIdentity;
+      snapshotItems.push({ mapKey: pair.key, identity: stampedIdentity, capturedAt });
+    }
+
+    if (quarantined.length) {
+      targetDb.insertQuarantinedRecords(quarantined);
+      this.quarantinedRecords.push(...quarantined);
+      if (this.quarantinedRecords.length > 500) {
+        this.quarantinedRecords = this.quarantinedRecords.slice(-500);
+      }
+    }
+
+    const versionRecord: InstrumentMasterVersionRecord = {
+      master_version: masterVersion,
+      source_provenance: sourceProvenance,
+      source_ref: opts?.sourceRef ?? null,
+      contract_count: tempPairs.length,
+      duplicate_count: duplicateFindings.length,
+      rejected_count: quarantined.length,
+      created_at: capturedAt,
+      checksum,
+    };
+    targetDb.saveInstrumentMasterSnapshot({
+      versionRecord,
+      identities: snapshotItems,
+    });
+
+    this.instrumentMap = nextMap;
+    this.instrumentIdentities = acceptedIdentities;
+    this.activeMasterVersion = masterVersion;
+    this.activeMasterProvenance = sourceProvenance;
+
+    return {
+      masterVersion,
+      sourceProvenance,
+      acceptedCount: tempPairs.length,
+      rejectedCount: quarantined.length,
+      duplicateFindings,
+      quarantined,
+      acceptedIdentities,
+    };
+  }
+
+  resolveHistoricalInstrumentIdentity(params: {
+    instrument?: string;
+    token?: string;
+    exchange?: string;
+    asOfTimestamp?: string;
+    masterVersion?: string;
+    database?: ResearchDatabase;
+  }): InstrumentIdentity | null {
+    return (params.database || db).resolveHistoricalInstrumentIdentity(params);
+  }
+
+  getInstrumentMasterVersions(limit = 50, database?: ResearchDatabase): InstrumentMasterVersionRecord[] {
+    return (database || db).listInstrumentMasterVersions(limit);
   }
 }
 
