@@ -948,7 +948,7 @@ export function evaluateChartPsychology(
 
   // Step 1: HTF Context & LTF comparison
   const mtf = input.mtfRows || [];
-  const htfRows = mtf.filter((r) => r.role === "HTF_CONFIRMATION" && r.trend !== "UNAVAILABLE");
+  const htfRows = mtf.filter((r) => r.role === "HTF_CONFIRMATION" && r.timeframe !== "1M" && r.trend !== "UNAVAILABLE");
   const htfBull = htfRows.filter((r) => r.trend === "BULLISH").length;
   const htfBear = htfRows.filter((r) => r.trend === "BEARISH").length;
   const htfBias: ChartPsychologySnapshot["htf_context"]["htf_bias"] =

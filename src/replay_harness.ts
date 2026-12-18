@@ -15,11 +15,14 @@ import type {
   BaselineVsPsychologyComparison,
   MarketRegimeTag,
   MultiTimeframeRow,
+  PsychologyComparisonArmId,
+  PsychologyComparisonArmResult,
   PsychologyEmpiricalMetrics,
   RawRow,
   ReplayBenchmarkEntry,
   ReplayCausalChecks,
   ReplaySensitivityScenario,
+  SixArmPsychologyComparison,
   ThresholdProfile,
   TimeframeKey,
   UnderlyingSymbol,
@@ -837,6 +840,78 @@ export function compareBaselineVsPsychologyReplay(params: {
   let eligibleEvents = 0;
   const regimeMap = new Map<string, { det: number; tp: number; inv: number }>();
 
+  type ArmAcc = {
+    signals: number;
+    wins: number;
+    fn: number;
+    netSum: number;
+    grossProfit: number;
+    grossLoss: number;
+    cum: number;
+    peak: number;
+    maxDd: number;
+    maeSum: number;
+    mfeSum: number;
+  };
+  const armIds: PsychologyComparisonArmId[] = [
+    "BASELINE_NO_PSYCHOLOGY",
+    "CANDLE_PSYCHOLOGY_ONLY",
+    "BIG_PLAYER_ONLY",
+    "CHART_PSYCHOLOGY_ONLY",
+    "TRAP_PSYCHOLOGY_ONLY",
+    "ALL_FOUR_COMBINED",
+  ];
+  const armAcc = new Map<PsychologyComparisonArmId, ArmAcc>();
+  for (const id of armIds) {
+    armAcc.set(id, {
+      signals: 0,
+      wins: 0,
+      fn: 0,
+      netSum: 0,
+      grossProfit: 0,
+      grossLoss: 0,
+      cum: 0,
+      peak: 0,
+      maxDd: 0,
+      maeSum: 0,
+      mfeSum: 0,
+    });
+  }
+
+  const recordArmTrade = (id: PsychologyComparisonArmId, taken: boolean, netPts: number, mae: number, mfe: number, baseWon: boolean) => {
+    const acc = armAcc.get(id)!;
+    if (!taken) {
+      if (baseWon) acc.fn++;
+      return;
+    }
+    acc.signals++;
+    acc.netSum += netPts;
+    acc.maeSum += mae;
+    acc.mfeSum += mfe;
+    if (netPts > 0) {
+      acc.wins++;
+      acc.grossProfit += netPts;
+    } else {
+      acc.grossLoss += Math.abs(netPts);
+    }
+    acc.cum += netPts;
+    acc.peak = Math.max(acc.peak, acc.cum);
+    acc.maxDd = Math.max(acc.maxDd, acc.peak - acc.cum);
+  };
+
+  const wilson95 = (wins: number, n: number): { lower: number | null; upper: number | null } => {
+    if (n <= 0) return { lower: null, upper: null };
+    const z = 1.96;
+    const p = wins / n;
+    const denom = 1 + (z * z) / n;
+    const center = (p + (z * z) / (2 * n)) / denom;
+    const margin = (z * Math.sqrt((p * (1 - p) + (z * z) / (4 * n)) / n)) / denom;
+    return {
+      lower: round4(Math.max(0, center - margin)),
+      upper: round4(Math.min(1, center + margin)),
+    };
+  };
+
   const maxStep = Math.max(warmup, sorted.length - horizon);
   for (let i = warmup; i < maxStep; i++) {
     const prefix = sorted.slice(0, i + 1);
@@ -888,6 +963,20 @@ export function compareBaselineVsPsychologyReplay(params: {
       : 0;
     const netPts = signedMove - roundtripCost;
 
+    let maePts = 0;
+    let mfePts = 0;
+    if (futureSlice.length && sig) {
+      const fHigh = Math.max(...futureSlice.map((b) => b.high ?? b.close));
+      const fLow = Math.min(...futureSlice.map((b) => b.low ?? b.close));
+      if (sig.direction === "BEARISH") {
+        maePts = Math.max(0, round2(fHigh - curBar.close));
+        mfePts = Math.max(0, round2(curBar.close - fLow));
+      } else {
+        maePts = Math.max(0, round2(curBar.close - fLow));
+        mfePts = Math.max(0, round2(fHigh - curBar.close));
+      }
+    }
+
     if (Math.abs(exitBar ? exitBar.close - curBar.close : 0) > 0) eligibleEvents++;
 
     const trapCount = psyReport.trap_psychology.active_traps.length;
@@ -919,12 +1008,31 @@ export function compareBaselineVsPsychologyReplay(params: {
     }
 
     if (isActionable && exitBar) {
+      const baseWon = netPts > 0;
       baseTrades++;
       baseNetSum += netPts;
       baseCum += netPts;
-      if (netPts > 0) baseWins++;
+      if (baseWon) baseWins++;
       basePeak = Math.max(basePeak, baseCum);
       baseMaxDd = Math.max(baseMaxDd, basePeak - baseCum);
+
+      const candleOpposing =
+        (sig.direction === "BULLISH" && psyReport.candle_psychology.direction === "BEARISH") ||
+        (sig.direction === "BEARISH" && psyReport.candle_psychology.direction === "BULLISH") ||
+        psyReport.candle_psychology.classification === "INDECISION";
+      const bpDirs = new Set(psyReport.big_player_behaviour.observations.map((o) => o.direction));
+      const bigPlayerOpposing =
+        (sig.direction === "BULLISH" && bpDirs.has("BEARISH") && !bpDirs.has("BULLISH")) ||
+        (sig.direction === "BEARISH" && bpDirs.has("BULLISH") && !bpDirs.has("BEARISH"));
+      const chartBias = psyReport.chart_psychology.swing_structure.bias;
+      const chartOpposing =
+        psyReport.governance.htf_ltf_conflict ||
+        (sig.direction === "BULLISH" && chartBias === "BEARISH") ||
+        (sig.direction === "BEARISH" && chartBias === "BULLISH");
+      const activeTrapTypes = psyReport.trap_psychology.active_traps.map((t) => String(t.trap_type));
+      const trapOpposing =
+        (sig.direction === "BULLISH" && activeTrapTypes.some((t) => t.includes("BULL_TRAP") || t.includes("BUY_SIDE") || t.includes("BREAKOUT_FAILURE"))) ||
+        (sig.direction === "BEARISH" && activeTrapTypes.some((t) => t.includes("BEAR_TRAP") || t.includes("SELL_SIDE") || t.includes("BREAKDOWN_FAILURE")));
 
       const contradictsBull =
         sig.direction === "BULLISH" &&
@@ -935,14 +1043,22 @@ export function compareBaselineVsPsychologyReplay(params: {
       const noTradeContext =
         psyReport.governance.htf_ltf_conflict &&
         psyReport.candle_psychology.classification === "INDECISION";
+      const combinedAllowed = !(contradictsBull || contradictsBear || noTradeContext);
 
-      if (contradictsBull || contradictsBear || noTradeContext) {
+      recordArmTrade("BASELINE_NO_PSYCHOLOGY", true, netPts, maePts, mfePts, baseWon);
+      recordArmTrade("CANDLE_PSYCHOLOGY_ONLY", !candleOpposing, netPts, maePts, mfePts, baseWon);
+      recordArmTrade("BIG_PLAYER_ONLY", !bigPlayerOpposing, netPts, maePts, mfePts, baseWon);
+      recordArmTrade("CHART_PSYCHOLOGY_ONLY", !chartOpposing, netPts, maePts, mfePts, baseWon);
+      recordArmTrade("TRAP_PSYCHOLOGY_ONLY", !trapOpposing, netPts, maePts, mfePts, baseWon);
+      recordArmTrade("ALL_FOUR_COMBINED", combinedAllowed, netPts, maePts, mfePts, baseWon);
+
+      if (!combinedAllowed) {
         filteredWeakSignals++;
       } else {
         psyTrades++;
         psyNetSum += netPts;
         psyCum += netPts;
-        if (netPts > 0) psyWins++;
+        if (baseWon) psyWins++;
         psyPeak = Math.max(psyPeak, psyCum);
         psyMaxDd = Math.max(psyMaxDd, psyPeak - psyCum);
       }
@@ -963,6 +1079,78 @@ export function compareBaselineVsPsychologyReplay(params: {
     : addedValue
     ? "ADDED_VALUE"
     : "NO_MEASURABLE_GAIN";
+
+  const armLabels: Record<PsychologyComparisonArmId, string> = {
+    BASELINE_NO_PSYCHOLOGY: "Baseline (No Psychology)",
+    CANDLE_PSYCHOLOGY_ONLY: "+ Candle Psychology Only",
+    BIG_PLAYER_ONLY: "+ Big Player Behaviour Only",
+    CHART_PSYCHOLOGY_ONLY: "+ Chart Psychology Only",
+    TRAP_PSYCHOLOGY_ONLY: "+ Trap Psychology Only",
+    ALL_FOUR_COMBINED: "+ All Four Combined",
+  };
+
+  const arms: PsychologyComparisonArmResult[] = armIds.map((armId) => {
+    const acc = armAcc.get(armId)!;
+    const fp = acc.signals - acc.wins;
+    const exp = acc.signals > 0 ? round2(acc.netSum / acc.signals) : null;
+    const prec = acc.signals > 0 ? round4(acc.wins / acc.signals) : null;
+    const rec = acc.wins + acc.fn > 0 ? round4(acc.wins / (acc.wins + acc.fn)) : null;
+    const fpr = acc.signals + acc.fn > 0 ? round4(fp / (acc.signals + acc.fn)) : null;
+    const fnr = acc.wins + acc.fn > 0 ? round4(acc.fn / (acc.wins + acc.fn)) : null;
+    const pf =
+      acc.grossLoss > 0
+        ? round2(acc.grossProfit / acc.grossLoss)
+        : acc.grossProfit > 0
+        ? 99.99
+        : null;
+    const armExpDelta = exp !== null && baseExp !== null ? round2(exp - baseExp) : null;
+    const armStatus: PsychologyComparisonArmResult["status"] =
+      acc.signals < 10
+        ? "INSUFFICIENT_SAMPLE_UNKNOWN"
+        : armId === "BASELINE_NO_PSYCHOLOGY"
+        ? "NO_MEASURABLE_GAIN"
+        : armExpDelta !== null && armExpDelta > 0
+        ? "ADDED_VALUE"
+        : "NO_MEASURABLE_GAIN";
+    return {
+      arm_id: armId,
+      label: armLabels[armId],
+      signals_count: acc.signals,
+      filtered_signals: Math.max(0, baseTrades - acc.signals),
+      wins: acc.wins,
+      losses: fp,
+      false_positives: fp,
+      false_negatives: acc.fn,
+      precision: prec,
+      recall: rec,
+      false_positive_rate: fpr,
+      false_negative_rate: fnr,
+      win_rate_pct: acc.signals > 0 ? round2((acc.wins / acc.signals) * 100) : null,
+      expectancy_pts: exp,
+      profit_factor: pf,
+      max_drawdown_pts: round2(acc.maxDd),
+      mae_avg_pts: acc.signals > 0 ? round2(acc.maeSum / acc.signals) : null,
+      mfe_avg_pts: acc.signals > 0 ? round2(acc.mfeSum / acc.signals) : null,
+      wilson_ci_95: wilson95(acc.wins, acc.signals),
+      expectancy_delta_vs_baseline: armExpDelta,
+      status: armStatus,
+    };
+  });
+
+  const nonBaseQualified = arms.filter(
+    (a) => a.arm_id !== "BASELINE_NO_PSYCHOLOGY" && a.signals_count >= 10 && a.expectancy_pts !== null
+  );
+  const bestArm = nonBaseQualified.sort((a, b) => (b.expectancy_pts ?? -Infinity) - (a.expectancy_pts ?? -Infinity))[0];
+  const six_arm_comparison: SixArmPsychologyComparison = {
+    instrument: params.instrument,
+    timeframe: params.timeframe,
+    bars_evaluated: Math.max(0, maxStep - warmup),
+    arms,
+    winning_arm_id: bestArm ? bestArm.arm_id : null,
+    recommendation: bestArm
+      ? `${bestArm.label} achieved ${bestArm.expectancy_pts} pts expectancy across ${bestArm.signals_count} OOS signals (PF=${bestArm.profit_factor ?? "--"}).`
+      : "Insufficient OOS sample (<10 signals) across psychology arms — retaining UNKNOWN calibration posture.",
+  };
 
   const comparison: BaselineVsPsychologyComparison = {
     instrument: params.instrument,
@@ -995,6 +1183,7 @@ export function compareBaselineVsPsychologyReplay(params: {
           ? `Psychology filtering improved expectancy by ${expDelta ?? 0} pts and reduced false positives by ${fpReduction}.`
           : `Psychology layer did not improve OOS expectancy (delta=${expDelta ?? 0} pts); decision authority withheld.`,
     },
+    six_arm_comparison,
   };
 
   const precision = psyDetections > 0 ? round4(psyTruePos / psyDetections) : null;

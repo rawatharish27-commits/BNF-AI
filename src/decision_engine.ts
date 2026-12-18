@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { assessScopedDataContract } from "./data_contract.js";
 import { CODE_VERSION } from "./engines_core.js";
 import { compileDecisionGovernanceReport } from "./decision_governance.js";
 import { evaluateAllEvidenceModules, type EvidenceEvaluationContext } from "./evidence_modules.js";
@@ -10,22 +11,26 @@ import {
   resolveVolatilityBucket,
 } from "./threshold_profiles.js";
 import { evaluatePsychologyLayer } from "./psychology_governance.js";
+import { buildValidatedTradePlan, validateTradePlanMath } from "./trade_plan.js";
 import type {
   AdaptiveDecisionReport,
   AdaptiveDecisionStatus,
   AdaptiveScenarioEvaluation,
   AdaptiveScenarioId,
   AdaptiveSignalContract,
+  DecisionPipelineStageTrace,
   DepthSnapshot,
   MarketRegimeState,
   MultiTimeframeRow,
   ProbabilityCalibrationSummary,
   RawRow,
+  ResearchDecisionContract,
   ScopedBlockerEntry,
   ScopedDataContract,
   ThresholdProfile,
   TimeframeKey,
   UnderlyingSymbol,
+  ValidatedTradePlan,
 } from "./types.js";
 
 function round2(n: number): number {
@@ -41,10 +46,10 @@ export interface AdaptiveDecisionCompileInput {
   bars: RawRow[];
   ltfBars?: RawRow[];
   ltfTimeframe?: TimeframeKey;
-  mtfRows: MultiTimeframeRow[];
-  dataContract: ScopedDataContract;
-  marketState: string;
-  configVersion: string;
+  mtfRows?: MultiTimeframeRow[];
+  dataContract?: ScopedDataContract;
+  marketState?: string;
+  configVersion?: string;
   swingLookback?: number;
   fvgMinGap?: number;
   obMinimumBody?: number;
@@ -85,6 +90,14 @@ export interface AdaptiveDecisionCompileInput {
   aggressorSellVolume?: number | null;
   aggressorSource?: "SOURCE_PROVIDED" | "PROXY" | "UNKNOWN";
   depthSnapshots?: DepthSnapshot[];
+  lotSize?: number | null;
+  tickSize?: number | null;
+  capital?: number;
+  riskPercent?: number;
+  estimatedCostPerLot?: number;
+  maxNotionalAmount?: number | null;
+  maxLiquidityUnits?: number | null;
+  isContractExpired?: boolean;
 }
 
 function buildSignalContract(
@@ -194,6 +207,21 @@ export function runAdaptiveDecisionEngine(input: AdaptiveDecisionCompileInput): 
   const lastTs = input.bars.length ? input.bars[input.bars.length - 1].timestamp : new Date().toISOString();
   const lastClose = input.bars.length ? input.bars[input.bars.length - 1].close : null;
   const exchange = input.exchange || (input.assetClass === "FUTURES" || input.assetClass === "OPTIONS" ? "NFO" : "NSE");
+  const mtfRows = input.mtfRows ?? [];
+  const marketState = input.marketState ?? "OPEN";
+  const configVersion = input.configVersion ?? CODE_VERSION;
+  const dataContract =
+    input.dataContract ??
+    assessScopedDataContract({
+      instrument: input.instrument,
+      assetClass: input.assetClass,
+      timeframe: input.timeframe,
+      bars: input.bars,
+      hasDepth: input.hasDepth,
+      hasGreeks: input.hasGreeks,
+      mode: input.modeTag === "LIVE" ? "LIVE" : "HISTORICAL",
+      staleAfterSeconds: input.staleAfterSec,
+    });
 
   const marketRegime =
     input.marketRegimeOverride ||
@@ -248,11 +276,11 @@ export function runAdaptiveDecisionEngine(input: AdaptiveDecisionCompileInput): 
     bars: input.bars,
     ltfBars: input.ltfBars,
     ltfTimeframe: input.ltfTimeframe,
-    mtfRows: input.mtfRows,
-    dataContract: input.dataContract,
+    mtfRows,
+    dataContract,
     thresholdProfile,
     marketRegime,
-    marketState: input.marketState,
+    marketState,
     swingLookback: input.swingLookback,
     fvgMinGap: input.fvgMinGap,
     obMinimumBody: input.obMinimumBody,
@@ -287,7 +315,7 @@ export function runAdaptiveDecisionEngine(input: AdaptiveDecisionCompileInput): 
     (input.modeTag === "LIVE" || input.streamConnected) &&
       (input.quoteAgeSec == null ||
         input.quoteAgeSec > (input.staleAfterSec ?? 120) ||
-        input.dataContract.overall_status === "STALE")
+        dataContract.overall_status === "STALE")
   );
 
   const scenarios = evaluateParallelScenarios({
@@ -295,7 +323,7 @@ export function runAdaptiveDecisionEngine(input: AdaptiveDecisionCompileInput): 
     instrument: input.instrument,
     timeframe: input.timeframe,
     bars: input.bars,
-    dataContract: input.dataContract,
+    dataContract,
     marketRegime,
     evidenceModules,
     thresholdProfile,
@@ -394,9 +422,9 @@ export function runAdaptiveDecisionEngine(input: AdaptiveDecisionCompileInput): 
     assetClass: input.assetClass,
     timeframe: input.timeframe,
     regime: marketRegime,
-    dataContract: input.dataContract,
+    dataContract,
     profile: thresholdProfile,
-    configVersion: input.configVersion,
+    configVersion,
     lastClose,
     atr20,
     timestamp: lastTs,
@@ -433,7 +461,7 @@ export function runAdaptiveDecisionEngine(input: AdaptiveDecisionCompileInput): 
     instrument: input.instrument,
     assetClass: input.assetClass,
     timeframe: input.timeframe,
-    dataContract: input.dataContract,
+    dataContract,
     barsCount: input.bars.length,
     modeTag: input.modeTag,
     liveFeedStale,
@@ -453,8 +481,8 @@ export function runAdaptiveDecisionEngine(input: AdaptiveDecisionCompileInput): 
       bars: input.bars,
       ltfBars: input.ltfBars,
       ltfTimeframe: input.ltfTimeframe,
-      mtfRows: input.mtfRows,
-      dataContract: input.dataContract,
+      mtfRows,
+      dataContract,
       marketRegime,
       evidenceModules,
       sessionPhase,
@@ -485,6 +513,205 @@ export function runAdaptiveDecisionEngine(input: AdaptiveDecisionCompileInput): 
     { enablePsychology: input.enablePsychology !== false }
   );
 
+  const selectedTopForPlan =
+    topQualified && (topQualified.direction === "BULLISH" || topQualified.direction === "BEARISH")
+      ? topQualified
+      : primaryEval.direction === "BULLISH" || primaryEval.direction === "BEARISH"
+      ? primaryEval
+      : null;
+
+  let validatedTradePlan: ValidatedTradePlan | null = null;
+  if (!hardDataBlocked && selectedTopForPlan) {
+    validatedTradePlan = buildValidatedTradePlan({
+      instrument: input.instrument,
+      assetClass: input.assetClass,
+      scenario: selectedTopForPlan,
+      entryReferencePrice: lastClose,
+      atr20,
+      tickSize: input.tickSize,
+      lotSize: input.lotSize,
+      capital: input.capital,
+      riskPercent: input.riskPercent,
+      estimatedCostPerLot: input.estimatedCostPerLot,
+      slippagePoints: input.slippagePoints ?? 2,
+      spreadPoints: input.spreadPoints ?? 2.5,
+      minRr: thresholdProfile.rr_min,
+      maxNotionalAmount: input.maxNotionalAmount,
+      maxLiquidityUnits: input.maxLiquidityUnits,
+      structuralTargets: primarySignal?.target_reference_levels_if_supported,
+    });
+    if (validatedTradePlan) {
+      const recheck = validateTradePlanMath(validatedTradePlan);
+      validatedTradePlan.validation = recheck;
+      validatedTradePlan.status = recheck.passed ? "VALIDATED" : "MATH_REJECTED";
+    }
+  }
+
+  const mathRejected = Boolean(validatedTradePlan && !validatedTradePlan.validation.passed);
+  const contractExpired = Boolean(input.isContractExpired);
+
+  const calibratedCount = scenarios.filter((s) => s.scenario_id !== "S15" && s.calibration_status === "CALIBRATED").length;
+  const activeCandidateCount = activeScenarios.filter((s) => s.status === "CONFIRMED_AS_RESEARCH" || s.status === "CANDIDATE" || s.status === "DATA_WARNING").length;
+
+  const decisionTrace: DecisionPipelineStageTrace[] = [
+    {
+      stage: "DATA_VALIDITY",
+      order: 1,
+      status: hardDataBlocked ? "BLOCKED" : dataContract.overall_status === "AVAILABLE" ? "PASS" : "WARN",
+      summary: `Data status=${dataContract.overall_status}; bars=${input.bars.length}`,
+      details: { overall_status: dataContract.overall_status, live_stale: liveFeedStale },
+    },
+    {
+      stage: "INSTRUMENT_ASSET_ELIGIBILITY",
+      order: 2,
+      status: contractExpired ? "BLOCKED" : "PASS",
+      summary: `${input.instrument} (${input.assetClass}) ${contractExpired ? "EXPIRED" : "ACTIVE"}`,
+      details: { exchange, asset_class: input.assetClass, expired: contractExpired },
+    },
+    {
+      stage: "REGIME_DETECTION",
+      order: 3,
+      status: marketRegime.primary_regime === "UNKNOWN_REGIME" ? "WARN" : "PASS",
+      summary: `Regime=${marketRegime.primary_regime}`,
+      details: { primary_regime: marketRegime.primary_regime, secondary_regimes: marketRegime.secondary_regimes },
+    },
+    {
+      stage: "CORE_ENGINES",
+      order: 4,
+      status: input.bars.length >= 20 ? "PASS" : input.bars.length >= 8 ? "WARN" : "BLOCKED",
+      summary: `ATR=${atr20 ?? "UNKNOWN"}; MTF rows=${mtfRows.length}`,
+      details: { atr20, mtf_count: mtfRows.length },
+    },
+    {
+      stage: "EVIDENCE_MODULES",
+      order: 5,
+      status: evidenceModules.some((m) => m.status === "AVAILABLE") ? "PASS" : "WARN",
+      summary: `P1-P6 evaluated (${evidenceModules.filter((m) => m.status === "AVAILABLE").length}/6 available)`,
+      details: Object.fromEntries(evidenceModules.map((m) => [m.id, m.status])),
+    },
+    {
+      stage: "PSYCHOLOGY_INTELLIGENCE",
+      order: 6,
+      status: psychologyIntelligence.enabled ? "PASS" : "UNKNOWN",
+      summary: psychologyIntelligence.enabled
+        ? `${psychologyIntelligence.candle_psychology.classification} | ${psychologyIntelligence.big_player_behaviour.hypothesis_headline} | Traps=${psychologyIntelligence.trap_psychology.active_traps.length}`
+        : "Psychology disabled",
+      details: {
+        candle: psychologyIntelligence.candle_psychology.classification,
+        big_player: psychologyIntelligence.big_player_behaviour.hypothesis_headline,
+        chart: psychologyIntelligence.chart_psychology.htf_context.alignment,
+        active_traps: psychologyIntelligence.trap_psychology.active_traps.length,
+      },
+    },
+    {
+      stage: "CONFLICT_CONTRADICTION",
+      order: 7,
+      status: conflicts.length > 0 ? "WARN" : "PASS",
+      summary: conflicts.length > 0 ? conflicts[0].summary : "No active directional conflict",
+      details: { conflict_count: conflicts.length },
+    },
+    {
+      stage: "SCENARIO_EVALUATION",
+      order: 8,
+      status: topQualified ? "PASS" : activeScenarios.length ? "WARN" : "UNKNOWN",
+      summary: topQualified
+        ? `${topQualified.scenario_id} (${topQualified.name}) status=${topQualified.status} score=${topQualified.ranking_score}`
+        : `No qualified S01-S14 scenario (${overallStatus})`,
+      details: { qualified_count: qualifiedDirectionalOrRange.length, top_id: topQualified?.scenario_id ?? null },
+    },
+    {
+      stage: "CALIBRATION_GATE",
+      order: 9,
+      status: calibratedCount > 0 ? "PASS" : "UNKNOWN",
+      summary: calibratedCount > 0 ? `${calibratedCount} scenarios calibrated` : "Calibration UNKNOWN (<10 resolved samples)",
+      details: { calibrated_count: calibratedCount },
+    },
+    {
+      stage: "TRADE_PLAN_MATH",
+      order: 10,
+      status: mathRejected
+        ? "BLOCKED"
+        : validatedTradePlan?.validation.passed
+        ? "PASS"
+        : "UNKNOWN",
+      summary: validatedTradePlan
+        ? validatedTradePlan.validation.passed
+          ? `${validatedTradePlan.direction} Entry ${validatedTradePlan.planned_entry} / SL ${validatedTradePlan.stop_loss} / TP1 ${validatedTradePlan.targets[0]?.target_price ?? "--"} (${validatedTradePlan.risk_reward_tp1}R) qty=${validatedTradePlan.quantity}`
+          : `MATH_REJECTED: ${validatedTradePlan.validation.rejection_reasons.join("; ")}`
+        : "No directional trade plan built",
+      details: validatedTradePlan ? { status: validatedTradePlan.status, rr1: validatedTradePlan.risk_reward_tp1 } : {},
+    },
+    {
+      stage: "PORTFOLIO_CANDIDATE_SELECTION",
+      order: 11,
+      status: hardDataBlocked || mathRejected || contractExpired ? "BLOCKED" : activeCandidateCount > 0 ? "PASS" : "WARN",
+      summary: `${activeCandidateCount} eligible candidate(s) before portfolio cap`,
+      details: { active_candidate_count: activeCandidateCount },
+    },
+    {
+      stage: "RESEARCH_DECISION",
+      order: 12,
+      status: hardDataBlocked || mathRejected || contractExpired ? "BLOCKED" : overallStatus === "CONFLICTED" ? "WARN" : "PASS",
+      summary: mathRejected ? "MATH_REJECTED" : explanation,
+      details: { overall_status: overallStatus },
+    },
+  ];
+
+  let decisionState: ResearchDecisionContract["decision_state"] = "NO_TRADE_ABSTAIN";
+  if (hardDataBlocked || contractExpired) {
+    decisionState = "DATA_BLOCKED";
+  } else if (mathRejected) {
+    decisionState = "MATH_REJECTED";
+  } else if (overallStatus === "CONFLICTED") {
+    decisionState = "CONFLICTED";
+  } else if (overallStatus === "INVALIDATED" || overallStatus === "EXPIRED") {
+    decisionState = "INVALIDATED";
+  } else if (overallStatus === "CONFIRMED_AS_RESEARCH" || overallStatus === "CANDIDATE" || overallStatus === "DATA_WARNING") {
+    if (topQualified?.direction === "BULLISH") decisionState = "BULLISH_BIAS";
+    else if (topQualified?.direction === "BEARISH") decisionState = "BEARISH_BIAS";
+    else decisionState = "WAIT_WATCH";
+  } else if (overallStatus === "WATCH") {
+    decisionState = "WAIT_WATCH";
+  }
+
+  const evidenceSummaryParts = evidenceModules
+    .filter((m) => m.status === "AVAILABLE")
+    .map((m) => `${m.id}:${m.direction}`);
+
+  const psySummary = psychologyIntelligence.enabled
+    ? `${psychologyIntelligence.candle_psychology.classification}; HTF/LTF=${psychologyIntelligence.chart_psychology.htf_context.alignment}; Traps=${psychologyIntelligence.trap_psychology.active_traps.length}`
+    : "Psychology disabled";
+
+  const researchDecision: ResearchDecisionContract = {
+    decision_id: `DEC_${input.instrument}_${crypto
+      .createHash("sha1")
+      .update(`${input.instrument}:${input.timeframe}:${lastTs}:${decisionState}`)
+      .digest("hex")
+      .slice(0, 10)}`,
+    timestamp: lastTs,
+    instrument: input.instrument,
+    asset_class: input.assetClass,
+    timeframe: input.timeframe,
+    decision_state: decisionState,
+    winning_scenario_id: topQualified?.scenario_id ?? s15.scenario_id,
+    winning_scenario_name: topQualified?.name ?? s15.name,
+    direction: topQualified?.direction ?? "NEUTRAL",
+    confidence_raw: topQualified?.evidence_score ?? 0,
+    calibrated_probability: topQualified?.calibrated_probability_if_validated ?? null,
+    calibration_status: topQualified?.calibration_status ?? "UNKNOWN",
+    regime: marketRegime.primary_regime,
+    evidence_summary: evidenceSummaryParts.join(" | ") || "Insufficient confirmed evidence",
+    psychology_summary: psySummary,
+    conflict_summary: conflicts.length ? conflicts[0].summary : null,
+    blocker_reasons: allBlockers.map((b) => b.exact_reason),
+    math_validation_passed: validatedTradePlan ? validatedTradePlan.validation.passed : !hardDataBlocked && !selectedTopForPlan,
+    invalidation_condition: topQualified?.invalidation_condition ?? s15.invalidation_condition,
+    expiry_rule: topQualified?.expiry_condition ?? s15.expiry_condition,
+    explanation: mathRejected
+      ? `Trade plan math failed validation: ${validatedTradePlan?.validation.rejection_reasons.join("; ")}`
+      : explanation,
+  };
+
   return {
     generated_at: new Date().toISOString(),
     underlying: input.underlying,
@@ -493,7 +720,7 @@ export function runAdaptiveDecisionEngine(input: AdaptiveDecisionCompileInput): 
     asset_class: input.assetClass,
     timeframe: input.timeframe,
     engine_version: CODE_VERSION,
-    configuration_version: input.configVersion,
+    configuration_version: configVersion,
     threshold_profile: thresholdProfile,
     market_regime: marketRegime,
     overall_status: overallStatus,
@@ -507,9 +734,12 @@ export function runAdaptiveDecisionEngine(input: AdaptiveDecisionCompileInput): 
     blockers: allBlockers,
     warnings: allWarnings,
     conflicts,
-    data_contract: input.dataContract,
+    data_contract: dataContract,
     explanation,
     governance,
     psychology_intelligence: psychologyIntelligence,
+    decision_trace: decisionTrace,
+    research_decision: researchDecision,
+    validated_trade_plan: validatedTradePlan,
   };
 }

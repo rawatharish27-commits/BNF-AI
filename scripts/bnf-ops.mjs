@@ -277,6 +277,12 @@ function cmdStart(args) {
   );
   console.log(`[BNF-AI] Server target: ${dashUrl} | Auto-connect .env credentials: ${hasCreds ? "READY" : "NOT_CONFIGURED (manual/UI entry)"}`);
 
+  const existingNodeOpts = String(process.env.NODE_OPTIONS || "");
+  const boundedNodeOpts = existingNodeOpts.includes("--max-old-space-size")
+    ? existingNodeOpts
+    : `${existingNodeOpts} --max-old-space-size=1536`.trim();
+  const spawnEnv = { ...process.env, NODE_OPTIONS: boundedNodeOpts };
+
   if (args.includes("--open")) {
     openDashboardWhenReady(dashUrl);
   }
@@ -284,6 +290,7 @@ function cmdStart(args) {
     const out = fs.openSync(DAEMON_LOG_FILE, "a");
     const child = spawn("npm", ["run", "dev"], {
       cwd: ROOT,
+      env: spawnEnv,
       detached: true,
       shell: IS_WIN,
       stdio: ["ignore", out, out],
@@ -292,14 +299,14 @@ function cmdStart(args) {
     fs.writeFileSync(PID_FILE, String(child.pid), { encoding: "utf-8", mode: 0o600 });
     console.log(
       JSON.stringify(
-        { ok: true, mode: "daemon", url: dashUrl, pid: child.pid, log: DAEMON_LOG_FILE, auto_connect: hasCreds },
+        { ok: true, mode: "daemon", url: dashUrl, pid: child.pid, log: DAEMON_LOG_FILE, auto_connect: hasCreds, node_options: boundedNodeOpts },
         null,
         2
       )
     );
     return;
   }
-  const run = spawnSync("npm", ["run", "dev"], { cwd: ROOT, stdio: "inherit", shell: IS_WIN });
+  const run = spawnSync("npm", ["run", "dev"], { cwd: ROOT, env: spawnEnv, stdio: "inherit", shell: IS_WIN });
   process.exit(run.status ?? 0);
 }
 
@@ -562,8 +569,12 @@ function cmdReplay() {
 
 function cmdBenchmark() {
   const code = `
+    import os from "node:os";
+    import v8 from "node:v8";
+    import { db } from "./src/db.ts";
     import { runDeterministicReplayCheck } from "./src/engines_core.ts";
     import { runChronologicalPaperSimulation } from "./src/paper_sim.ts";
+    import { compareBaselineVsPsychologyReplay } from "./src/replay_harness.ts";
     import { loadConfig } from "./src/store.ts";
 
     const cfg = loadConfig();
@@ -593,9 +604,21 @@ function cmdBenchmark() {
       slippage_points: 2,
       swing_lookback: cfg.swing_lookback
     });
+    const sixArm = compareBaselineVsPsychologyReplay({
+      underlying: "BANKNIFTY",
+      instrument: "BANKNIFTY-FUT",
+      assetClass: "FUTURES",
+      timeframe: "5m",
+      bars: bars.slice(0, 120),
+      configVersion: cfg.version,
+      warmupBars: 20,
+      horizonBars: 6,
+    });
     const elapsedMs = Math.round((performance.now() - t0) * 100) / 100;
     const cpuDelta = process.cpuUsage(cpu0);
     const mem1 = process.memoryUsage();
+    const heapStats = v8.getHeapStatistics();
+    const storageStats = db.getStorageStats();
     console.log(JSON.stringify({
       bars: bars.length,
       elapsed_ms: elapsedMs,
@@ -604,12 +627,28 @@ function cmdBenchmark() {
       rss_mb: Math.round((mem1.rss / 1024 / 1024) * 100) / 100,
       heap_used_mb: Math.round((mem1.heapUsed / 1024 / 1024) * 100) / 100,
       heap_delta_mb: Math.round(((mem1.heapUsed - mem0.heapUsed) / 1024 / 1024) * 100) / 100,
+      heap_size_limit_mb: Math.round((heapStats.heap_size_limit / 1024 / 1024) * 100) / 100,
+      system_total_ram_mb: Math.round((os.totalmem() / 1024 / 1024) * 100) / 100,
+      windows_8gb_ram_budget_mb: 8192,
       ram_within_4gb_target: mem1.rss < 2048 * 1024 * 1024,
+      ram_within_8gb_windows_target: mem1.rss < 2048 * 1024 * 1024 && storageStats.total_sqlite_bytes < 512 * 1024 * 1024,
+      sqlite_mb: Math.round((storageStats.total_sqlite_bytes / 1024 / 1024) * 100) / 100,
       replay_deterministic: replay.deterministic,
-      paper_trades: paper.sample_size
+      paper_trades: paper.sample_size,
+      six_arm_evaluated: sixArm.comparison.six_arm_comparison?.arms.length ?? 0
     }, null, 2));
   `;
-  const run = spawnSync("npx", ["tsx", "-e", code], { cwd: ROOT, stdio: "inherit", shell: IS_WIN });
+  const run = spawnSync("npx", ["tsx", "-e", code], {
+    cwd: ROOT,
+    env: {
+      ...process.env,
+      NODE_OPTIONS: String(process.env.NODE_OPTIONS || "").includes("--max-old-space-size")
+        ? process.env.NODE_OPTIONS
+        : `${process.env.NODE_OPTIONS || ""} --max-old-space-size=1536`.trim(),
+    },
+    stdio: "inherit",
+    shell: IS_WIN,
+  });
   process.exit(run.status ?? 0);
 }
 

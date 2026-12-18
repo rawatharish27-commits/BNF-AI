@@ -493,7 +493,7 @@ export function evaluateP4HigherTimeframe(ctx: EvidenceEvaluationContext): Evide
   const applicable: AdaptiveScenarioId[] = [
     "S01", "S02", "S03", "S04", "S05", "S06", "S07", "S12", "S13",
   ];
-  const htfRows = (ctx.mtfRows || []).filter((r) => r.role === "HTF_CONFIRMATION");
+  const htfRows = (ctx.mtfRows || []).filter((r) => r.role === "HTF_CONFIRMATION" && r.timeframe !== "1M");
   const availHtf = htfRows.filter((r) => r.trend !== "UNAVAILABLE");
   const unavailHtf = htfRows.filter((r) => r.trend === "UNAVAILABLE").map((r) => r.timeframe);
 

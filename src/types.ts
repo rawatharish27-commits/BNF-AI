@@ -147,6 +147,8 @@ export interface RawRow {
   method?: string;
   quality?: QualityState | string;
   schema_version?: string;
+  bar_status?: "CONFIRMED" | "PARTIAL";
+  revised_from_late_tick?: boolean;
 }
 
 export interface MarketObservation {
@@ -423,7 +425,7 @@ export interface MarketSeries {
 }
 
 export type UnderlyingSymbol = "BANKNIFTY" | "NIFTY";
-export type TimeframeKey = "1m" | "3m" | "5m" | "15m" | "30m" | "1h" | "4h" | "1D" | "1W";
+export type TimeframeKey = "1m" | "3m" | "5m" | "15m" | "30m" | "1h" | "4h" | "1D" | "1W" | "1M";
 
 export interface DecisionPillar {
   id: string;
@@ -447,6 +449,7 @@ export interface MultiTimeframeRow {
   bar_age_seconds?: number | null;
   freshness?: "LIVE_FRESH" | "LIVE_STALE" | "HISTORICAL_RESEARCH" | "UNAVAILABLE";
   htf_conflict_with_ltf?: boolean;
+  bar_status?: "CONFIRMED" | "PARTIAL";
   support_zone: string | null;
   resistance_zone: string | null;
 }
@@ -1912,6 +1915,9 @@ export interface AdaptiveDecisionReport {
   explanation: string;
   governance?: DecisionGovernanceReport;
   psychology_intelligence?: PsychologyIntelligenceReport;
+  decision_trace?: DecisionPipelineStageTrace[];
+  research_decision?: ResearchDecisionContract;
+  validated_trade_plan?: ValidatedTradePlan | null;
 }
 
 export interface AdaptiveSplitMetrics {
@@ -2119,7 +2125,11 @@ export interface DailyVsIntradayContext {
     trend: "BULLISH" | "BEARISH" | "NEUTRAL" | "UNAVAILABLE";
     bars_count: number;
     last_bar_time: string | null;
-  }>;
+  }> & Partial<Record<"1M", {
+    trend: "BULLISH" | "BEARISH" | "NEUTRAL" | "UNAVAILABLE";
+    bars_count: number;
+    last_bar_time: string | null;
+  }>>;
 }
 
 // ===== Phase 2: Tick-by-Tick Ingestion & Storage Policy =====
@@ -3109,6 +3119,7 @@ export interface BaselineVsPsychologyComparison {
     verdict: "ADDED_VALUE" | "NO_MEASURABLE_GAIN" | "INSUFFICIENT_SAMPLE_UNKNOWN";
     reason: string;
   };
+  six_arm_comparison?: SixArmPsychologyComparison;
 }
 
 export interface PsychologyValidationSuite {
@@ -3152,11 +3163,13 @@ export interface FailureAttributionReport {
   outcome: string;
   pnl_points: number | null;
   primary_category: FailureCategory;
+  contract_failure_category?: ContractFailureCategory;
   root_cause_class: FailureRootCauseClass;
   responsible_layers: string[];
   findings: Array<{
     layer: string;
     category: FailureCategory;
+    contract_category?: ContractFailureCategory;
     root_cause_class: FailureRootCauseClass;
     evidence_detail: string;
   }>;
@@ -3275,6 +3288,12 @@ export interface SignalLedgerRecord {
   risk_points?: number | null;
   quantity?: number | null;
   payload_json?: string | null;
+  dedupe_hash?: string | null;
+  lifecycle_stage?: SignalLifecycleStage | string;
+  scenario_id?: string | null;
+  entry_price?: number | null;
+  target_price?: number | null;
+  math_validated?: boolean;
 }
 
 export interface PaperLedgerRecord {
@@ -3304,3 +3323,328 @@ export interface CalibrationStoreRecord {
   calibrated_at: string;
   parameters_json: string;
 }
+
+// ===== Phase 16: 12-Stage Decision Governance & Canonical ResearchDecision =====
+export type DecisionPipelineStageId =
+  | "DATA_VALIDITY"
+  | "INSTRUMENT_ASSET_ELIGIBILITY"
+  | "REGIME_DETECTION"
+  | "CORE_ENGINES"
+  | "EVIDENCE_MODULES"
+  | "PSYCHOLOGY_INTELLIGENCE"
+  | "CONFLICT_CONTRADICTION"
+  | "SCENARIO_EVALUATION"
+  | "CALIBRATION_GATE"
+  | "TRADE_PLAN_MATH"
+  | "PORTFOLIO_CANDIDATE_SELECTION"
+  | "RESEARCH_DECISION";
+
+export interface DecisionPipelineStageTrace {
+  stage: DecisionPipelineStageId;
+  order: number;
+  status: "PASS" | "WARN" | "BLOCKED" | "UNKNOWN";
+  summary: string;
+  details?: Record<string, unknown>;
+}
+
+export interface ResearchDecisionContract {
+  decision_id: string;
+  timestamp: string;
+  instrument: string;
+  asset_class: string;
+  timeframe: TimeframeKey;
+  decision_state:
+    | "BULLISH_BIAS"
+    | "BEARISH_BIAS"
+    | "WAIT_WATCH"
+    | "NO_TRADE_ABSTAIN"
+    | "CONFLICTED"
+    | "DATA_BLOCKED"
+    | "MATH_REJECTED"
+    | "INVALIDATED"
+    | "EXPIRED";
+  winning_scenario_id: string;
+  winning_scenario_name: string;
+  direction: "BULLISH" | "BEARISH" | "NEUTRAL";
+  confidence_raw: number;
+  calibrated_probability: number | null;
+  calibration_status: "CALIBRATED" | "UNKNOWN";
+  regime: MarketRegimeTag;
+  evidence_summary: string;
+  psychology_summary: string;
+  conflict_summary: string | null;
+  blocker_reasons: string[];
+  math_validation_passed: boolean;
+  invalidation_condition: string | null;
+  expiry_rule: string | null;
+  explanation: string;
+}
+
+// ===== Phase 17: Trade Plan Engine & Independent Mathematical Validator =====
+export type TradePlanEntryMethodology =
+  | "BREAKOUT_RETEST"
+  | "RECLAIM_CONFIRMATION"
+  | "FAILED_BREAKOUT_REVERSAL"
+  | "RANGE_BOUND_MEAN_REVERT"
+  | "CLOSE_CONFIRMATION";
+
+export type TradePlanStopBasis =
+  | "SWEEP_EXTREME"
+  | "RANGE_BOUNDARY"
+  | "STRUCTURE_PROTECTED"
+  | "SWING_INVALIDATION"
+  | "ATR_FALLBACK"
+  | "ZONE_INVALIDATION";
+
+export interface TradePlanTargetDetail {
+  label: "TP1" | "TP2" | "TP3";
+  target_price: number;
+  reward_points: number;
+  actual_r_multiple: number;
+  basis: "STRUCTURAL_EXTENSION" | "FIXED_R_MULTIPLE";
+}
+
+export interface TradePlanMathValidation {
+  passed: boolean;
+  checks: {
+    positive_prices_and_risk: boolean;
+    tick_alignment_ok: boolean;
+    directional_order_ok: boolean;
+    raw_risk_matches: boolean;
+    actual_risk_matches: boolean;
+    targets_rr_valid: boolean;
+    quantity_lot_ok: boolean;
+    risk_budget_ok: boolean;
+  };
+  rejection_reasons: string[];
+}
+
+export interface ValidatedTradePlan {
+  instrument: string;
+  asset_class: string;
+  scenario_id: string;
+  direction: "LONG" | "SHORT";
+  entry_methodology: TradePlanEntryMethodology;
+  stop_basis: TradePlanStopBasis;
+  planned_entry: number;
+  stop_loss: number;
+  tick_size: number;
+  raw_risk: number;
+  slippage_buffer: number;
+  actual_risk: number;
+  targets: TradePlanTargetDetail[];
+  min_rr_required: number;
+  risk_reward_tp1: number;
+  risk_reward_tp2: number;
+  lot_size: number;
+  lots: number;
+  quantity: number;
+  capital: number;
+  risk_percent: number;
+  allowed_risk_amount: number;
+  max_loss_amount: number;
+  notional_value: number;
+  estimated_charges: number;
+  status: "VALIDATED" | "MATH_REJECTED";
+  validation: TradePlanMathValidation;
+}
+
+// ===== Phase 18 & 19: Asset-Specific Research Paths & Candidate Selection =====
+export type AssetResearchPathType = "CASH_EQUITY" | "FUTURES" | "OPTIONS" | "MCX";
+
+export interface AssetResearchPathReport {
+  instrument: string;
+  asset_path: AssetResearchPathType;
+  eligible: boolean;
+  supported_fields: string[];
+  unsupported_fields: string[];
+  validation_checks: string[];
+  failure_reasons: string[];
+}
+
+export interface CandidateSelectionItem {
+  instrument: string;
+  asset_class: string;
+  asset_path: AssetResearchPathType;
+  timeframe: TimeframeKey;
+  scenario_id: string;
+  direction: "BULLISH" | "BEARISH" | "NEUTRAL";
+  decision_state: string;
+  score: number;
+  rank_score: number;
+  rr_tp1: number | null;
+  sector: string | null;
+  dedupe_hash: string;
+  status: "SELECTED" | "REJECTED" | "INVALID" | "CONFLICTED" | "DUPLICATE";
+  reason: string;
+  trade_plan_passed: boolean;
+}
+
+export interface CandidateSelectionReport {
+  generated_at: string;
+  universe_size: number;
+  scanned_count: number;
+  invalid_count: number;
+  eligible_count: number;
+  rejected_count: number;
+  conflicted_count: number;
+  duplicate_count: number;
+  selected_count: number;
+  max_positions_cap: number;
+  max_sector_exposure_cap: number;
+  selected_candidates: CandidateSelectionItem[];
+  all_candidates: CandidateSelectionItem[];
+  selection_reasons: string[];
+}
+
+// ===== Phase 20: Signal Lifecycle State Machine =====
+export type SignalLifecycleStage =
+  | "GENERATED"
+  | "MATH_VALIDATED"
+  | "SELECTED"
+  | "PUBLISHED_ALERT"
+  | "PAPER_OPEN"
+  | "TP_PARTIAL"
+  | "CLOSED_WIN"
+  | "CLOSED_LOSS"
+  | "INVALIDATED"
+  | "EXPIRED"
+  | "SUPPRESSED_DUPLICATE";
+
+export interface SignalDuplicateIdentity {
+  instrument: string;
+  asset_class: string;
+  timeframe: string;
+  scenario_id: string;
+  direction: string;
+  candle_timestamp: string;
+  dedupe_hash: string;
+}
+
+// ===== Phase 23: Contract 11-Class Failure Root Cause =====
+export type ContractFailureCategory =
+  | "DATA_FAILURE"
+  | "ENGINE_FAILURE"
+  | "EVIDENCE_FAILURE"
+  | "PSYCHOLOGY_FAILURE"
+  | "SCENARIO_FAILURE"
+  | "DECISION_FAILURE"
+  | "ENTRY_FAILURE"
+  | "RISK_MODEL_FAILURE"
+  | "SIMULATION_ARTIFACT"
+  | "MARKET_ADVERSE_OUTCOME"
+  | "UNKNOWN";
+
+// ===== Phase 24: 6-Arm Psychology OOS Comparison =====
+export type PsychologyComparisonArmId =
+  | "BASELINE_NO_PSYCHOLOGY"
+  | "CANDLE_PSYCHOLOGY_ONLY"
+  | "BIG_PLAYER_ONLY"
+  | "CHART_PSYCHOLOGY_ONLY"
+  | "TRAP_PSYCHOLOGY_ONLY"
+  | "ALL_FOUR_COMBINED";
+
+export interface PsychologyComparisonArmResult {
+  arm_id: PsychologyComparisonArmId;
+  label: string;
+  signals_count: number;
+  filtered_signals: number;
+  wins: number;
+  losses: number;
+  false_positives: number;
+  false_negatives: number;
+  win_rate_pct: number | null;
+  precision: number | null;
+  recall: number | null;
+  false_positive_rate: number | null;
+  false_negative_rate: number | null;
+  expectancy_pts: number | null;
+  profit_factor: number | null;
+  max_drawdown_pts: number;
+  mae_avg_pts: number | null;
+  mfe_avg_pts: number | null;
+  wilson_ci_95: { lower: number | null; upper: number | null } | null;
+  expectancy_delta_vs_baseline: number | null;
+  status: "ADDED_VALUE" | "NO_MEASURABLE_GAIN" | "INSUFFICIENT_SAMPLE_UNKNOWN";
+}
+
+export interface SixArmPsychologyComparison {
+  instrument: string;
+  timeframe: TimeframeKey;
+  bars_evaluated: number;
+  arms: PsychologyComparisonArmResult[];
+  winning_arm_id: PsychologyComparisonArmId | null;
+  recommendation: string;
+}
+
+// ===== Phase 25: Central AI Supervisor (17 Agents + Level 1/2/3 Governance) =====
+export type SupervisorPermissionLevel =
+  | "LEVEL_1_READ_ONLY"
+  | "LEVEL_2_RESTRICTED_SELF_HEAL"
+  | "LEVEL_3_PROPOSE_ONLY";
+
+export interface SupervisorAgentHealth {
+  agent_id: string;
+  name: string;
+  permission_level: SupervisorPermissionLevel;
+  status: "HEALTHY" | "WARN" | "BLOCKED" | "CRITICAL" | "UNKNOWN";
+  last_checked_at: string;
+  checks_run: number;
+  warnings_count: number;
+  last_finding: string;
+}
+
+export interface SupervisorIncidentRecord {
+  incident_id: string;
+  detected_at: string;
+  agent_name: string;
+  severity: "INFO" | "WARN" | "CRITICAL";
+  category: string;
+  title: string;
+  detail: string;
+  status: "OPEN" | "RESOLVED";
+  resolution_note: string | null;
+  resolved_at: string | null;
+}
+
+export interface SupervisorProposalRecord {
+  proposal_id: string;
+  created_at: string;
+  agent_name: string;
+  permission_level: SupervisorPermissionLevel;
+  title: string;
+  rationale: string;
+  target_component: string;
+  proposed_diff_summary: string;
+  sandbox_test_status: "PASSED" | "FAILED";
+  sandbox_test_output: string;
+  status: "PENDING_APPROVAL" | "APPROVED" | "REJECTED";
+  human_approval_required: true;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  review_note: string | null;
+}
+
+export interface SupervisorAuditEntry {
+  audit_id: string;
+  timestamp: string;
+  actor: string;
+  action: string;
+  permission_level: SupervisorPermissionLevel;
+  target: string;
+  result: string;
+  detail: string;
+}
+
+export interface SupervisorStatusReport {
+  generated_at: string;
+  agent_count: number;
+  production_mutation_blocked: true;
+  llm_mode: "LOCAL_LLM" | "DETERMINISTIC_FALLBACK";
+  agents: SupervisorAgentHealth[];
+  open_incidents: SupervisorIncidentRecord[];
+  proposals: SupervisorProposalRecord[];
+  recent_audits: SupervisorAuditEntry[];
+}
+
+

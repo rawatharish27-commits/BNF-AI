@@ -761,6 +761,7 @@ export const TIMEFRAME_FRESHNESS_POLICIES: Record<TimeframeKey, TimeframeFreshne
   "4h": { timeframe: "4h", max_age_seconds_during_session: 17280, grace_period_seconds: 1800 },
   "1D": { timeframe: "1D", max_age_seconds_during_session: 86400, grace_period_seconds: 7200 },
   "1W": { timeframe: "1W", max_age_seconds_during_session: 604800, grace_period_seconds: 86400 },
+  "1M": { timeframe: "1M", max_age_seconds_during_session: 2678400, grace_period_seconds: 259200 },
 };
 
 export function computeObservationLatency(

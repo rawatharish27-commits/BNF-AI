@@ -36,6 +36,10 @@ import type {
   SectorIndexWeightRecord,
   SignalLedgerRecord,
   SubscriptionCoverageSummary,
+  SupervisorAuditEntry,
+  SupervisorIncidentRecord,
+  SupervisorPermissionLevel,
+  SupervisorProposalRecord,
   TelegramRegressionRecord,
   UnderlyingPriceReconciliation,
 } from "./types.js";
@@ -701,6 +705,50 @@ export class ResearchDatabase {
           UNIQUE(calibration_id)
         );
         CREATE INDEX IF NOT EXISTS idx_calibration_store_cal ON calibration_store(method_name, calibrated_at DESC);
+
+        CREATE TABLE IF NOT EXISTS supervisor_incidents (
+          incident_id TEXT PRIMARY KEY,
+          agent_name TEXT NOT NULL,
+          severity TEXT NOT NULL,
+          category TEXT NOT NULL,
+          title TEXT NOT NULL,
+          root_cause TEXT NOT NULL,
+          evidence_json TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'OPEN',
+          detected_at TEXT NOT NULL,
+          resolved_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_sup_inc_status ON supervisor_incidents(status, detected_at DESC);
+
+        CREATE TABLE IF NOT EXISTS supervisor_proposals (
+          proposal_id TEXT PRIMARY KEY,
+          incident_id TEXT,
+          agent_name TEXT NOT NULL,
+          permission_level TEXT NOT NULL,
+          proposal_type TEXT NOT NULL,
+          title TEXT NOT NULL,
+          rationale TEXT NOT NULL,
+          target_files_json TEXT NOT NULL,
+          diff_preview TEXT NOT NULL,
+          sandbox_test_status TEXT NOT NULL DEFAULT 'NOT_RUN',
+          sandbox_test_output TEXT,
+          approval_status TEXT NOT NULL DEFAULT 'PENDING_APPROVAL',
+          created_at TEXT NOT NULL,
+          decided_at TEXT,
+          decided_by TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_sup_prop_status ON supervisor_proposals(approval_status, created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS supervisor_audit_history (
+          audit_id TEXT PRIMARY KEY,
+          actor TEXT NOT NULL,
+          action TEXT NOT NULL,
+          permission_level TEXT NOT NULL,
+          target_id TEXT,
+          detail TEXT NOT NULL,
+          recorded_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_sup_audit_ts ON supervisor_audit_history(recorded_at DESC);
       `);
       this.migrateTables(db);
       try {
@@ -794,6 +842,7 @@ export class ResearchDatabase {
         ["2026-12-17-004-purge-unexecuted-engine-ledger", "Remove legacy unexecuted zero-count startup rows from engine_execution_ledger", ""],
         ["2026-12-18-005-psychology-intelligence-tables", "Add psychology_observations, links, state history, calibration, replay results, and method versions tables", ""],
         ["2026-12-18-006-instrument-master-versions", "Add immutable instrument_master_versions and instrument_identity_snapshots tables", ""],
+        ["2026-12-18-007-supervisor-and-phase-ledgers", "Add Phase 25 supervisor incidents, proposals, audit history tables and Phase 5 storage ledger wiring", "DROP TABLE IF EXISTS supervisor_incidents; DROP TABLE IF EXISTS supervisor_proposals; DROP TABLE IF EXISTS supervisor_audit_history;"],
       ];
       db.exec("BEGIN");
       try {
@@ -888,6 +937,14 @@ export class ResearchDatabase {
           psychology_calibration: countOf("psychology_calibration"),
           psychology_replay_results: countOf("psychology_replay_results"),
           psychology_method_versions: countOf("psychology_method_versions"),
+          decision_ledger: countOf("decision_ledger"),
+          evidence_ledger: countOf("evidence_ledger"),
+          signal_ledger: countOf("signal_ledger"),
+          paper_ledger: countOf("paper_ledger"),
+          calibration_store: countOf("calibration_store"),
+          supervisor_incidents: countOf("supervisor_incidents"),
+          supervisor_proposals: countOf("supervisor_proposals"),
+          supervisor_audit_history: countOf("supervisor_audit_history"),
           schema_migrations: countOf("schema_migrations"),
         },
       };
@@ -3810,6 +3867,727 @@ export class ResearchDatabase {
       };
     } catch {
       return null;
+    }
+  }
+
+  // =====================================================================
+  // Phase 5: Complete Ledger Access + Retention + Disk Usage + Corruption Recovery
+  // =====================================================================
+
+  insertDecisionLedger(record: DecisionLedgerRecord): void {
+    if (!this.db) return;
+    try {
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO decision_ledger
+           (decision_id, underlying, timeframe, verdict, bias, regime, confidence, generated_at, payload_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          record.decision_id,
+          record.underlying,
+          record.timeframe,
+          record.verdict,
+          record.bias ?? null,
+          record.regime ?? null,
+          record.confidence ?? null,
+          record.generated_at,
+          record.payload_json
+        );
+    } catch (err) {
+      this.recordDbError("insertDecisionLedger", err);
+    }
+  }
+
+  loadDecisionLedger(limit = 50): DecisionLedgerRecord[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM decision_ledger ORDER BY generated_at DESC, rowid DESC LIMIT ?")
+        .all(limit) as Array<Record<string, unknown>>;
+      return rows.map((r) => ({
+        decision_id: String(r.decision_id || ""),
+        underlying: String(r.underlying || ""),
+        timeframe: String(r.timeframe || ""),
+        verdict: String(r.verdict || ""),
+        bias: r.bias != null ? String(r.bias) : null,
+        regime: r.regime != null ? String(r.regime) : null,
+        confidence: typeof r.confidence === "number" ? r.confidence : null,
+        generated_at: String(r.generated_at || ""),
+        payload_json: String(r.payload_json || "{}"),
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  insertEvidenceLedger(records: EvidenceLedgerRecord[]): void {
+    if (!this.db || !records.length) return;
+    try {
+      const stmt = this.db.prepare(
+        `INSERT OR IGNORE INTO evidence_ledger
+         (evidence_id, signal_id, module_id, group_id, direction, status, weight, evaluated_at, detail, payload_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      this.db.exec("BEGIN");
+      try {
+        for (const r of records) {
+          stmt.run(
+            r.evidence_id,
+            r.signal_id ?? null,
+            r.module_id,
+            r.group_id,
+            r.direction,
+            r.status,
+            r.weight ?? null,
+            r.evaluated_at,
+            r.detail ?? null,
+            r.payload_json ?? null
+          );
+        }
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
+    } catch (err) {
+      this.recordDbError("insertEvidenceLedger", err);
+    }
+  }
+
+  loadEvidenceLedger(limit = 100): EvidenceLedgerRecord[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM evidence_ledger ORDER BY evaluated_at DESC, rowid DESC LIMIT ?")
+        .all(limit) as Array<Record<string, unknown>>;
+      return rows.map((r) => ({
+        evidence_id: String(r.evidence_id || ""),
+        signal_id: r.signal_id != null ? String(r.signal_id) : null,
+        module_id: String(r.module_id || ""),
+        group_id: String(r.group_id || ""),
+        direction: String(r.direction || ""),
+        status: String(r.status || ""),
+        weight: typeof r.weight === "number" ? r.weight : null,
+        evaluated_at: String(r.evaluated_at || ""),
+        detail: r.detail != null ? String(r.detail) : null,
+        payload_json: r.payload_json != null ? String(r.payload_json) : null,
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  insertSignalLedger(record: SignalLedgerRecord): boolean {
+    if (!this.db) return false;
+    try {
+      const res = this.db
+        .prepare(
+          `INSERT OR IGNORE INTO signal_ledger
+           (signal_id, underlying, instrument, asset_class, direction, timeframe, signal_time, methodology_version, state, target_prices_json, stop_loss, risk_points, quantity, payload_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          record.signal_id,
+          record.underlying,
+          record.instrument,
+          record.asset_class,
+          record.direction,
+          record.timeframe,
+          record.signal_time,
+          record.methodology_version,
+          record.state,
+          record.target_prices_json ?? null,
+          record.stop_loss ?? null,
+          record.risk_points ?? null,
+          record.quantity ?? null,
+          record.payload_json ?? null
+        );
+      return Number(res.changes || 0) > 0;
+    } catch (err) {
+      this.recordDbError("insertSignalLedger", err);
+      return false;
+    }
+  }
+
+  updateSignalLedgerState(signalId: string, nextState: string, payloadPatch?: Record<string, unknown>): void {
+    if (!this.db) return;
+    try {
+      const existing = this.db
+        .prepare("SELECT payload_json FROM signal_ledger WHERE signal_id = ?")
+        .get(signalId) as { payload_json?: string | null } | undefined;
+      let mergedPayload: string | null = existing?.payload_json ?? null;
+      if (payloadPatch) {
+        let base: Record<string, unknown> = {};
+        try {
+          if (mergedPayload) base = JSON.parse(mergedPayload) as Record<string, unknown>;
+        } catch {
+          base = {};
+        }
+        mergedPayload = JSON.stringify({ ...base, ...payloadPatch });
+      }
+      this.db
+        .prepare("UPDATE signal_ledger SET state = ?, payload_json = ? WHERE signal_id = ?")
+        .run(nextState, mergedPayload, signalId);
+    } catch (err) {
+      this.recordDbError("updateSignalLedgerState", err);
+    }
+  }
+
+  loadSignalLedger(limit = 100): SignalLedgerRecord[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM signal_ledger ORDER BY signal_time DESC, rowid DESC LIMIT ?")
+        .all(limit) as Array<Record<string, unknown>>;
+      return rows.map((r) => {
+        let payload: Record<string, unknown> = {};
+        try {
+          if (r.payload_json) payload = JSON.parse(String(r.payload_json)) as Record<string, unknown>;
+        } catch {
+          payload = {};
+        }
+        let targetsArr: number[] = [];
+        try {
+          if (r.target_prices_json) targetsArr = JSON.parse(String(r.target_prices_json)) as number[];
+        } catch {
+          targetsArr = [];
+        }
+        const dupId = (payload.duplicate_identity || {}) as Record<string, unknown>;
+        const planObj = (payload.validated_trade_plan || {}) as Record<string, unknown>;
+        const validationObj = (planObj.validation || {}) as Record<string, unknown>;
+        return {
+          signal_id: String(r.signal_id || ""),
+          underlying: String(r.underlying || ""),
+          instrument: String(r.instrument || ""),
+          asset_class: String(r.asset_class || ""),
+          direction: String(r.direction || ""),
+          timeframe: String(r.timeframe || ""),
+          signal_time: String(r.signal_time || ""),
+          methodology_version: String(r.methodology_version || ""),
+          state: String(r.state || ""),
+          target_prices_json: r.target_prices_json != null ? String(r.target_prices_json) : null,
+          stop_loss: typeof r.stop_loss === "number" ? r.stop_loss : null,
+          risk_points: typeof r.risk_points === "number" ? r.risk_points : null,
+          quantity: typeof r.quantity === "number" ? r.quantity : null,
+          payload_json: r.payload_json != null ? String(r.payload_json) : null,
+          dedupe_hash: dupId.dedupe_hash ? String(dupId.dedupe_hash) : null,
+          lifecycle_stage: String(r.state || "GENERATED"),
+          scenario_id: dupId.scenario_id ? String(dupId.scenario_id) : planObj.scenario_id ? String(planObj.scenario_id) : null,
+          entry_price: typeof planObj.planned_entry === "number" ? planObj.planned_entry : null,
+          target_price: Array.isArray(targetsArr) && typeof targetsArr[0] === "number" ? targetsArr[0] : null,
+          math_validated: typeof validationObj.passed === "boolean" ? validationObj.passed : Boolean(r.stop_loss),
+        };
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  insertPaperLedger(record: PaperLedgerRecord): boolean {
+    if (!this.db) return false;
+    try {
+      const res = this.db
+        .prepare(
+          `INSERT OR IGNORE INTO paper_ledger
+           (trade_id, signal_id, instrument, asset_class, direction, entry_time, entry_price, exit_time, exit_price, pnl_points, pnl_amount, outcome, lifecycle_state, metadata_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          record.trade_id,
+          record.signal_id,
+          record.instrument,
+          record.asset_class,
+          record.direction,
+          record.entry_time,
+          record.entry_price,
+          record.exit_time ?? null,
+          record.exit_price ?? null,
+          record.pnl_points ?? null,
+          record.pnl_amount ?? null,
+          record.outcome,
+          record.lifecycle_state,
+          record.metadata_json ?? null
+        );
+      return Number(res.changes || 0) > 0;
+    } catch (err) {
+      this.recordDbError("insertPaperLedger", err);
+      return false;
+    }
+  }
+
+  loadPaperLedger(limit = 100): PaperLedgerRecord[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM paper_ledger ORDER BY entry_time DESC, rowid DESC LIMIT ?")
+        .all(limit) as Array<Record<string, unknown>>;
+      return rows.map((r) => ({
+        trade_id: String(r.trade_id || ""),
+        signal_id: String(r.signal_id || ""),
+        instrument: String(r.instrument || ""),
+        asset_class: String(r.asset_class || ""),
+        direction: String(r.direction || ""),
+        entry_time: String(r.entry_time || ""),
+        entry_price: Number(r.entry_price || 0),
+        exit_time: r.exit_time != null ? String(r.exit_time) : null,
+        exit_price: typeof r.exit_price === "number" ? r.exit_price : null,
+        pnl_points: typeof r.pnl_points === "number" ? r.pnl_points : null,
+        pnl_amount: typeof r.pnl_amount === "number" ? r.pnl_amount : null,
+        outcome: String(r.outcome || "PENDING"),
+        lifecycle_state: String(r.lifecycle_state || "ACTIVE"),
+        metadata_json: r.metadata_json != null ? String(r.metadata_json) : null,
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  insertCalibrationStore(record: CalibrationStoreRecord): void {
+    if (!this.db) return;
+    try {
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO calibration_store
+           (calibration_id, method_name, sample_size, win_rate, expectancy, sharpe_ratio, calibrated_at, parameters_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          record.calibration_id,
+          record.method_name,
+          record.sample_size,
+          record.win_rate ?? null,
+          record.expectancy ?? null,
+          record.sharpe_ratio ?? null,
+          record.calibrated_at,
+          record.parameters_json
+        );
+    } catch (err) {
+      this.recordDbError("insertCalibrationStore", err);
+    }
+  }
+
+  loadCalibrationStore(limit = 50): CalibrationStoreRecord[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM calibration_store ORDER BY calibrated_at DESC, rowid DESC LIMIT ?")
+        .all(limit) as Array<Record<string, unknown>>;
+      return rows.map((r) => ({
+        calibration_id: String(r.calibration_id || ""),
+        method_name: String(r.method_name || ""),
+        sample_size: Number(r.sample_size || 0),
+        win_rate: typeof r.win_rate === "number" ? r.win_rate : null,
+        expectancy: typeof r.expectancy === "number" ? r.expectancy : null,
+        sharpe_ratio: typeof r.sharpe_ratio === "number" ? r.sharpe_ratio : null,
+        calibrated_at: String(r.calibrated_at || ""),
+        parameters_json: String(r.parameters_json || "{}"),
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  getStorageStats(backupDir = path.join(DATA_DIR, "backups")): {
+    db_path: string;
+    db_bytes: number;
+    wal_bytes: number;
+    shm_bytes: number;
+    total_sqlite_bytes: number;
+    backup_files_count: number;
+    backup_total_bytes: number;
+    integrity: { ok: boolean; result: string; size_bytes: number };
+    counts: Record<string, number>;
+  } {
+    const fileSize = (p: string) => {
+      try {
+        return fs.existsSync(p) ? fs.statSync(p).size : 0;
+      } catch {
+        return 0;
+      }
+    };
+    const dbBytes = fileSize(this.dbPath);
+    const walBytes = fileSize(`${this.dbPath}-wal`);
+    const shmBytes = fileSize(`${this.dbPath}-shm`);
+    let backupCount = 0;
+    let backupBytes = 0;
+    try {
+      if (fs.existsSync(backupDir)) {
+        for (const f of fs.readdirSync(backupDir)) {
+          if (f.endsWith(".sqlite")) {
+            backupCount++;
+            backupBytes += fileSize(path.join(backupDir, f));
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return {
+      db_path: this.dbPath,
+      db_bytes: dbBytes,
+      wal_bytes: walBytes,
+      shm_bytes: shmBytes,
+      total_sqlite_bytes: dbBytes + walBytes + shmBytes,
+      backup_files_count: backupCount,
+      backup_total_bytes: backupBytes,
+      integrity: this.integrityCheck(),
+      counts: this.ping().counts || {},
+    };
+  }
+
+  applyRetentionPolicy(opts?: {
+    maxRawEvents?: number;
+    maxTickAudit?: number;
+    maxAuditLogs?: number;
+    rawEventsMaxAgeDays?: number;
+    auditLogsMaxRows?: number;
+  }): {
+    applied: boolean;
+    deleted_raw_events: number;
+    deleted_tick_audit: number;
+    deleted_audit_logs: number;
+    preserved_immutable_ledgers: true;
+  } {
+    if (!this.db) {
+      return {
+        applied: false,
+        deleted_raw_events: 0,
+        deleted_tick_audit: 0,
+        deleted_audit_logs: 0,
+        preserved_immutable_ledgers: true,
+      };
+    }
+    const maxRaw = Math.max(500, opts?.maxRawEvents ?? 20_000);
+    const maxTick = Math.max(500, opts?.maxTickAudit ?? 25_000);
+    const maxAudit = Math.max(100, opts?.maxAuditLogs ?? opts?.auditLogsMaxRows ?? 5_000);
+    let delRaw = 0;
+    let delTick = 0;
+    let delAudit = 0;
+    try {
+      this.db.exec("BEGIN");
+      const r1 = this.db
+        .prepare("DELETE FROM raw_events WHERE id NOT IN (SELECT id FROM raw_events ORDER BY id DESC LIMIT ?)")
+        .run(maxRaw);
+      delRaw = Number(r1.changes || 0);
+      const r2 = this.db
+        .prepare("DELETE FROM raw_tick_audit WHERE rowid NOT IN (SELECT rowid FROM raw_tick_audit ORDER BY rowid DESC LIMIT ?)")
+        .run(maxTick);
+      delTick = Number(r2.changes || 0);
+      const r3 = this.db
+        .prepare("DELETE FROM audit_logs WHERE rowid NOT IN (SELECT rowid FROM audit_logs ORDER BY rowid DESC LIMIT ?)")
+        .run(maxAudit);
+      delAudit = Number(r3.changes || 0);
+      this.db.exec("COMMIT");
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // ignore
+      }
+      this.recordDbError("applyRetentionPolicy", err);
+    }
+    return {
+      applied: true,
+      deleted_raw_events: delRaw,
+      deleted_tick_audit: delTick,
+      deleted_audit_logs: delAudit,
+      preserved_immutable_ledgers: true,
+    };
+  }
+
+  recoverFromCorruption(backupDir = path.join(DATA_DIR, "backups")): {
+    action: "HEALTHY_NO_RECOVERY_NEEDED" | "RECOVERED_FROM_BACKUP" | "NO_VALID_BACKUP_AVAILABLE";
+    integrity_before: string;
+    integrity_after: string;
+    restored_from: string | null;
+  } {
+    const pre = this.integrityCheck();
+    if (pre.ok) {
+      return {
+        action: "HEALTHY_NO_RECOVERY_NEEDED",
+        integrity_before: pre.result,
+        integrity_after: pre.result,
+        restored_from: null,
+      };
+    }
+    try {
+      if (!fs.existsSync(backupDir)) {
+        return {
+          action: "NO_VALID_BACKUP_AVAILABLE",
+          integrity_before: pre.result,
+          integrity_after: pre.result,
+          restored_from: null,
+        };
+      }
+      const candidates = fs
+        .readdirSync(backupDir)
+        .filter((f) => f.endsWith(".sqlite"))
+        .sort()
+        .reverse();
+      for (const file of candidates) {
+        const candidatePath = path.join(backupDir, file);
+        try {
+          const restored = this.restoreBackup(candidatePath, backupDir);
+          if (restored.ok) {
+            return {
+              action: "RECOVERED_FROM_BACKUP",
+              integrity_before: pre.result,
+              integrity_after: restored.integrity,
+              restored_from: restored.restored_from,
+            };
+          }
+        } catch {
+          // try next older backup
+        }
+      }
+    } catch (err) {
+      this.recordDbError("recoverFromCorruption", err);
+    }
+    return {
+      action: "NO_VALID_BACKUP_AVAILABLE",
+      integrity_before: pre.result,
+      integrity_after: this.integrityCheck().result,
+      restored_from: null,
+    };
+  }
+
+  // =====================================================================
+  // Phase 25: Central AI Supervisor Persistence
+  // =====================================================================
+
+  upsertSupervisorIncident(inc: SupervisorIncidentRecord): void {
+    if (!this.db) return;
+    try {
+      const evidencePayload = JSON.stringify({
+        resolution_note: inc.resolution_note ?? null,
+      });
+      this.db
+        .prepare(
+          `INSERT INTO supervisor_incidents
+           (incident_id, agent_name, severity, category, title, root_cause, evidence_json, status, detected_at, resolved_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(incident_id) DO UPDATE SET
+             status = excluded.status,
+             root_cause = excluded.root_cause,
+             evidence_json = excluded.evidence_json,
+             resolved_at = excluded.resolved_at`
+        )
+        .run(
+          inc.incident_id,
+          inc.agent_name,
+          inc.severity,
+          inc.category,
+          inc.title,
+          inc.detail,
+          evidencePayload,
+          inc.status,
+          inc.detected_at,
+          inc.resolved_at
+        );
+    } catch (err) {
+      this.recordDbError("upsertSupervisorIncident", err);
+    }
+  }
+
+  loadSupervisorIncidents(limit = 50): SupervisorIncidentRecord[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM supervisor_incidents ORDER BY detected_at DESC, rowid DESC LIMIT ?")
+        .all(limit) as Array<Record<string, unknown>>;
+      return rows.map((r) => {
+        let resolutionNote: string | null = null;
+        try {
+          const parsed = JSON.parse(String(r.evidence_json || "{}")) as Record<string, unknown>;
+          if (parsed.resolution_note != null) resolutionNote = String(parsed.resolution_note);
+        } catch {
+          resolutionNote = null;
+        }
+        const sev = String(r.severity || "INFO");
+        return {
+          incident_id: String(r.incident_id || ""),
+          detected_at: String(r.detected_at || ""),
+          agent_name: String(r.agent_name || ""),
+          severity: (sev === "WARNING" ? "WARN" : sev) as SupervisorIncidentRecord["severity"],
+          category: String(r.category || ""),
+          title: String(r.title || ""),
+          detail: String(r.root_cause || ""),
+          status: (String(r.status || "OPEN") === "RESOLVED" ? "RESOLVED" : "OPEN") as SupervisorIncidentRecord["status"],
+          resolution_note: resolutionNote,
+          resolved_at: r.resolved_at != null ? String(r.resolved_at) : null,
+        };
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  upsertSupervisorProposal(prop: SupervisorProposalRecord): void {
+    if (!this.db) return;
+    try {
+      const targetFilesJson = JSON.stringify([prop.target_component]);
+      const diffPayload = JSON.stringify({
+        proposed_diff_summary: prop.proposed_diff_summary,
+        review_note: prop.review_note ?? null,
+      });
+      this.db
+        .prepare(
+          `INSERT INTO supervisor_proposals
+           (proposal_id, incident_id, agent_name, permission_level, proposal_type, title, rationale, target_files_json, diff_preview, sandbox_test_status, sandbox_test_output, approval_status, created_at, decided_at, decided_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(proposal_id) DO UPDATE SET
+             sandbox_test_status = excluded.sandbox_test_status,
+             sandbox_test_output = excluded.sandbox_test_output,
+             diff_preview = excluded.diff_preview,
+             approval_status = excluded.approval_status,
+             decided_at = excluded.decided_at,
+             decided_by = excluded.decided_by`
+        )
+        .run(
+          prop.proposal_id,
+          null,
+          prop.agent_name,
+          prop.permission_level,
+          "CODE_PATCH",
+          prop.title,
+          prop.rationale,
+          targetFilesJson,
+          diffPayload,
+          prop.sandbox_test_status,
+          prop.sandbox_test_output,
+          prop.status,
+          prop.created_at,
+          prop.reviewed_at,
+          prop.reviewed_by
+        );
+    } catch (err) {
+      this.recordDbError("upsertSupervisorProposal", err);
+    }
+  }
+
+  loadSupervisorProposals(limit = 50): SupervisorProposalRecord[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM supervisor_proposals ORDER BY created_at DESC, rowid DESC LIMIT ?")
+        .all(limit) as Array<Record<string, unknown>>;
+      return rows.map((r) => {
+        let targetComp = "src/";
+        try {
+          const files = JSON.parse(String(r.target_files_json || "[]")) as unknown[];
+          if (Array.isArray(files) && files[0]) targetComp = String(files[0]);
+        } catch {
+          targetComp = "src/";
+        }
+        let diffSummary = String(r.diff_preview || "");
+        let reviewNote: string | null = null;
+        try {
+          const parsed = JSON.parse(diffSummary) as Record<string, unknown>;
+          if (typeof parsed.proposed_diff_summary === "string") {
+            diffSummary = parsed.proposed_diff_summary;
+            reviewNote = parsed.review_note != null ? String(parsed.review_note) : null;
+          }
+        } catch {
+          // keep plain text
+        }
+        const permRaw = String(r.permission_level || "LEVEL_3_PROPOSE_ONLY");
+        const perm: SupervisorPermissionLevel =
+          permRaw === "LEVEL_1_READ_ONLY" || permRaw === "LEVEL_2_RESTRICTED_SELF_HEAL"
+            ? permRaw
+            : "LEVEL_3_PROPOSE_ONLY";
+        const appRaw = String(r.approval_status || "PENDING_APPROVAL");
+        const appStatus: SupervisorProposalRecord["status"] =
+          appRaw === "APPROVED" || appRaw === "REJECTED" ? appRaw : "PENDING_APPROVAL";
+        const sbRaw = String(r.sandbox_test_status || "PASSED");
+        const sbStatus: SupervisorProposalRecord["sandbox_test_status"] =
+          sbRaw === "FAILED" ? "FAILED" : "PASSED";
+        return {
+          proposal_id: String(r.proposal_id || ""),
+          created_at: String(r.created_at || ""),
+          agent_name: String(r.agent_name || ""),
+          permission_level: perm,
+          title: String(r.title || ""),
+          rationale: String(r.rationale || ""),
+          target_component: targetComp,
+          proposed_diff_summary: diffSummary,
+          sandbox_test_status: sbStatus,
+          sandbox_test_output: String(r.sandbox_test_output || ""),
+          status: appStatus,
+          human_approval_required: true,
+          reviewed_by: r.decided_by != null ? String(r.decided_by) : null,
+          reviewed_at: r.decided_at != null ? String(r.decided_at) : null,
+          review_note: reviewNote,
+        };
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  insertSupervisorAudit(entry: SupervisorAuditEntry): void {
+    if (!this.db) return;
+    try {
+      const detailPayload = JSON.stringify({
+        result: entry.result,
+        detail: entry.detail,
+      });
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO supervisor_audit_history
+           (audit_id, actor, action, permission_level, target_id, detail, recorded_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          entry.audit_id,
+          entry.actor,
+          entry.action,
+          entry.permission_level,
+          entry.target,
+          detailPayload,
+          entry.timestamp
+        );
+    } catch (err) {
+      this.recordDbError("insertSupervisorAudit", err);
+    }
+  }
+
+  loadSupervisorAudit(limit = 60): SupervisorAuditEntry[] {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare("SELECT * FROM supervisor_audit_history ORDER BY recorded_at DESC, rowid DESC LIMIT ?")
+        .all(limit) as Array<Record<string, unknown>>;
+      return rows.map((r) => {
+        let resultVal = "SUCCESS";
+        let detailText = String(r.detail || "");
+        try {
+          const parsed = JSON.parse(detailText) as Record<string, unknown>;
+          if (typeof parsed.detail === "string") {
+            detailText = parsed.detail;
+            resultVal = parsed.result ? String(parsed.result) : "SUCCESS";
+          }
+        } catch {
+          // plain string
+        }
+        const permRaw = String(r.permission_level || "LEVEL_1_READ_ONLY");
+        const perm: SupervisorPermissionLevel =
+          permRaw === "LEVEL_2_RESTRICTED_SELF_HEAL" || permRaw === "LEVEL_3_PROPOSE_ONLY"
+            ? permRaw
+            : "LEVEL_1_READ_ONLY";
+        return {
+          audit_id: String(r.audit_id || ""),
+          timestamp: String(r.recorded_at || ""),
+          actor: String(r.actor || ""),
+          action: String(r.action || ""),
+          permission_level: perm,
+          target: String(r.target_id || ""),
+          result: resultVal,
+          detail: detailText,
+        };
+      });
+    } catch {
+      return [];
     }
   }
 

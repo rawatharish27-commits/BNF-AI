@@ -658,7 +658,7 @@ for (const spec of EXTENDED_SCENARIO_SPECS) {
     contradiction_events: spec.contras,
     required_data: spec.reqData,
     optional_data: ["depth_snapshots", "angel_option_greeks"],
-    timeframe_scope: ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1D", "1W"],
+    timeframe_scope: ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1D", "1W", "1M"],
     instrument_scope: ["BANKNIFTY", "NIFTY"],
     evidence_labels: spec.labels,
     invalidation_conditions: spec.contras,

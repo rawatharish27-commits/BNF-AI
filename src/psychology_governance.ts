@@ -10,6 +10,7 @@ import {
 } from "./psychology_engines.js";
 import type {
   BaselineVsPsychologyComparison,
+  ContractFailureCategory,
   EvidenceIndependenceAudit,
   FailureAttributionReport,
   FailureCategory,
@@ -618,6 +619,32 @@ export function evaluatePsychologyLayer(
 // Section 11 — Failure Attribution Engine
 // =====================================================================
 
+export function mapToContractFailureCategory(
+  legacyCat: FailureCategory,
+  rootClass: FailureRootCauseClass,
+  layer?: string
+): ContractFailureCategory {
+  const lay = String(layer || "").toUpperCase();
+  if (legacyCat === "DATA_FAILURE" || rootClass === "DATA_FAILURE") return "DATA_FAILURE";
+  if (legacyCat === "PAPER_SIMULATION_ARTIFACT" || rootClass === "SIMULATION_ARTIFACT") return "SIMULATION_ARTIFACT";
+  if (legacyCat === "RISK_VALIDATION_FAILURE") return "RISK_MODEL_FAILURE";
+  if (legacyCat === "EVIDENCE_GOVERNANCE_FAILURE") return "EVIDENCE_FAILURE";
+  if (
+    legacyCat === "CANDLE_PSYCHOLOGY_FAILURE" ||
+    legacyCat === "CHART_CONTEXT_FAILURE" ||
+    legacyCat === "TRAP_DETECTION_FAILURE" ||
+    legacyCat === "BIG_PLAYER_HYPOTHESIS_FAILURE"
+  ) {
+    return "PSYCHOLOGY_FAILURE";
+  }
+  if (legacyCat === "LIFECYCLE_DUPLICATE_FAILURE") return "ENTRY_FAILURE";
+  if (lay.includes("SCENARIO")) return "SCENARIO_FAILURE";
+  if (lay.includes("DECISION")) return "DECISION_FAILURE";
+  if (lay.includes("ENGINE")) return "ENGINE_FAILURE";
+  if (rootClass === "MARKET_ADVERSE_OUTCOME") return "MARKET_ADVERSE_OUTCOME";
+  return "UNKNOWN";
+}
+
 export function attributeSetupFailure(params: {
   signalId: string;
   instrument: string;
@@ -626,12 +653,14 @@ export function attributeSetupFailure(params: {
   pnlPoints?: number | null;
   dataQualityStatus?: string;
   quoteStale?: boolean;
+  engineMissingInputs?: boolean;
   entrySlippagePoints?: number | null;
   riskPoints?: number | null;
   rewardRatio?: number | null;
   duplicateSignalDetected?: boolean;
   psychologyReport?: PsychologyIntelligenceReport | null;
   scenarioPassed?: boolean;
+  decisionAbstainedOrBlocked?: boolean;
 }): FailureAttributionReport {
   const findings: FailureAttributionReport["findings"] = [];
   const evalIso = new Date().toISOString();
@@ -640,8 +669,19 @@ export function attributeSetupFailure(params: {
     findings.push({
       layer: "Data Quality / Ingestion (E01-E02)",
       category: "DATA_FAILURE",
+      contract_category: "DATA_FAILURE",
       root_cause_class: "DATA_FAILURE",
       evidence_detail: `Data quality=${params.dataQualityStatus || "UNKNOWN"}, stale=${Boolean(params.quoteStale)}`,
+    });
+  }
+
+  if (params.engineMissingInputs) {
+    findings.push({
+      layer: "Core Market Engines (E04-E18)",
+      category: "ENGINE_FAILURE" as FailureCategory,
+      contract_category: "ENGINE_FAILURE",
+      root_cause_class: "SYSTEM_DEFECT",
+      evidence_detail: "Required core engine inputs were unavailable or invalid at setup time.",
     });
   }
 
@@ -649,6 +689,7 @@ export function attributeSetupFailure(params: {
     findings.push({
       layer: "Lifecycle / Telegram Deduplication",
       category: "LIFECYCLE_DUPLICATE_FAILURE",
+      contract_category: "ENTRY_FAILURE",
       root_cause_class: "SYSTEM_DEFECT",
       evidence_detail: "Duplicate signal or outcome ledger entry detected.",
     });
@@ -658,6 +699,7 @@ export function attributeSetupFailure(params: {
     findings.push({
       layer: "Risk Validator",
       category: "RISK_VALIDATION_FAILURE",
+      contract_category: "RISK_MODEL_FAILURE",
       root_cause_class: "SYSTEM_DEFECT",
       evidence_detail: `Invalid stop-loss geometry (riskPoints=${params.riskPoints}).`,
     });
@@ -667,6 +709,7 @@ export function attributeSetupFailure(params: {
     findings.push({
       layer: "Paper Simulation",
       category: "PAPER_SIMULATION_ARTIFACT",
+      contract_category: "SIMULATION_ARTIFACT",
       root_cause_class: "SIMULATION_ARTIFACT",
       evidence_detail: `Excessive simulated slippage (${params.entrySlippagePoints} pts).`,
     });
@@ -678,6 +721,7 @@ export function attributeSetupFailure(params: {
       findings.push({
         layer: "Candle Psychology Engine",
         category: "CANDLE_PSYCHOLOGY_FAILURE",
+        contract_category: "PSYCHOLOGY_FAILURE",
         root_cause_class: "SYSTEM_DEFECT",
         evidence_detail: psy.validators.validator_a.failures.join("; "),
       });
@@ -686,6 +730,7 @@ export function attributeSetupFailure(params: {
       findings.push({
         layer: "Chart Psychology Engine",
         category: "CHART_CONTEXT_FAILURE",
+        contract_category: "PSYCHOLOGY_FAILURE",
         root_cause_class: "MODEL_LIMITATION",
         evidence_detail: psy.chart_psychology.htf_context.conflict_detail || "HTF/LTF conflict active at entry.",
       });
@@ -694,6 +739,7 @@ export function attributeSetupFailure(params: {
       findings.push({
         layer: "Trap Psychology Engine",
         category: "TRAP_DETECTION_FAILURE",
+        contract_category: "PSYCHOLOGY_FAILURE",
         root_cause_class: "MODEL_LIMITATION",
         evidence_detail: `${psy.trap_psychology.invalidated_or_expired_traps.length} trap hypothesis(es) invalidated post-entry.`,
       });
@@ -702,6 +748,7 @@ export function attributeSetupFailure(params: {
       findings.push({
         layer: "Big Player Behaviour Engine",
         category: "BIG_PLAYER_HYPOTHESIS_FAILURE",
+        contract_category: "PSYCHOLOGY_FAILURE",
         root_cause_class: "MODEL_LIMITATION",
         evidence_detail: "Absorption/flow hypothesis relied on PROXY feed rather than native tick aggressor.",
       });
@@ -712,8 +759,19 @@ export function attributeSetupFailure(params: {
     findings.push({
       layer: "Evidence Governance (E20)",
       category: "EVIDENCE_GOVERNANCE_FAILURE",
+      contract_category: "EVIDENCE_FAILURE",
       root_cause_class: "MODEL_LIMITATION",
       evidence_detail: "Setup entered despite incomplete or unaligned E20 evidence groups.",
+    });
+  }
+
+  if (params.decisionAbstainedOrBlocked) {
+    findings.push({
+      layer: "Decision Compiler",
+      category: "DECISION_FAILURE" as FailureCategory,
+      contract_category: "DECISION_FAILURE",
+      root_cause_class: "SYSTEM_DEFECT",
+      evidence_detail: "Trade entered despite abstained/blocked research decision state.",
     });
   }
 
@@ -728,6 +786,7 @@ export function attributeSetupFailure(params: {
       findings.push({
         layer: "Market Uncertainty",
         category: "CALIBRATION_LIMITATION",
+        contract_category: "MARKET_ADVERSE_OUTCOME",
         root_cause_class: "MARKET_ADVERSE_OUTCOME",
         evidence_detail: "All deterministic data, psychology, evidence, and risk gates passed; adverse market excursion occurred.",
       });
@@ -735,6 +794,7 @@ export function attributeSetupFailure(params: {
       findings.push({
         layer: "Outcome Attribution",
         category: "NONE",
+        contract_category: "UNKNOWN",
         root_cause_class: "UNKNOWN_CAUSE",
         evidence_detail: `Outcome=${params.outcome} with no defect detected.`,
       });
@@ -742,6 +802,10 @@ export function attributeSetupFailure(params: {
   }
 
   const primary = findings[0];
+  const primaryContractCat =
+    primary.contract_category ??
+    mapToContractFailureCategory(primary.category, primary.root_cause_class, primary.layer);
+
   return {
     attribution_id: `FATTR_${crypto.createHash("sha1").update(`${params.signalId}:${evalIso}`).digest("hex").slice(0, 10)}`,
     signal_id: params.signalId,
@@ -751,9 +815,10 @@ export function attributeSetupFailure(params: {
     outcome: params.outcome,
     pnl_points: params.pnlPoints ?? null,
     primary_category: primary.category,
+    contract_failure_category: primaryContractCat,
     root_cause_class: primary.root_cause_class,
     responsible_layers: Array.from(new Set(findings.map((f) => f.layer))),
     findings,
-    summary: `${primary.root_cause_class} (${primary.category}): ${primary.evidence_detail}`,
+    summary: `${primary.root_cause_class} (${primaryContractCat}): ${primary.evidence_detail}`,
   };
 }

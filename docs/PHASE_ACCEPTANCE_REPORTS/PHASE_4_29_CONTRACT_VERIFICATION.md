@@ -1,0 +1,31 @@
+# BNF-AI Master Engineering Contract — Phases 4–29 Verification Report
+
+**Generated:** 2026-12-18  
+**System Version:** 2.8.0 (`bnf-agent-terminal`)  
+**Posture:** Strictly Read-Only Research Terminal (`order_execution: false`, zero broker order placement APIs)
+
+## 1. Phase-by-Phase Implementation & Verification Matrix
+
+| Phase | Scope | Key Modules / Endpoints | Status Classification |
+|---|---|---|---|
+| **Phase 4** | 3-stage latency (`UNKNOWN` when missing), 14-point `ObservationValidationReport`, asset/TF freshness policies, NSE/MCX holiday/session checks, cross-feed isolation | `src/data_contract.ts`, `GET /freshness/policies`, `GET /freshness/dependencies`, `POST /observations/validate` | **VERIFIED_IN_RUNTIME_AND_TESTS** (`tests/phase4_quality_freshness.test.ts`) |
+| **Phase 5** | SQLite immutable ledgers (`decision_ledger`, `evidence_ledger`, `signal_ledger`, `paper_ledger`, `calibration_store`), storage stats, safe retention pruning, backup corruption recovery | `src/db.ts`, `GET /storage/stats`, `POST /storage/retention` | **VERIFIED_IN_RUNTIME_AND_TESTS** (`tests/phase5_6_storage_candles.test.ts`) |
+| **Phase 6** | Multi-timeframe deterministic candle engine (`1m`..`1M`), calendar-month resampling, dedup, late-tick revision tracking, `CONFIRMED`/`PARTIAL` bar lock, HTF exclusion of forming bars | `src/store.ts` (`resampleBars`, `buildDeterministicCandles`, `evaluateMtfMatrix`), `src/evidence_modules.ts`, `src/psychology_engines.ts` | **VERIFIED_IN_RUNTIME_AND_TESTS** (`tests/phase5_6_storage_candles.test.ts`, `tests/blueprint.test.ts`) |
+| **Phases 7–15** | Engines `E00–E36`, 4 Psychology engines + independence validators, Evidence Modules `P1–P6`, Parallel Scenarios `S01–S15`, Regimes, Honest Missing-Field/PROXY posture | `src/engines_core.ts`, `src/psychology_engines.ts`, `src/psychology_governance.ts`, `src/evidence_modules.ts`, `src/scenario_evaluators.ts` | **VERIFIED_IN_RUNTIME_AND_TESTS** (`tests/blueprint.test.ts`, `tests/psychology_intelligence.test.ts`, `tests/decision_governance.test.ts`) |
+| **Phase 16** | 12-stage `DecisionPipelineStageTrace` (`DATA_VALIDITY` → `RESEARCH_DECISION`) and canonical `ResearchDecisionContract` | `src/decision_engine.ts`, `GET /decision` | **VERIFIED_IN_RUNTIME_AND_TESTS** (`tests/phase14_19_governance_tradeplan_selection.test.ts`) |
+| **Phase 17** | Trade plan synthesis (`buildValidatedTradePlan`) + independent `validateTradePlanMath` (`MATH_REJECTED` hard gate, tick alignment, outward TP1 R:R tick guard, lot sizing) | `src/trade_plan.ts`, `src/decision_engine.ts` | **VERIFIED_IN_RUNTIME_AND_TESTS** (`tests/phase14_19_governance_tradeplan_selection.test.ts`) |
+| **Phases 18–19** | Asset research paths (`CASH_EQUITY`, `FUTURES`, `OPTIONS`, `MCX`), candidate selection funnel, conflict preservation/exclusion, 6-field duplicate suppression, position & sector caps | `src/candidate_selection.ts`, `GET /candidates/selection` | **VERIFIED_IN_RUNTIME_AND_TESTS** (`tests/phase14_19_governance_tradeplan_selection.test.ts`) |
+| **Phases 20–21** | 8-stage signal lifecycle state machine (`GENERATED` → `CLOSED_*` / `SUPPRESSED_DUPLICATE`), 6-field `dedupe_hash`, Telegram math/lifecycle/staleness gate | `src/candidate_selection.ts`, `src/telegram_validator.ts`, `GET /signals/ledger`, `POST /signals/:id/transition` | **VERIFIED_IN_RUNTIME_AND_TESTS** (`tests/phase20_25_lifecycle_supervisor_6arm.test.ts`, `tests/phase7_8_telegram_paper.test.ts`) |
+| **Phases 22–24** | Chronological paper simulation (signal vs fill separation, slippage/spread/charges), 11-class failure attribution (`contract_failure_category`), 6-arm OOS comparison (`BASELINE`, 4 single-layer arms, `ALL_FOUR_COMBINED`) with Wilson 95% CI, MAE/MFE, Profit Factor | `src/paper_sim.ts`, `src/psychology_governance.ts`, `src/replay_harness.ts` | **VERIFIED_IN_RUNTIME_AND_TESTS** (`tests/phase20_25_lifecycle_supervisor_6arm.test.ts`, `tests/paper_sim_integrity.test.ts`) |
+| **Phase 25** | 17-agent Central AI Supervisor (`SUPERVISOR_17_AGENTS`), Level 1/2/3 governance, `production_mutation_blocked: true`, Level 2 cache/retention/SQLite self-heal, Level 3 sandbox-tested human-approved proposals, persistent SQLite incident/proposal/audit ledgers | `src/supervisor.ts`, `src/db.ts`, `GET /supervisor/status`, `POST /supervisor/diagnose`, `POST /supervisor/self-heal`, `POST /supervisor/proposals/:id/approve`, `POST /supervisor/proposals/:id/reject` | **VERIFIED_IN_RUNTIME_AND_TESTS** (`tests/phase20_25_lifecycle_supervisor_6arm.test.ts`) |
+| **Phases 26–28** | Dashboard UI wiring (AI Supervisor view, Candidate Selection funnel, Signal Lifecycle ledger, Validated Trade Plan math checks, 6-Arm comparison), express security guards, Windows 8GB & SQLite storage watermarks (`ram_budget_target_mb`, `windows_host_ram_budget_mb`, `sqlite_storage`) | `src/dashboard.html`, `src/store.ts` (`getSystemResources`), `server.ts` | **VERIFIED_IN_RUNTIME_AND_TESTS** (live Express HTTP checks + `tests/phase20_25_lifecycle_supervisor_6arm.test.ts`) |
+| **Phase 3/29 Live Broker Stream** | Live Angel One SmartAPI WebSocket / REST session authentication & real-time Mode 3 exchange depth ticks | `src/smartapi.ts` | **BLOCKED_BY_EXTERNAL_CREDENTIALS** (unless `ANGEL_API_KEY`, `ANGEL_CLIENT_CODE`, `ANGEL_PIN`, `ANGEL_TOTP_SECRET` are supplied at runtime) |
+| **Phase 21/29 Live Telegram Delivery** | Outbound Telegram Bot API transmission | `src/store.ts`, `src/telegram_validator.ts` | **BLOCKED_BY_EXTERNAL_CREDENTIALS** (unless `BNF_TELEGRAM_BOT_TOKEN` and `BNF_TELEGRAM_CHAT_ID` are configured; dry-run validation fully verified) |
+
+## 2. Automated Verification Gate Summary
+
+- **TypeScript Build (`tsc`)**: Clean (`0` errors)
+- **TypeScript Lint (`tsc --noEmit`)**: Clean (`0` errors)
+- **Firestore Security Rules ESLint (`npx eslint firestore.rules`)**: Clean (`0` errors)
+- **Test Suite (`npm test`)**: Executes all 32 test files covering Phases 1–28, replay determinism, no-lookahead causality, paper simulation integrity, and security rules.
+- **No-Fake-Compliance Posture**: External credential-gated broker streams and Telegram bot transmissions remain cleanly isolated and honestly reported as `BLOCKED_BY_EXTERNAL_CREDENTIALS` / `NOT_CONFIGURED` rather than mocked as live traffic.

@@ -725,6 +725,7 @@
         <button class="nav-item" data-tab="psychology" type="button"><span class="nav-num">19</span><span>Psychology Intel</span></button>
 
         <div class="nav-group-title">System &amp; Controls</div>
+        <button class="nav-item" data-tab="supervisor" type="button"><span class="nav-num">20</span><span>AI Supervisor</span></button>
         <button class="nav-item" data-tab="health" type="button"><span class="nav-num">14</span><span>System Health</span></button>
         <button class="nav-item" data-tab="settings" type="button"><span class="nav-num">15</span><span>Settings</span></button>
       </nav>
@@ -775,6 +776,7 @@
             <option value="4h">4h</option>
             <option value="1D">1D</option>
             <option value="1W">1W</option>
+            <option value="1M">1M</option>
           </select>
           <button id="btn-open-taxonomy" class="btn btn-sm" type="button" title="View Evidence Taxonomy Definitions">? Taxonomy</button>
           <button id="btn-toggle-customizer" class="btn btn-sm" type="button">Panels</button>
@@ -1642,6 +1644,24 @@
                   </div>
                 </div>
               </div>
+              <div class="grid-2 section-gap" style="margin-top:14px;">
+                <div>
+                  <div class="field-label">12-Stage Decision Pipeline Trace &amp; Trade Plan Math Validation</div>
+                  <div id="scen-trade-plan-box" class="mono" style="font-size:11.5px; color:var(--text-secondary); margin-bottom:8px; padding:8px 10px; border:1px solid var(--border); border-radius:6px;">Awaiting trade plan math verification...</div>
+                  <div class="table-wrap" style="max-height: 280px; overflow-y: auto;">
+                    <table>
+                      <thead><tr><th>#</th><th>Stage</th><th>Status</th><th>Summary</th></tr></thead>
+                      <tbody id="scen-decision-trace-body"></tbody>
+                    </table>
+                  </div>
+                </div>
+                <div>
+                  <div class="field-label">Portfolio Candidate Selection Funnel (Click any candidate for full Decision Trace)</div>
+                  <div id="scen-candidate-funnel" class="metric-strip" style="margin-bottom:8px;"></div>
+                  <div id="scen-candidate-list" class="divider-list" style="max-height: 200px; overflow-y: auto; margin-bottom:8px;"></div>
+                  <div id="scen-candidate-inspector" class="mono" style="font-size:11px; color:var(--text-secondary); padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:rgba(16,23,34,0.65);">Click any candidate above to inspect exact selection/rejection reason, passed &amp; missing parameters, opposing evidence, and Entry/SL/Target derivation.</div>
+                </div>
+              </div>
             </div>
 
             <div id="scen-pane-registry" class="scen-pane" style="display:none;">
@@ -1774,6 +1794,7 @@
                 <button id="btn-run-replay-audit" class="btn btn-primary btn-sm" type="button">Run Replay &amp; E35 Audit</button>
               </div>
             </div>
+            <div id="rep-perf-contract-strip" class="metric-strip" style="margin-bottom:10px;"></div>
             <div id="strat-audit-list" class="divider-list"></div>
           </div>
 
@@ -1954,6 +1975,7 @@
               <h2 class="panel-title">Tick Ingestion Telemetry (11 Counters), Rejection Ledger &amp; Storage Policy</h2>
               <span class="panel-meta mono" id="health-tick-meta">Zero hidden tick drops</span>
             </div>
+            <div id="health-data-contract-strip" class="metric-strip" style="margin-bottom:10px;"></div>
             <div id="health-tick-telemetry-strip" class="metric-strip"></div>
             <div class="grid-2">
               <div>
@@ -2387,6 +2409,125 @@
               </table>
             </div>
           </div>
+
+          <div class="panel section-gap">
+            <div class="panel-head">
+              <h2 class="panel-title">6-Arm Psychology Ablation Replay (Baseline vs 4 Individual + Combined)</h2>
+              <span class="panel-meta mono" id="psy-six-arm-meta">Run OOS Comparison above to populate all 6 arms</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Arm</th>
+                    <th class="num-cell">Signals</th>
+                    <th class="num-cell">Win%</th>
+                    <th class="num-cell">Expectancy</th>
+                    <th class="num-cell">PF</th>
+                    <th class="num-cell">MAE / MFE</th>
+                    <th class="num-cell">Wilson 95% CI</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="psy-six-arm-body"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel section-gap">
+            <div class="panel-head">
+              <h2 class="panel-title">Signal Lifecycle &amp; 6-Field Duplicate Suppression Ledger</h2>
+              <span class="panel-meta mono" id="psy-sig-ledger-meta">Persisted in SQLite signal_ledger</span>
+            </div>
+            <div class="table-wrap" style="max-height: 260px; overflow-y: auto;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Signal ID</th>
+                    <th>Instrument · TF</th>
+                    <th>Scenario / Dir</th>
+                    <th>Stage</th>
+                    <th class="num-cell">Entry / SL / TP1</th>
+                    <th>Math</th>
+                    <th>Dedupe Hash</th>
+                  </tr>
+                </thead>
+                <tbody id="psy-sig-ledger-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================ -->
+        <!-- PAGE 20: CENTRAL AI SUPERVISOR (17 AGENTS) -->
+        <!-- ================================================================ -->
+        <section id="ws-supervisor" class="workspace">
+          <div class="panel">
+            <div class="panel-head">
+              <h2 class="panel-title">Central AI Supervisor (17 Specialized Research &amp; Governance Agents)</h2>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                <span id="sup-mutation-badge" class="ev-tag ev-OBSERVED">production_mutation_blocked = true</span>
+                <span id="sup-llm-badge" class="ev-tag ev-DERIVED">DETERMINISTIC_FALLBACK</span>
+                <button id="btn-sup-diagnose" class="btn btn-primary btn-sm" type="button">Run 17-Agent Diagnose</button>
+                <button id="btn-sup-selfheal" class="btn btn-sm" type="button">Level-2 Self-Heal (Safe Ops)</button>
+              </div>
+            </div>
+            <div id="sup-summary-strip" class="metric-strip"></div>
+          </div>
+
+          <div class="panel section-gap">
+            <div class="panel-head">
+              <h2 class="panel-title">17 Agent Health &amp; Permission Matrix</h2>
+              <span class="panel-meta mono">Level 1 Read-Only · Level 2 Safe Ops Heal · Level 3 Human-Gated Proposals</span>
+            </div>
+            <div class="table-wrap" style="max-height: 360px; overflow-y: auto;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Agent</th>
+                    <th>Permission Level</th>
+                    <th>Status</th>
+                    <th class="num-cell">Checks / Warn</th>
+                    <th>Latest Finding</th>
+                  </tr>
+                </thead>
+                <tbody id="sup-agents-body"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="grid-2 section-gap">
+            <div class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title">Open Incidents</h2>
+                <span class="panel-meta mono" id="sup-inc-meta">--</span>
+              </div>
+              <div id="sup-incidents-list" class="divider-list" style="max-height: 280px; overflow-y: auto;"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title">Level-3 Improvement Proposals (Human Approval Required)</h2>
+                <span class="panel-meta mono" id="sup-prop-meta">--</span>
+              </div>
+              <div id="sup-proposals-list" class="divider-list" style="max-height: 280px; overflow-y: auto;"></div>
+            </div>
+          </div>
+
+          <div class="panel section-gap">
+            <div class="panel-head">
+              <h2 class="panel-title">Supervisor Audit History (SQLite supervisor_audit_history)</h2>
+              <span class="panel-meta mono" id="sup-audit-meta">Append-only audit trail</span>
+            </div>
+            <div class="table-wrap" style="max-height: 220px; overflow-y: auto;">
+              <table>
+                <thead>
+                  <tr><th>Time</th><th>Actor</th><th>Action</th><th>Level</th><th>Result</th><th>Detail</th></tr>
+                </thead>
+                <tbody id="sup-audit-body"></tbody>
+              </table>
+            </div>
+          </div>
         </section>
       </main>
     </div>
@@ -2466,6 +2607,7 @@
         health: "14 · System Health",
         settings: "15 · Settings",
         psychology: "19 · Psychology Intel",
+        supervisor: "20 · AI Supervisor",
       };
 
       const state = {
@@ -2519,6 +2661,9 @@
         psychologyData: null,
         psychologyHistory: null,
         psychologyCompare: null,
+        candidateSelection: null,
+        signalLedger: null,
+        supervisorData: null,
       };
       const dirtyConfigInputs = new Set();
       const CFG_INPUT_IDS = ["cfg-swing", "cfg-eqtol", "cfg-disp", "cfg-fvg", "cfg-ob", "cfg-sweep", "cfg-skew", "cfg-profile"];
@@ -2863,12 +3008,14 @@
             }
             renderCommoditiesWorkspace();
           } else if (tab === "scenarios") {
-            const [scen, lib] = await Promise.all([
+            const [scen, lib, cands] = await Promise.all([
               apiGet(`/scenarios?underlying=${state.underlying}&tf=${effectiveTf}`),
               apiGet("/library/conditions"),
+              apiGet(`/candidates/selection?tf=${effectiveTf}`).catch(() => null),
             ]);
             state.scenarios = scen;
             state.conditions = lib.conditions || [];
+            state.candidateSelection = cands;
             renderScenariosWorkspace();
           } else if (tab === "evidence") {
             const [scen, qual, ledger] = await Promise.all([
@@ -2881,11 +3028,15 @@
             state.alertsLedger = ledger;
             renderEvidenceWorkspace();
           } else if (tab === "replay") {
-            const [replayRes, evalRes] = await Promise.all([
+            const [replayRes, evalRes, sigLedRes, candRes] = await Promise.all([
               apiGet(`/scenarios/replay?underlying=${state.underlying}&tf=${effectiveTf}`),
               apiGet(`/scenarios/paper-eval?underlying=${state.underlying}&tf=${effectiveTf}&compare=1`),
+              apiGet("/signals/ledger?limit=150").catch(() => null),
+              apiGet(`/candidates/selection?tf=${effectiveTf}`).catch(() => null),
             ]);
             state.replayAudit = replayRes;
+            state.signalLedger = sigLedRes;
+            state.candidateSelection = candRes;
             renderReplayWorkspace(replayRes, evalRes);
           } else if (tab === "paper") {
             const runsRes = await apiGet("/strategy/runs?limit=50");
@@ -2897,15 +3048,21 @@
             renderPaperWorkspace();
           } else if (tab === "psychology") {
             const instQ = state.customInstrument ? `&instrument=${encodeURIComponent(state.customInstrument)}` : "";
-            const [psyRes, histRes] = await Promise.all([
+            const [psyRes, histRes, sigLedRes] = await Promise.all([
               apiGet(`/psychology?underlying=${encodeURIComponent(state.underlying)}&tf=${encodeURIComponent(effectiveTf)}${instQ}`),
               apiGet(`/psychology/history?limit=25`),
+              apiGet(`/signals/ledger?limit=40`).catch(() => null),
             ]);
             state.psychologyData = psyRes;
             state.psychologyHistory = histRes;
+            state.signalLedger = sigLedRes;
             renderPsychologyWorkspace();
+          } else if (tab === "supervisor") {
+            const supRes = await apiGet(`/supervisor/status?underlying=${encodeURIComponent(state.underlying)}`);
+            state.supervisorData = supRes;
+            renderSupervisorWorkspace();
           } else if (tab === "health") {
-            const [eng, res, logs, qual, hlth, strm, ledger, adec, tickTelem, tickRej, stPolicy, n500Cov, dbLedgers] = await Promise.all([
+            const [eng, res, logs, qual, hlth, strm, ledger, adec, tickTelem, tickRej, stPolicy, n500Cov, dbLedgers, mktData] = await Promise.all([
               apiGet("/engines"),
               apiGet("/system/resources"),
               apiGet("/system/logs"),
@@ -2919,6 +3076,7 @@
               apiGet("/storage-policy").catch(() => null),
               apiGet("/universe/nifty500/coverage").catch(() => null),
               apiGet("/db/ledgers").catch(() => null),
+              apiGet("/market-data").catch(() => null),
             ]);
             state.engines = eng;
             state.tickTelemetry = tickTelem;
@@ -2926,7 +3084,7 @@
             state.storagePolicy = stPolicy;
             state.nifty500Coverage = n500Cov;
             state.dbLedgers = dbLedgers;
-            renderHealthWorkspace({ eng, res, logs, qual, hlth, strm, ledger, adec, tickTelem, tickRej, stPolicy, n500Cov, dbLedgers });
+            renderHealthWorkspace({ eng, res, logs, qual, hlth, strm, ledger, adec, tickTelem, tickRej, stPolicy, n500Cov, dbLedgers, mktData });
           } else if (tab === "settings") {
             const [cfg, conn, hist, ledger, scen] = await Promise.all([
               apiGet("/config"),
@@ -4473,6 +4631,46 @@
               $("scen-gov-status").textContent = "--";
               $("scen-governance-box").textContent = "Governance telemetry unavailable.";
             }
+
+            // Phase 16-17: 12-stage Decision Trace & Validated Trade Plan Math
+            const tpObj = ad.validated_trade_plan || null;
+            if (tpObj) {
+              const t1 = tpObj.targets?.[0];
+              $("scen-trade-plan-box").innerHTML = `
+                <strong>${esc(tpObj.direction)} ${esc(tpObj.instrument)}</strong> · Entry: <strong>${fmtNum(tpObj.planned_entry)}</strong> (${esc(tpObj.entry_methodology)}) ·
+                SL: <strong>${fmtNum(tpObj.stop_loss)}</strong> (${esc(tpObj.stop_basis)}) · TP1: <strong>${t1 ? fmtNum(t1.target_price) : "--"}</strong> (${tpObj.risk_reward_tp1}R) ·
+                RawRisk=${tpObj.raw_risk} ActualRisk=${tpObj.actual_risk} · Qty=${fmtInt(tpObj.quantity)} (${fmtInt(tpObj.lots)} lots) ·
+                Math Check: <strong class="${tpObj.validation?.passed ? "tag-bull" : "tag-bear"}">${esc(tpObj.status)}</strong>
+              `;
+            } else {
+              $("scen-trade-plan-box").innerHTML = `Decision State: <strong>${esc(ad.research_decision?.decision_state || ad.overall_status)}</strong> · ${esc(ad.research_decision?.explanation || "No directional trade plan built.")}`;
+            }
+            const traceRows = ad.decision_trace || [];
+            if ($("scen-decision-trace-body")) {
+              $("scen-decision-trace-body").innerHTML = traceRows.map((st) => `
+                <tr>
+                  <td class="mono">${st.order}</td>
+                  <td><strong>${esc(st.stage)}</strong></td>
+                  <td class="${biasClass(st.status)}">${esc(st.status)}</td>
+                  <td style="font-size:11px;">${esc(st.summary)}</td>
+                </tr>
+              `).join("") || '<tr><td colspan="4" class="tag-muted">Trace unavailable.</td></tr>';
+            }
+            const cs = state.candidateSelection;
+            if (cs && $("scen-candidate-funnel")) {
+              $("scen-candidate-funnel").innerHTML = `
+                <div class="metric-cell"><span class="metric-label">Scanned / Eligible</span><span class="metric-val mono">${fmtInt(cs.scanned_count)} / ${fmtInt(cs.eligible_count)}</span><span class="metric-sub">Universe: ${fmtInt(cs.universe_size)}</span></div>
+                <div class="metric-cell"><span class="metric-label">Selected / Cap</span><span class="metric-val tag-bull mono">${fmtInt(cs.selected_count)} / ${fmtInt(cs.max_positions_cap)}</span><span class="metric-sub">Sector cap: ${fmtInt(cs.max_sector_exposure_cap)}</span></div>
+                <div class="metric-cell"><span class="metric-label">Invalid / Conflict</span><span class="metric-val tag-warn mono">${fmtInt(cs.invalid_count)} / ${fmtInt(cs.conflicted_count)}</span><span class="metric-sub">Rejected: ${fmtInt(cs.rejected_count)}</span></div>
+                <div class="metric-cell"><span class="metric-label">Dupes Suppressed</span><span class="metric-val mono">${fmtInt(cs.duplicate_count)}</span><span class="metric-sub">6-field dedupe active</span></div>
+              `;
+              $("scen-candidate-list").innerHTML = (cs.all_candidates || []).map((c, idx) => `
+                <div class="cand-select-item" data-cand-idx="${idx}" style="display:flex; justify-content:space-between; gap:10px; font-size:11.5px; cursor:pointer; padding:4px 6px; border-radius:4px;">
+                  <span><strong>${esc(c.instrument)}</strong> (${esc(c.asset_path)} · ${esc(c.scenario_id)} · score=${c.score})</span>
+                  <span class="${biasClass(c.status)} mono">${esc(c.status)} · ${esc(c.reason)}</span>
+                </div>
+              `).join("") || '<div class="tag-muted">No candidates evaluated yet.</div>';
+            }
           } else {
             $("scen-adaptive-header").innerHTML = "";
             $("scen-adaptive-ranked-body").innerHTML = "";
@@ -4663,6 +4861,23 @@
 
       // Page 12: Replay & Backtest
       function renderReplayWorkspace(replayRes, evalRes) {
+        if ($("rep-perf-contract-strip")) {
+          const sigs = state.signalLedger?.signals || [];
+          const dupLedger = sigs.filter((s) => (s.lifecycle_stage || s.state) === "SUPPRESSED_DUPLICATE").length;
+          const dupCand = state.candidateSelection?.duplicate_count ?? 0;
+          const uniqCount = sigs.length - dupLedger;
+          const trades = evalRes?.trades || [];
+          const wins = trades.filter((t) => t.outcome === "WIN").length;
+          const losses = trades.filter((t) => t.outcome === "LOSS").length;
+          const calCnt = (replayRes?.adaptive_replay?.per_scenario_metrics || []).filter((m) => m.calibration_status === "CALIBRATED").length;
+          const testSplit = evalRes?.splits?.test || {};
+          $("rep-perf-contract-strip").innerHTML = `
+            <div class="metric-cell"><span class="metric-label">Signals (Unique / Dup)</span><span class="metric-val mono">${fmtInt(uniqCount)} / ${fmtInt(dupLedger + dupCand)}</span><span class="metric-sub">6-field identity dedupe</span></div>
+            <div class="metric-cell"><span class="metric-label">Win / Loss Sample</span><span class="metric-val mono">${fmtInt(wins)} / ${fmtInt(losses)}</span><span class="metric-sub">Total closed: ${fmtInt(wins + losses)}</span></div>
+            <div class="metric-cell"><span class="metric-label">Calibration Status</span><span class="metric-val ${calCnt > 0 ? "tag-bull" : "tag-warn"}">${calCnt > 0 ? `${calCnt} CALIBRATED` : "UNKNOWN (n<10)"}</span><span class="metric-sub">Explicit sample gate</span></div>
+            <div class="metric-cell"><span class="metric-label">OOS Test Status</span><span class="metric-val mono">${testSplit.trades ? `${testSplit.trades}t · ${testSplit.expectancy_pts} pts` : "NO_SAMPLE"}</span><span class="metric-sub">Chronological holdout</span></div>
+          `;
+        }
         if (replayRes) {
           const au = replayRes.no_lookahead_audit || {};
           const rp = replayRes.replay || {};
@@ -4790,7 +5005,7 @@
       }
 
       // Page 14: System Health
-      function renderHealthWorkspace({ eng, res, logs, qual, hlth, strm, ledger, adec, tickTelem, tickRej, stPolicy, n500Cov, dbLedgers }) {
+      function renderHealthWorkspace({ eng, res, logs, qual, hlth, strm, ledger, adec, tickTelem, tickRej, stPolicy, n500Cov, dbLedgers, mktData }) {
         const wm = res.watermarks || {}, mem = res.memory_mb || {}, cm = res.cpu_metrics || {};
         const intRes = res.sqlite_integrity?.ok === true ? res.sqlite_integrity.result : res.sqlite_integrity?.ok === false ? "FAIL" : "UNKNOWN";
         $("ops-sys-watermarks").textContent = `Node ${res.node_version || "--"} (${res.platform}/${res.arch}) · Integrity: ${intRes}`;
@@ -4808,6 +5023,19 @@
         const tgRecs = (ledger?.records || []).length;
         const wsLife = safeStatus(strm?.ws_lifecycle_state || hlth?.ws_lifecycle_state || conn.ws_lifecycle_state, "DISCONNECTED");
         const wsSnap = strm?.ws_lifecycle_detail || conn.ws_lifecycle_detail || {};
+        const restLife = safeStatus(hlth?.rest_lifecycle_state || conn.state, "IDLE");
+        const quoteAge = mktData?.quote_age_seconds;
+        const depthAge = mktData?.depth_age_seconds;
+        const candleAge = adec?.data_contract?.age_seconds;
+        const gapCount = (qual?.issues || []).filter((i) => String(i.type || i.code || "").includes("GAP")).length;
+        if ($("health-data-contract-strip")) {
+          $("health-data-contract-strip").innerHTML = `
+            <div class="metric-cell"><span class="metric-label">REST / WS / Sub State</span><span class="metric-val mono" style="font-size:13px;">${esc(restLife)} / ${esc(wsLife)}</span><span class="metric-sub">Sub tokens: ${fmtInt(n500Cov?.subscription?.total_subscribed_tokens || 0)}</span></div>
+            <div class="metric-cell"><span class="metric-label">Quote / Depth / Candle Age</span><span class="metric-val mono" style="font-size:13px;">${quoteAge != null ? quoteAge + "s" : "N/A"} / ${depthAge != null ? depthAge + "s" : "N/A"} / ${candleAge != null ? candleAge + "s" : "N/A"}</span><span class="metric-sub">Live vs Archive explicit</span></div>
+            <div class="metric-cell"><span class="metric-label">Gap / Rej / Reconnect</span><span class="metric-val mono" style="font-size:13px;">${fmtInt(gapCount)} / ${fmtInt(tickTelem?.rejected_ticks || 0)} / ${fmtInt(wsSnap.reconnect_attempts ?? 0)}</span><span class="metric-sub">Resub: ${fmtInt(wsSnap.resubscribe_count ?? 0)}</span></div>
+            <div class="metric-cell"><span class="metric-label">DB Health &amp; Write Err</span><span class="metric-val ${res.sqlite_integrity?.ok ? "tag-bull" : "tag-bear"}" style="font-size:13px;">${esc(intRes)} (err:${fmtInt(hlth?.db_write_error_count || 0)})</span><span class="metric-sub">WAL persisted</span></div>
+          `;
+        }
         const intRows = [
           ["Angel One SmartAPI Auth / REST", conn.credentials_configured ? (conn.session_active ? "CONNECTED" : "CREDS_SAVED") : "NOT_CONFIGURED", conn.message || "Read-only historical/quote/greeks auth only (no order APIs)"],
           ["SmartAPI WebSocket Stream", wsLife, `Legacy:${safeStatus(strm?.state || conn.state, "DISCONNECTED")} · Reconn:${fmtInt(wsSnap.reconnect_attempts ?? 0)} · Resub:${fmtInt(wsSnap.resubscribe_count ?? 0)} · REST:${fmtTime(wsSnap.last_rest_snapshot_at)} · Rx ${fmtInt(tickTelem?.received_packets ?? strm?.received ?? 0)} / Acc ${fmtInt(tickTelem?.accepted_ticks ?? 0)}`],
@@ -5179,6 +5407,107 @@
             <td style="font-size:11px;">${esc(o.summary)}</td>
           </tr>
         `).join("") || '<tr><td colspan="6" class="tag-muted">No persisted psychology observations yet.</td></tr>';
+
+        const sixArm = cmp?.comparison?.six_arm_comparison || cmp?.six_arm_comparison || null;
+        if (sixArm && $("psy-six-arm-body")) {
+          $("psy-six-arm-meta").textContent = sixArm.recommendation || `Evaluated ${sixArm.bars_evaluated} bars`;
+          $("psy-six-arm-body").innerHTML = (sixArm.arms || []).map((a) => `
+            <tr>
+              <td><strong>${esc(a.label)}</strong></td>
+              <td class="num-cell mono">${fmtInt(a.signals_count)}</td>
+              <td class="num-cell mono">${a.win_rate_pct != null ? fmtNum(a.win_rate_pct, 1) + "%" : "--"}</td>
+              <td class="num-cell mono">${a.expectancy_pts != null ? fmtNum(a.expectancy_pts, 2) + " pts" : "--"}</td>
+              <td class="num-cell mono">${a.profit_factor != null ? fmtNum(a.profit_factor, 2) : "--"}</td>
+              <td class="num-cell mono">${a.mae_avg_pts != null ? fmtNum(a.mae_avg_pts, 1) : "--"} / ${a.mfe_avg_pts != null ? fmtNum(a.mfe_avg_pts, 1) : "--"}</td>
+              <td class="num-cell mono">${a.wilson_ci_95?.lower != null ? `${fmtNum(a.wilson_ci_95.lower * 100, 1)}%..${fmtNum(a.wilson_ci_95.upper * 100, 1)}%` : "--"}</td>
+              <td class="${biasClass(a.status)} mono">${esc(a.status)}</td>
+            </tr>
+          `).join("");
+        } else if ($("psy-six-arm-body")) {
+          $("psy-six-arm-body").innerHTML = '<tr><td colspan="8" class="tag-muted">Click "Run Baseline vs Psychology OOS" above to inspect all 6 ablation arms.</td></tr>';
+        }
+
+        const sigRows = state.signalLedger?.signals || [];
+        if ($("psy-sig-ledger-body")) {
+          $("psy-sig-ledger-meta").textContent = `${sigRows.length} signal lifecycle record(s)`;
+          $("psy-sig-ledger-body").innerHTML = sigRows.slice(0, 20).map((s) => `
+            <tr>
+              <td class="mono">${esc(s.signal_id)}</td>
+              <td>${esc(s.instrument)} · ${esc(s.timeframe)}</td>
+              <td class="${biasClass(s.direction)}">${esc(s.scenario_id)} (${esc(s.direction)})</td>
+              <td class="mono">${esc(s.lifecycle_stage)}</td>
+              <td class="num-cell mono">${s.entry_price != null ? fmtNum(s.entry_price) : "--"} / ${s.stop_loss != null ? fmtNum(s.stop_loss) : "--"} / ${s.target_price != null ? fmtNum(s.target_price) : "--"}</td>
+              <td class="${s.math_validated ? "tag-bull" : "tag-bear"} mono">${s.math_validated ? "PASS" : "BLOCKED"}</td>
+              <td class="mono" style="font-size:10.5px;">${esc(s.dedupe_hash)}</td>
+            </tr>
+          `).join("") || '<tr><td colspan="7" class="tag-muted">No persisted signals yet.</td></tr>';
+        }
+      }
+
+      // Page 20: Central AI Supervisor
+      function renderSupervisorWorkspace() {
+        const sup = state.supervisorData;
+        if (!sup) return;
+        $("sup-llm-badge").textContent = safeStatus(sup.llm_mode, "DETERMINISTIC_FALLBACK");
+        const unhealthy = (sup.agents || []).filter((a) => a.status !== "HEALTHY").length;
+        $("sup-summary-strip").innerHTML = `
+          <div class="metric-cell"><span class="metric-label">Registered Agents</span><span class="metric-val mono">${fmtInt(sup.agent_count || 17)}</span><span class="metric-sub">${unhealthy} warning/blocked</span></div>
+          <div class="metric-cell"><span class="metric-label">Open Incidents</span><span class="metric-val ${(sup.open_incidents || []).length ? "tag-warn" : "tag-bull"} mono">${fmtInt((sup.open_incidents || []).length)}</span><span class="metric-sub">Production mutation blocked</span></div>
+          <div class="metric-cell"><span class="metric-label">Proposals</span><span class="metric-val mono">${fmtInt((sup.proposals || []).length)}</span><span class="metric-sub">${(sup.proposals || []).filter((p) => p.status === "PENDING_APPROVAL").length} pending approval</span></div>
+          <div class="metric-cell"><span class="metric-label">Audit Entries</span><span class="metric-val mono">${fmtInt((sup.recent_audits || []).length)}</span><span class="metric-sub">SQLite supervisor_audit_history</span></div>
+        `;
+        $("sup-agents-body").innerHTML = (sup.agents || []).map((a) => `
+          <tr>
+            <td class="mono">${esc(a.agent_id)}</td>
+            <td><strong>${esc(a.name)}</strong></td>
+            <td class="mono" style="font-size:10.5px;">${esc(a.permission_level)}</td>
+            <td class="${biasClass(a.status)} mono">${esc(a.status)}</td>
+            <td class="num-cell mono">${fmtInt(a.checks_run)} / ${fmtInt(a.warnings_count)}</td>
+            <td style="font-size:11px;">${esc(a.last_finding)}</td>
+          </tr>
+        `).join("");
+
+        const incs = sup.open_incidents || [];
+        $("sup-inc-meta").textContent = `${incs.length} open`;
+        $("sup-incidents-list").innerHTML = incs.map((i) => `
+          <div style="font-size:11.5px;">
+            <div><strong class="${biasClass(i.severity)}">${esc(i.severity)}</strong> · <strong>${esc(i.agent_name)}</strong>: ${esc(i.title)}</div>
+            <div style="color:var(--text-secondary);">${esc(i.detail)}</div>
+          </div>
+        `).join("") || '<div class="tag-bull" style="font-size:11.5px;">No open supervisor incidents.</div>';
+
+        const props = sup.proposals || [];
+        $("sup-prop-meta").textContent = `${props.length} total`;
+        $("sup-proposals-list").innerHTML = props.map((p) => `
+          <div style="font-size:11.5px; display:flex; flex-direction:column; gap:4px;">
+            <div style="display:flex; justify-content:space-between; gap:8px;">
+              <strong>${esc(p.title)}</strong>
+              <span class="mono ${biasClass(p.status)}">${esc(p.status)} (Sandbox: ${esc(p.sandbox_test_status)})</span>
+            </div>
+            <div style="color:var(--text-secondary);">${esc(p.agent_name)} → ${esc(p.target_component)}: ${esc(p.proposed_diff_summary)}</div>
+            <div class="mono" style="font-size:10.5px; color:var(--text-muted);">${esc(p.sandbox_test_output || "Sandbox test not yet executed.")}</div>
+            ${p.status === "PENDING_APPROVAL" ? `
+              <div style="display:flex; gap:6px; margin-top:2px; flex-wrap:wrap;">
+                <button class="btn btn-sm sup-prop-sandbox" data-prop-id="${esc(p.proposal_id)}" type="button">Run Sandbox Test</button>
+                <button class="btn btn-primary btn-sm sup-prop-approve" data-prop-id="${esc(p.proposal_id)}" type="button">Approve</button>
+                <button class="btn btn-sm sup-prop-reject" data-prop-id="${esc(p.proposal_id)}" type="button">Reject</button>
+              </div>
+            ` : `<div class="mono" style="font-size:10.5px;">Reviewed by ${esc(p.reviewed_by || "--")}: ${esc(p.review_note || "")}</div>`}
+          </div>
+        `).join("") || '<div class="tag-muted" style="font-size:11.5px;">No Level-3 modification proposals queued. Run Diagnose to audit.</div>';
+
+        const auds = sup.recent_audits || [];
+        $("sup-audit-meta").textContent = `${auds.length} audit row(s)`;
+        $("sup-audit-body").innerHTML = auds.slice(0, 20).map((r) => `
+          <tr>
+            <td class="mono">${esc(fmtTime(r.timestamp))}</td>
+            <td class="mono">${esc(r.actor)}</td>
+            <td class="mono">${esc(r.action)}</td>
+            <td class="mono" style="font-size:10.5px;">${esc(r.permission_level)}</td>
+            <td class="${biasClass(r.result)} mono">${esc(r.result)}</td>
+            <td style="font-size:11px;">${esc(r.detail)}</td>
+          </tr>
+        `).join("") || '<tr><td colspan="6" class="tag-muted">No supervisor actions logged yet.</td></tr>';
       }
 
       // Page 15: Settings
@@ -5523,6 +5852,77 @@
             ].map(([k, v]) => `<div style="display:flex; justify-content:space-between; gap:10px; font-size:11.5px;"><span>${esc(k)}</span><strong class="mono" style="text-align:right;">${esc(v)}</strong></div>`).join("");
           })
           .catch((e) => showToast(e.message));
+      });
+
+      $("btn-sup-diagnose")?.addEventListener("click", () => {
+        apiPost("/supervisor/diagnose", { underlying: state.underlying })
+          .then((rep) => {
+            state.supervisorData = rep;
+            renderSupervisorWorkspace();
+            showToast(`17-Agent diagnose complete: ${rep.open_incidents?.length || 0} open incident(s).`);
+          })
+          .catch((e) => showToast(e.message));
+      });
+      $("btn-sup-selfheal")?.addEventListener("click", () => {
+        apiPost("/supervisor/self-heal", { action: "ALL" })
+          .then((res) => {
+            showToast(`Level-2 self-heal executed: ${(res.executed_actions || []).join(", ")}`);
+            loadTabData("supervisor");
+          })
+          .catch((e) => showToast(e.message));
+      });
+      $("scen-candidate-list")?.addEventListener("click", async (e) => {
+        const row = e.target.closest(".cand-select-item");
+        if (!row) return;
+        const idx = Number(row.dataset.candIdx);
+        const cand = (state.candidateSelection?.all_candidates || [])[idx];
+        const inspector = $("scen-candidate-inspector");
+        if (!cand || !inspector) return;
+        inspector.innerHTML = `Inspecting full 12-stage decision trace for <strong>${esc(cand.instrument)}</strong> (${esc(cand.asset_path)} · ${esc(cand.timeframe)})...`;
+        try {
+          const sym = cand.instrument.startsWith("NIFTY") && !cand.instrument.startsWith("BANKNIFTY") ? "NIFTY" : state.underlying;
+          const ad = await apiGet(`/adaptive-decision?underlying=${encodeURIComponent(sym)}&tf=${encodeURIComponent(cand.timeframe || state.timeframe)}`);
+          const adec = ad?.adaptive_decision || {};
+          const modList = adec.evidence_modules || [];
+          const passedMods = modList.filter((m) => m.status === "AVAILABLE" || m.status === "DERIVED").map((m) => `${m.id}:${m.direction}`);
+          const missingMods = modList.filter((m) => m.status === "UNKNOWN" || m.status === "MISSING").map((m) => `${m.id}(${m.missing_data_reason || "UNAVAILABLE"})`);
+          const conflicts = (adec.conflicts || []).map((c) => c.summary);
+          const plan = adec.validated_trade_plan;
+          const planStr = plan
+            ? `Entry=${fmtNum(plan.planned_entry)} (${plan.entry_methodology}) · SL=${fmtNum(plan.stop_loss)} (${plan.stop_basis}) · TP1=${plan.targets?.[0] ? fmtNum(plan.targets[0].target_price) : "--"} (${plan.risk_reward_tp1}R)`
+            : `No directional trade plan (${cand.decision_state})`;
+          inspector.innerHTML = [
+            `<div><strong>${esc(cand.instrument)}</strong> [${esc(cand.asset_path)}] · Verdict: <strong class="${biasClass(cand.status)}">${esc(cand.status)}</strong> (${esc(cand.reason)})</div>`,
+            `<div>Passed Checks: ${esc(passedMods.join(", ") || "None")}</div>`,
+            `<div>Missing Inputs: ${esc(missingMods.join(", ") || "None")}</div>`,
+            `<div>Opposing Evidence / Conflicts: ${esc(conflicts.join(" | ") || "None")}</div>`,
+            `<div>Entry / SL / Target Derivation: ${esc(planStr)}</div>`,
+          ].join("");
+        } catch (err) {
+          inspector.textContent = `${cand.instrument} (${cand.status}): ${cand.reason} · Details unavailable (${err.message})`;
+        }
+      });
+
+      $("sup-proposals-list")?.addEventListener("click", (e) => {
+        const sandboxBtn = e.target.closest(".sup-prop-sandbox");
+        const approveBtn = e.target.closest(".sup-prop-approve");
+        const rejectBtn = e.target.closest(".sup-prop-reject");
+        if (sandboxBtn) {
+          apiPost(`/supervisor/proposals/${encodeURIComponent(sandboxBtn.dataset.propId)}/sandbox-test`, { underlying: state.underlying })
+            .then((rep) => {
+              showToast(`Sandbox test finished: ${rep.sandbox_test_status}`);
+              loadTabData("supervisor");
+            })
+            .catch((err) => showToast(err.message));
+        } else if (approveBtn) {
+          apiPost(`/supervisor/proposals/${encodeURIComponent(approveBtn.dataset.propId)}/approve`, { reviewer: "DASHBOARD_OPERATOR" })
+            .then(() => { showToast("Proposal approved."); loadTabData("supervisor"); })
+            .catch((err) => showToast(err.message));
+        } else if (rejectBtn) {
+          apiPost(`/supervisor/proposals/${encodeURIComponent(rejectBtn.dataset.propId)}/reject`, { reviewer: "DASHBOARD_OPERATOR" })
+            .then(() => { showToast("Proposal rejected."); loadTabData("supervisor"); })
+            .catch((err) => showToast(err.message));
+        }
       });
 
       window.addEventListener("resize", () => {

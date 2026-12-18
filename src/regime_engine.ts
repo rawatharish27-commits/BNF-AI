@@ -75,7 +75,9 @@ function computeRealizedVolPct(bars: RawRow[], tf: TimeframeKey, window = 24): n
   const mean = logRets.reduce((a, b) => a + b, 0) / logRets.length;
   const variance = logRets.reduce((a, r) => a + (r - mean) ** 2, 0) / logRets.length;
   const periodsPerYear =
-    tf === "1W"
+    tf === "1M"
+      ? 12
+      : tf === "1W"
       ? 52
       : tf === "1D"
       ? 252

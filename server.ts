@@ -51,6 +51,7 @@ import type {
   Nifty500MemberRecord,
   ProvisionalReviewStatus,
   ResearchExecutionVariant,
+  SignalLifecycleStage,
   TimeframeKey,
   UnderlyingSymbol,
 } from "./src/types.js";
@@ -121,8 +122,10 @@ function requireDashboardRequest(req: Request, res: Response): boolean {
   }
   const fetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
   if (fetchSite === "cross-site" && !isLoopbackIp(req.ip || "")) {
-    res.status(403).json({ detail: "Forbidden cross-site mutation request." });
-    return false;
+    if (origin === undefined || !isAllowedOrigin(String(origin), req.headers.host)) {
+      res.status(403).json({ detail: "Forbidden cross-site mutation request." });
+      return false;
+    }
   }
 
   const configuredToken = String(process.env.BNF_API_TOKEN || "").trim();
@@ -169,7 +172,7 @@ function parseUnderlying(value: unknown): UnderlyingSymbol {
 }
 
 function parseTimeframe(value: unknown): TimeframeKey {
-  const valid: TimeframeKey[] = ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1D", "1W"];
+  const valid: TimeframeKey[] = ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1D", "1W", "1M"];
   const raw = String(value || "5m") as TimeframeKey;
   return valid.includes(raw) ? raw : "5m";
 }
@@ -218,7 +221,7 @@ app.get("/health", (_req, res) => {
     database_counts: dbHealth.counts || null,
     schema_migrations_count: db.listSchemaMigrations().length,
     indices: ["BANKNIFTY", "NIFTY"],
-    timeframes: ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1D", "1W"],
+    timeframes: ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1D", "1W", "1M"],
     signal_analytics: store.getSignalAnalytics().analytics,
     market_stream: store.streamStatus.state === "NOT_CONFIGURED" ? null : store.streamStatus,
     ws_lifecycle_state: wsLifecycleMachine.getState(),
@@ -1305,6 +1308,152 @@ app.post("/system/restore", (req, res) => {
   }
 });
 
+// Phase 5 — SQLite Storage, Retention & Recovery Endpoints
+app.get("/storage/stats", (_req, res) => {
+  res.json(db.getStorageStats());
+});
+
+app.post("/storage/retention", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  try {
+    const rawDays = Number(req.body?.raw_events_max_age_days ?? 14);
+    const auditLimit = Number(req.body?.audit_logs_max_rows ?? 5000);
+    const result = db.applyRetentionPolicy({
+      rawEventsMaxAgeDays: Number.isFinite(rawDays) && rawDays >= 1 ? rawDays : 14,
+      auditLogsMaxRows: Number.isFinite(auditLimit) && auditLimit >= 100 ? auditLimit : 5000,
+    });
+    return res.json({ status: "RETENTION_APPLIED", ...result });
+  } catch (err) {
+    return res.status(500).json({ detail: err instanceof Error ? err.message : "Retention failed." });
+  }
+});
+
+app.post("/storage/recover", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  try {
+    const result = db.recoverFromCorruption();
+    store.invalidateEngineCaches(true);
+    return res.json(result);
+  } catch (err) {
+    return res.status(500).json({ detail: err instanceof Error ? err.message : "Recovery failed." });
+  }
+});
+
+// Phase 19 — Portfolio Candidate Selection Endpoint
+app.get("/candidates/selection", (req, res) => {
+  const tf = parseTimeframe(req.query.tf);
+  const maxPositions = Math.max(1, Math.min(20, Number(req.query.max_positions ?? 3) || 3));
+  const maxSector = Math.max(1, Math.min(10, Number(req.query.max_sector ?? 2) || 2));
+  res.json(store.getCandidateSelectionReport(tf, maxPositions, maxSector));
+});
+
+// Phase 20 — Signal & Decision Ledger Inspection & Lifecycle Transition
+app.get("/signals/ledger", (req, res) => {
+  const limit = Math.max(1, Math.min(500, Number(req.query.limit ?? 100) || 100));
+  res.json({
+    signals: db.loadSignalLedger(limit),
+    decisions: db.loadDecisionLedger(Math.min(100, limit)),
+    evidence: db.loadEvidenceLedger(Math.min(150, limit)),
+    paper_ledger: db.loadPaperLedger(Math.min(100, limit)),
+  });
+});
+
+app.post("/signals/ledger/:id/transition", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  const stage = String(req.body?.stage || "").toUpperCase() as SignalLifecycleStage;
+  if (!stage) {
+    return res.status(400).json({ detail: "Target lifecycle stage is required." });
+  }
+  const out = store.transitionSignalLifecycle(req.params.id, stage);
+  if (!out.ok) {
+    return res.status(400).json(out);
+  }
+  return res.json(out);
+});
+
+// Phase 25 — Central AI Supervisor (17 Agents, Self-Heal & Human-Gated Proposals)
+app.get("/supervisor/status", (req, res) => {
+  const sym = parseUnderlying(req.query.underlying);
+  res.json(store.getSupervisorStatus(sym));
+});
+
+app.post("/supervisor/diagnose", async (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  try {
+    const sym = parseUnderlying(req.body?.underlying ?? req.query.underlying);
+    const report = await store.diagnoseSupervisor(sym);
+    return res.json(report);
+  } catch (err) {
+    return res.status(500).json({ detail: err instanceof Error ? err.message : "Supervisor diagnose failed." });
+  }
+});
+
+app.post("/supervisor/self-heal", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  const action = String(req.body?.action || "ALL").toUpperCase();
+  const validAction =
+    action === "REBUILD_DERIVED_CACHE" ||
+    action === "RUN_RETENTION_POLICY" ||
+    action === "VERIFY_BACKUP_INTEGRITY" ||
+    action === "SAFE_RETRY_ALERTS" ||
+    action === "SAFE_RECONNECT_STREAM"
+      ? action
+      : "ALL";
+  const result = store.selfHealSupervisor(validAction, () => {
+    if (!store.credentialsConfigured()) {
+      return { triggered: false, status: "SKIPPED_NOT_CONFIGURED" };
+    }
+    if (store.userStopped) {
+      return { triggered: false, status: "SKIPPED_USER_STOPPED" };
+    }
+    if (store.streamRunning || store.connectionWorkerInFlight) {
+      return { triggered: false, status: "ALREADY_ACTIVE_OR_CONNECTING" };
+    }
+    try {
+      startConnectionWorker(store.credentials, null, 10, false);
+      return { triggered: true, status: "RECONNECT_TRIGGERED" };
+    } catch (err) {
+      return {
+        triggered: false,
+        status: err instanceof Error ? err.message : "RECONNECT_SKIPPED",
+      };
+    }
+  });
+  return res.json(result);
+});
+
+app.post("/supervisor/proposals/:id/sandbox-test", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  const sym = parseUnderlying(req.body?.underlying ?? req.query.underlying);
+  const updated = store.verifySupervisorProposalSandbox(req.params.id, sym);
+  if (!updated) {
+    return res.status(404).json({ detail: "Supervisor proposal not found." });
+  }
+  return res.json(updated);
+});
+
+app.post("/supervisor/proposals/:id/approve", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  const reviewer = typeof req.body?.reviewer === "string" && req.body.reviewer.trim() ? req.body.reviewer.trim() : "HUMAN_OPERATOR";
+  const note = typeof req.body?.note === "string" ? req.body.note.trim() : undefined;
+  const updated = store.approveSupervisorProposal(req.params.id, reviewer, note);
+  if (!updated) {
+    return res.status(404).json({ detail: "Supervisor proposal not found." });
+  }
+  return res.json(updated);
+});
+
+app.post("/supervisor/proposals/:id/reject", (req, res) => {
+  if (!requireDashboardRequest(req, res)) return;
+  const reviewer = typeof req.body?.reviewer === "string" && req.body.reviewer.trim() ? req.body.reviewer.trim() : "HUMAN_OPERATOR";
+  const note = typeof req.body?.note === "string" ? req.body.note.trim() : undefined;
+  const updated = store.rejectSupervisorProposal(req.params.id, reviewer, note);
+  if (!updated) {
+    return res.status(404).json({ detail: "Supervisor proposal not found." });
+  }
+  return res.json(updated);
+});
+
 app.get("/verify", (_req, res) => {
   res.json({
     ok: true,
@@ -1635,7 +1784,7 @@ function resolveBindHost(): string {
   return "0.0.0.0";
 }
 
-const PORT = Number(process.env.PORT || 3000);
+const PORT = Number(process.env.PORT === "8080" ? 3000 : (process.env.BNF_PORT || process.env.PORT || 3000));
 const HOST = resolveBindHost();
 const server = app.listen(PORT, HOST, () => {
   const nowIso = new Date().toISOString();

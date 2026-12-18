@@ -67,6 +67,13 @@ export interface TelegramValidationInput {
     spread_quality?: string | null;
     eligibility?: string | null;
   } | null;
+  math_validation_passed?: boolean | null;
+  require_math_validation?: boolean;
+  lifecycle_stage?: string | null;
+  entry_price?: number | null;
+  stop_loss?: number | null;
+  target_price?: number | null;
+  dedupe_hash?: string | null;
 }
 
 export interface TelegramValidationResult {
@@ -276,6 +283,37 @@ export function validateTelegramAlertPayload(
     !/(HISTORICAL|STALE|LIVE_FUTURES_CONFIRMED|RESEARCH TRACKER)/i.test(textUpper)
   ) {
     blocked.push("STALE_OR_HISTORICAL_PRESENTED_AS_LIVE: Alert labels stale/historical data as LIVE");
+  }
+
+  // 7. Phase 21 Math & Signal Lifecycle Gate before Telegram publication
+  if (category !== "SYSTEM_HEALTH") {
+    if (input.math_validation_passed === false || (input.require_math_validation && input.math_validation_passed !== true)) {
+      blocked.push(
+        `MATH_VALIDATION_FAILED: Signal failed Trade Plan math validation (math_validation_passed=${String(input.math_validation_passed)})`
+      );
+    }
+    if (input.lifecycle_stage) {
+      const st = String(input.lifecycle_stage).toUpperCase();
+      if (["SUPPRESSED_DUPLICATE", "INVALIDATED", "EXPIRED", "CLOSED_WIN", "CLOSED_LOSS", "MATH_REJECTED"].includes(st)) {
+        blocked.push(`INVALID_LIFECYCLE_STAGE_FOR_ALERT: lifecycle_stage=${st}`);
+      }
+    }
+    if (input.entry_price != null && input.stop_loss != null) {
+      if (isBullish && input.stop_loss >= input.entry_price) {
+        blocked.push("INVALID_LONG_STOP_ABOVE_ENTRY: Bullish alert has stop_loss >= entry_price");
+      }
+      if (isBearish && input.stop_loss <= input.entry_price) {
+        blocked.push("INVALID_SHORT_STOP_BELOW_ENTRY: Bearish alert has stop_loss <= entry_price");
+      }
+      if (input.target_price != null) {
+        if (isBullish && input.target_price <= input.entry_price) {
+          blocked.push("INVALID_LONG_TARGET_BELOW_ENTRY: Bullish alert has target_price <= entry_price");
+        }
+        if (isBearish && input.target_price >= input.entry_price) {
+          blocked.push("INVALID_SHORT_TARGET_ABOVE_ENTRY: Bearish alert has target_price >= entry_price");
+        }
+      }
+    }
   }
 
   const valid = blocked.length === 0;

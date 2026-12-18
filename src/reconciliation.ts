@@ -292,7 +292,7 @@ export function buildDailyVsIntradayContext(params: {
   selectedAssetBars?: RawRow[];
   selectedAsset?: string;
   intradayTimeframe?: TimeframeKey;
-  htfMap?: Record<"15m" | "30m" | "1h" | "4h" | "1D" | "1W", RawRow[]>;
+  htfMap?: Record<"15m" | "30m" | "1h" | "4h" | "1D" | "1W", RawRow[]> & Partial<Record<"1M", RawRow[]>>;
   marketState?: string;
   maxSkewSeconds?: number;
   nowMs?: number;
@@ -477,8 +477,9 @@ export function buildDailyVsIntradayContext(params: {
   }
 
   const htfContext = {} as DailyVsIntradayContext["htf_context"];
-  for (const tfKey of ["15m", "30m", "1h", "4h", "1D", "1W"] as const) {
+  for (const tfKey of ["15m", "30m", "1h", "4h", "1D", "1W", "1M"] as const) {
     const arr = (params.htfMap && params.htfMap[tfKey]) || (tfKey === "1D" ? sorted1d : []);
+    if (tfKey === "1M" && !arr.length) continue;
     htfContext[tfKey] = {
       trend: deriveBarStructureDirection(arr),
       bars_count: arr.length,

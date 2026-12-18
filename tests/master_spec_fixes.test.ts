@@ -28,7 +28,8 @@ test("Task 1.2: store.getInstrumentFreshness enforces strict per-instrument isol
   const prevLiveSeries = [...store.liveSeries];
   const prevRawEvents = [...store.rawEvents];
   const prevHistoryPayload = store.historyPayload;
-  const now = Date.now();
+  // Friday 10:30 AM IST (active open market session)
+  const now = new Date("2026-12-18T05:00:00.000Z").getTime();
   const freshIso = new Date(now - 2_000).toISOString();
   try {
     store.liveSeries = [];

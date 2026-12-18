@@ -95,10 +95,19 @@ import {
   buildMcxMarketReport,
   loadConfiguredMcxContracts,
 } from "./mcx_commodities.js";
+import {
+  buildSignalDuplicateIdentity,
+  isValidSignalLifecycleTransition,
+  runCandidateSelectionLayer,
+  validateAssetResearchPath,
+  type CandidateEvaluationEntry,
+} from "./candidate_selection.js";
+import { centralSupervisor } from "./supervisor.js";
 import type {
   AdaptiveDecisionReport,
   BarRevisionEvent,
   CalibrationCohort,
+  CandidateSelectionReport,
   CommoditySessionMetadataRecord,
   CompiledDecision,
   ConstituentBreadthSummary,
@@ -162,7 +171,10 @@ import type {
   SharedRiskSizingStatus,
   SignalAnalytics,
   SignalEligibilityStatus,
+  SignalLifecycleStage,
   SubscriptionConfirmationRecord,
+  SupervisorProposalRecord,
+  SupervisorStatusReport,
   SignalRecord,
   SignalStopTransition,
   StoragePolicyConfig,
@@ -1390,16 +1402,66 @@ function round2(val: number): number {
   return Math.round(val * 100) / 100;
 }
 
-// Resample ticks or sub-bars into N-minute / Daily / Weekly OHLC bars without altering input rows
+// Determine bar completion status strictly by wall-clock bucket close (never treat forming bars as confirmed)
+export function getBarCompletionStatus(
+  barTimestamp: string,
+  tf: TimeframeKey,
+  nowMs = Date.now()
+): "CONFIRMED" | "PARTIAL" {
+  const t = Date.parse(barTimestamp);
+  if (!Number.isFinite(t)) return "PARTIAL";
+  const istOffset = 19_800_000;
+  if (tf === "1M") {
+    const d = new Date(t + istOffset);
+    const nextMonthIst = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1, 0, 0, 0, 0);
+    return nowMs >= nextMonthIst - istOffset ? "CONFIRMED" : "PARTIAL";
+  }
+  if (tf === "1W") {
+    return nowMs >= t + 7 * 86_400_000 ? "CONFIRMED" : "PARTIAL";
+  }
+  if (tf === "1D") {
+    const dBar = new Date(t + istOffset);
+    const dNow = new Date(nowMs + istOffset);
+    const barDay = `${dBar.getUTCFullYear()}-${dBar.getUTCMonth()}-${dBar.getUTCDate()}`;
+    const nowDay = `${dNow.getUTCFullYear()}-${dNow.getUTCMonth()}-${dNow.getUTCDate()}`;
+    if (barDay !== nowDay) return t < nowMs ? "CONFIRMED" : "PARTIAL";
+    const istMin = dNow.getUTCHours() * 60 + dNow.getUTCMinutes();
+    return istMin >= 15 * 60 + 30 ? "CONFIRMED" : "PARTIAL";
+  }
+  const stepMin =
+    tf === "4h" ? 240 : tf === "1h" ? 60 : tf === "30m" ? 30 : tf === "15m" ? 15 : tf === "5m" ? 5 : tf === "3m" ? 3 : 1;
+  return nowMs >= t + stepMin * 60_000 ? "CONFIRMED" : "PARTIAL";
+}
+
+// Resample ticks or sub-bars into N-minute / Daily / Weekly / Monthly OHLC bars cleanly with tick dedup
 export function resampleBars(rows: RawRow[], minutes: number): RawRow[] {
   if (!rows.length) return [];
   const msStep = minutes * 60 * 1000;
+  const deduped = new Map<string, RawRow>();
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const t = Date.parse(r.timestamp);
+    if (!Number.isFinite(t)) continue;
+    const seq = (r as any).sequence ?? "";
+    const k = `${r.instrument || ""}|${r.asset_class || ""}|${t}|${r.close}|${r.volume ?? "null"}|${seq}`;
+    if (!deduped.has(k)) {
+      deduped.set(k, r);
+    }
+  }
+  const ordered = Array.from(deduped.values()).sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
   const buckets = new Map<number, RawRow>();
-  for (const r of rows) {
+  for (const r of ordered) {
     const t = Date.parse(r.timestamp);
     if (!Number.isFinite(t)) continue;
     let b: number;
-    if (minutes >= 10080) {
+    if (minutes >= 43200) {
+      // Monthly bucket aligned to 1st of month 00:00 IST
+      const istMs = t + 19_800_000;
+      const d = new Date(istMs);
+      d.setUTCDate(1);
+      d.setUTCHours(0, 0, 0, 0);
+      b = d.getTime() - 19_800_000;
+    } else if (minutes >= 10080) {
       // Weekly bucket aligned to Monday 00:00 IST
       const istMs = t + 19_800_000;
       const d = new Date(istMs);
@@ -1461,6 +1523,71 @@ export function resampleBars(rows: RawRow[], minutes: number): RawRow[] {
   return Array.from(buckets.entries())
     .sort((a, b) => a[0] - b[0])
     .map(([, v]) => v);
+}
+
+export function buildDeterministicCandles(
+  rows: RawRow[],
+  tf: TimeframeKey,
+  nowMs = Date.now()
+): { candles: RawRow[]; revisions: BarRevisionEvent[]; duplicates_dropped: number } {
+  const tfMin: Record<TimeframeKey, number> = {
+    "1m": 1,
+    "3m": 3,
+    "5m": 5,
+    "15m": 15,
+    "30m": 30,
+    "1h": 60,
+    "4h": 240,
+    "1D": 1440,
+    "1W": 10080,
+    "1M": 43200,
+  };
+  const seen = new Set<string>();
+  let duplicatesDropped = 0;
+  let lastSeenTs = -Infinity;
+  const revisions: BarRevisionEvent[] = [];
+  const priorBarClose = new Map<string, number>();
+
+  for (const r of rows) {
+    const t = Date.parse(r.timestamp);
+    if (!Number.isFinite(t)) continue;
+    const seq = (r as any).sequence ?? "";
+    const dk = `${r.instrument || ""}|${r.asset_class || ""}|${t}|${r.close}|${r.volume ?? "null"}|${seq}`;
+    if (seen.has(dk)) {
+      duplicatesDropped++;
+      continue;
+    }
+    seen.add(dk);
+    if (t < lastSeenTs) {
+      const barBucket = resampleBars([r], tfMin[tf])[0];
+      if (barBucket) {
+        const prev = priorBarClose.get(barBucket.timestamp) ?? r.close;
+        revisions.push(
+          emitBarRevisionEvent({
+            instrument: r.instrument,
+            assetClass: r.asset_class,
+            timeframe: tf,
+            barTime: barBucket.timestamp,
+            prevClose: prev,
+            nextClose: r.close,
+            receivedAt: r.receive_time || new Date(nowMs).toISOString(),
+          })
+        );
+      }
+    } else {
+      lastSeenTs = t;
+    }
+    const bucket = resampleBars([r], tfMin[tf])[0];
+    if (bucket) priorBarClose.set(bucket.timestamp, r.close);
+  }
+
+  const revisedSet = new Set(revisions.map((rev) => rev.bar_time));
+  const candles = resampleBars(rows, tfMin[tf]).map((c) => ({
+    ...c,
+    bar_status: getBarCompletionStatus(c.timestamp, tf, nowMs),
+    revised_from_late_tick: revisedSet.has(c.timestamp) ? true : undefined,
+  }));
+  return { candles, revisions, duplicates_dropped: duplicatesDropped };
 }
 
 class MemoryStore {
@@ -4295,14 +4422,15 @@ class MemoryStore {
       "4h": 240,
       "1D": 1440,
       "1W": 10080,
+      "1M": 43200,
     };
     const targetInst = this.resolveTargetInstrument(underlying, assetClass, customInstrument);
 
     let histBars: RawRow[] = this.mtfHistory[targetInst]?.[tf] || [];
     if (!histBars.length) {
-      if (tf === "1D" || tf === "1W") {
+      if (tf === "1D" || tf === "1W" || tf === "1M") {
         const d1 = db.loadHistoryCandles(targetInst, "ONE_DAY")?.candles || [];
-        if (d1.length) histBars = tf === "1W" ? resampleBars(d1, 7 * 24 * 60) : d1;
+        if (d1.length) histBars = tf === "1M" ? resampleBars(d1, 43200) : tf === "1W" ? resampleBars(d1, 7 * 24 * 60) : d1;
       }
       if (!histBars.length) {
         const matchingFuturesHistory =
@@ -4438,34 +4566,46 @@ class MemoryStore {
       { tf: "4h", role: "HTF_CONFIRMATION", maxFreshSec: 28800 },
       { tf: "1D", role: "HTF_CONFIRMATION", maxFreshSec: 172800 },
       { tf: "1W", role: "HTF_CONFIRMATION", maxFreshSec: 691200 },
+      { tf: "1M", role: "HTF_CONFIRMATION", maxFreshSec: 2678400 },
     ];
+    const nowMs = Date.now();
     const streamConnected = this.streamStatus.state === "CONNECTED";
     const rows: MultiTimeframeRow[] = tfs.map(({ tf, role, maxFreshSec }) => {
-      const bars = this.getBarsForTimeframe(underlying, assetClass, tf);
-      const lastBarTime = bars.length ? bars[bars.length - 1].timestamp : null;
+      const rawBars = this.getBarsForTimeframe(underlying, assetClass, tf);
+      const lastBarTime = rawBars.length ? rawBars[rawBars.length - 1].timestamp : null;
+      const barStatus: "CONFIRMED" | "PARTIAL" = lastBarTime
+        ? getBarCompletionStatus(lastBarTime, tf, nowMs)
+        : "PARTIAL";
+      const confirmedHtfBars =
+        role === "HTF_CONFIRMATION"
+          ? rawBars.filter((b) => getBarCompletionStatus(b.timestamp, tf, nowMs) === "CONFIRMED")
+          : rawBars;
+      const bars = role === "HTF_CONFIRMATION" && confirmedHtfBars.length >= 4 ? confirmedHtfBars : rawBars;
+
       const barAgeSec =
         lastBarTime && Number.isFinite(Date.parse(lastBarTime))
-          ? Math.max(0, Math.floor((Date.now() - Date.parse(lastBarTime)) / 1000))
+          ? Math.max(0, Math.floor((nowMs - Date.parse(lastBarTime)) / 1000))
           : null;
       const computeFreshness = (): MultiTimeframeRow["freshness"] => {
-        if (!bars.length || barAgeSec == null) return "UNAVAILABLE";
+        if (!rawBars.length || barAgeSec == null) return "UNAVAILABLE";
         if (barAgeSec <= maxFreshSec) return "LIVE_FRESH";
         return streamConnected ? "LIVE_STALE" : "HISTORICAL_RESEARCH";
       };
 
-      if (bars.length < 4) {
+      if (bars.length < 4 || (role === "HTF_CONFIRMATION" && confirmedHtfBars.length < 4 && barStatus === "PARTIAL" && rawBars.length <= 4)) {
         return {
           timeframe: tf,
           role,
           trend: "UNAVAILABLE",
-          structure: "Awaiting candles",
-          last_break: "Awaiting candles",
-          last_close: bars.length ? bars[bars.length - 1].close : null,
+          structure: barStatus === "PARTIAL" && rawBars.length ? "Forming partial candle excluded" : "Awaiting candles",
+          last_break: barStatus === "PARTIAL" && rawBars.length ? "Forming partial candle excluded" : "Awaiting candles",
+          last_close: rawBars.length ? rawBars[rawBars.length - 1].close : null,
           change_pct: null,
-          bars_count: bars.length,
+          bars_count: rawBars.length,
           last_bar_time: lastBarTime,
           bar_age_seconds: barAgeSec,
-          freshness: bars.length ? computeFreshness() : "UNAVAILABLE",
+          bar_status: barStatus,
+          freshness: rawBars.length ? computeFreshness() : "UNAVAILABLE",
           htf_conflict_with_ltf: false,
           support_zone: null,
           resistance_zone: null,
@@ -4515,9 +4655,10 @@ class MemoryStore {
         last_break: structure,
         last_close: round2(last.close),
         change_pct: chgPct,
-        bars_count: bars.length,
-        last_bar_time: last.timestamp,
+        bars_count: rawBars.length,
+        last_bar_time: lastBarTime,
         bar_age_seconds: barAgeSec,
+        bar_status: barStatus,
         freshness: computeFreshness(),
         htf_conflict_with_ltf: false,
         support_zone: `${round2(minL)}`,
@@ -5863,7 +6004,7 @@ class MemoryStore {
       const meanR = logRets.reduce((a, b) => a + b, 0) / logRets.length;
       const variance = logRets.reduce((a, r) => a + (r - meanR) ** 2, 0) / logRets.length;
       const periodsPerYear =
-        tf === "1W" ? 52 : tf === "1D" ? 252 : tf === "4h" ? 252 * 2 : tf === "1h" ? 252 * 6.25 : tf === "30m" ? 252 * 12.5 : tf === "15m" ? 252 * 25 : tf === "3m" ? 252 * 125 : tf === "1m" ? 252 * 375 : 252 * 75;
+        tf === "1M" ? 12 : tf === "1W" ? 52 : tf === "1D" ? 252 : tf === "4h" ? 252 * 2 : tf === "1h" ? 252 * 6.25 : tf === "30m" ? 252 * 12.5 : tf === "15m" ? 252 * 25 : tf === "3m" ? 252 * 125 : tf === "1m" ? 252 * 375 : 252 * 75;
       realizedVolPct = round2(Math.sqrt(variance * periodsPerYear) * 100);
     }
     const atmRow = optionChain.find((r) => r.strike === atmStrike);
@@ -7530,8 +7671,8 @@ class MemoryStore {
       : "FUTURES_UNAVAILABLE_USE_SPOT";
     const mtfRows = this.evaluateMtfMatrix(underlying, assetClass);
 
-    // Higher-Timeframe Trend Confirmation (30m, 1h, 1D, 1W)
-    const htfRows = mtfRows.filter((r) => r.role === "HTF_CONFIRMATION" && r.trend !== "UNAVAILABLE");
+    // Higher-Timeframe Trend Confirmation (30m, 1h, 1D, 1W — excluding 1M macro row from intraday HTF vote)
+    const htfRows = mtfRows.filter((r) => r.role === "HTF_CONFIRMATION" && r.timeframe !== "1M" && r.trend !== "UNAVAILABLE");
     const htfBull = htfRows.filter((r) => r.trend === "BULLISH").length;
     const htfBear = htfRows.filter((r) => r.trend === "BEARISH").length;
     const htfTrend: CompiledDecision["htf_trend"] = !htfRows.length
@@ -8101,7 +8242,13 @@ class MemoryStore {
       rrCandidate: rewardRatio,
       marketRegimeOverride: analytics5m.market_regime,
       depthSnapshots: this.depthEvents.slice(-20),
+      lotSize: this.instrumentMap[activeInstrument]?.lot_size ?? (underlying === "BANKNIFTY" ? 15 : 75),
+      capital: this.riskSettings.capital ?? 500000,
+      riskPercent: this.riskSettings.risk_percent ?? 0.5,
+      estimatedCostPerLot: this.riskSettings.estimated_cost_per_lot ?? 40,
+      isContractExpired: assetClass === "FUTURES" ? nearFutResolved.expired : false,
     });
+    this.persistDecisionArtifacts(underlying, adaptiveDecision);
 
     const legacyDirection = direction;
     const legacyVerdictBeforeReconcile = verdict;
@@ -8476,7 +8623,7 @@ class MemoryStore {
     const hasGreeks =
       Array.isArray(this.greeksSnapshot?.contracts) &&
       (this.greeksSnapshot.contracts as unknown[]).length > 0;
-    return runAdaptiveDecisionEngine({
+    const adaptiveOut = runAdaptiveDecisionEngine({
       underlying,
       instrument: an.instrument,
       assetClass: an.primary_asset,
@@ -8520,7 +8667,13 @@ class MemoryStore {
       slippagePoints: this.riskSettings.slippage_per_unit ?? 2,
       marketRegimeOverride: an.market_regime,
       depthSnapshots: this.depthEvents.slice(-20),
+      lotSize: this.instrumentMap[an.instrument]?.lot_size ?? (underlying === "BANKNIFTY" ? 15 : 75),
+      capital: this.riskSettings.capital ?? 500000,
+      riskPercent: this.riskSettings.risk_percent ?? 0.5,
+      estimatedCostPerLot: this.riskSettings.estimated_cost_per_lot ?? 40,
     });
+    this.persistDecisionArtifacts(underlying, adaptiveOut);
+    return adaptiveOut;
   }
 
   getWalkForwardCalibration(
@@ -9323,6 +9476,7 @@ class MemoryStore {
       "4h": 14400,
       "1D": 86400,
       "1W": 604800,
+      "1M": 2592000,
     };
     const expectedSec = tfSecMap[tf] || 300;
     const barCompleteness = [
@@ -9547,7 +9701,7 @@ class MemoryStore {
     const bars = useFut ? futBars : spotBars;
     const expStr = nearFut.expiry;
     const dte = nearFut.dte;
-    return runChronologicalPaperSimulation(bars, {
+    const simReport = runChronologicalPaperSimulation(bars, {
       underlying,
       instrument: useFut ? nearFut.instrument : `${underlying}-SPOT`,
       asset_class: useFut ? "FUTURES" : "SPOT",
@@ -9563,6 +9717,45 @@ class MemoryStore {
         : "SPOT_FALLBACK (NO_FUTURES_BARS)",
       include_variant_comparison: includeVariantComparison,
     });
+
+    // Idempotently persist resolved simulated paper trades into Phase 5/22 paper_ledger
+    const resolvedTrades = (simReport.trades || []).slice(-25);
+    for (const tr of resolvedTrades) {
+      const tradeHash = crypto
+        .createHash("sha1")
+        .update(`${simReport.instrument}|${tf}|${variant}|${tr.signal_time}|${tr.direction}`)
+        .digest("hex")
+        .slice(0, 14);
+      const lotMult = useFut ? (nearFut.meta?.lot_size ?? 1) : 1;
+      db.insertPaperLedger({
+        trade_id: `PPR_${tradeHash}`,
+        signal_id: `SIG_${tradeHash}`,
+        instrument: simReport.instrument,
+        asset_class: simReport.asset_class,
+        direction: tr.direction,
+        entry_time: tr.signal_time,
+        entry_price: tr.simulated_fill_price,
+        exit_time: tr.exit_time,
+        exit_price: tr.exit_price,
+        pnl_points: tr.net_points,
+        pnl_amount: Math.round(tr.net_points * lotMult * 100) / 100,
+        outcome: tr.outcome,
+        lifecycle_state: tr.outcome === "WIN" ? "CLOSED_WIN" : tr.outcome === "LOSS" ? "CLOSED_LOSS" : "EXPIRED",
+        metadata_json: JSON.stringify({
+          timeframe: tf,
+          variant,
+          split: tr.split,
+          signal_price: tr.signal_price,
+          reference_entry_price: tr.reference_entry_price,
+          simulated_fill_price: tr.simulated_fill_price,
+          spread_cost: tr.spread_cost,
+          fee_cost: tr.fee_cost,
+          slippage_cost: tr.slippage_cost,
+        }),
+      });
+    }
+
+    return simReport;
   }
 
   runReplayAndAudit(underlying: UnderlyingSymbol = "BANKNIFTY", tf: TimeframeKey = "5m") {
@@ -9842,11 +10035,16 @@ class MemoryStore {
         rss_mb: rssMb,
         rss_warn_mb: RSS_WARN_MB,
         ram_budget_target_mb: 4096,
+        windows_host_ram_budget_mb: 8192,
         ram_within_4gb_target: rssMb < 2048,
+        ram_within_8gb_target: rssMb < 6144,
         disk_used_mb: diskMb,
         disk_warn_mb: DISK_WARN_MB,
+        max_replay_batch_bars: 2000,
+        backpressure_status: rawPct >= 90 || depthPct >= 90 ? "BACKPRESSURE_ACTIVE" : "NORMAL",
         status: rssMb > RSS_WARN_MB || diskMb > DISK_WARN_MB ? "WARN" : "OK",
       },
+      sqlite_storage: db.getStorageStats(),
       recent_logs: getRecentLogs(30),
     };
   }
@@ -11516,6 +11714,24 @@ class MemoryStore {
       });
     }
 
+    if (out.comparison.six_arm_comparison) {
+      db.insertCalibrationStore({
+        calibration_id: `CAL_6ARM_${an.instrument}_${tf}`,
+        method_name: "SIX_ARM_PSYCHOLOGY",
+        sample_size: out.empirical_metrics.sample_size,
+        win_rate: out.comparison.psychology_enhanced.win_rate_pct,
+        expectancy: out.comparison.psychology_enhanced.expectancy_pts,
+        sharpe_ratio: null,
+        calibrated_at: new Date().toISOString(),
+        parameters_json: JSON.stringify({
+          cohort: an.instrument.startsWith("MCX-") ? "MCX_COMMODITY" : an.instrument.endsWith("-EQ") ? "NIFTY_500_EQUITY" : "INDEX",
+          timeframe: tf,
+          calibration_status: out.empirical_metrics.calibration_status,
+          six_arm_comparison: out.comparison.six_arm_comparison,
+        }),
+      });
+    }
+
     return out;
   }
 
@@ -11715,6 +11931,417 @@ class MemoryStore {
 
   getInstrumentMasterVersions(limit = 50, database?: ResearchDatabase): InstrumentMasterVersionRecord[] {
     return (database || db).listInstrumentMasterVersions(limit);
+  }
+
+  private lastPersistedDecisionId = new Map<string, string>();
+
+  persistDecisionArtifacts(underlying: UnderlyingSymbol, report: AdaptiveDecisionReport): void {
+    const dec = report.research_decision;
+    if (!dec) return;
+    const dedupeKey = `${underlying}:${report.instrument}:${report.timeframe}`;
+    if (this.lastPersistedDecisionId.get(dedupeKey) === dec.decision_id) return;
+    this.lastPersistedDecisionId.set(dedupeKey, dec.decision_id);
+
+    db.insertDecisionLedger({
+      decision_id: dec.decision_id,
+      underlying,
+      timeframe: report.timeframe,
+      verdict: dec.decision_state,
+      bias: dec.direction,
+      regime: dec.regime,
+      confidence: dec.confidence_raw,
+      generated_at: report.generated_at,
+      payload_json: JSON.stringify({
+        research_decision: dec,
+        validated_trade_plan: report.validated_trade_plan ?? null,
+        decision_trace: report.decision_trace ?? [],
+      }),
+    });
+
+    const sig = report.primary_signal;
+    const evRecords = report.evidence_modules.map((m) => ({
+      evidence_id: `EV_${dec.decision_id}_${m.id}`,
+      signal_id: sig?.signal_id ?? null,
+      module_id: m.id,
+      group_id: m.name,
+      direction: m.direction,
+      status: m.status,
+      weight: m.score,
+      evaluated_at: report.generated_at,
+      detail: m.reasons.join("; ") || m.missing_data_reason || m.methodology,
+      payload_json: JSON.stringify(m.value),
+    }));
+    db.insertEvidenceLedger(evRecords);
+
+    if (sig && (sig.direction === "BULLISH" || sig.direction === "BEARISH")) {
+      const dup = buildSignalDuplicateIdentity({
+        instrument: report.instrument,
+        asset_class: report.asset_class,
+        timeframe: report.timeframe,
+        scenario_id: sig.scenario_id,
+        direction: sig.direction,
+        candle_timestamp: sig.timestamp,
+      });
+      const existing = db.loadSignalLedger(100);
+      const isDuplicate = existing.some((row) => row.dedupe_hash === dup.dedupe_hash && row.signal_id !== sig.signal_id);
+      const mathPassed = Boolean(report.validated_trade_plan?.validation.passed);
+      const stage: SignalLifecycleStage = isDuplicate
+        ? "SUPPRESSED_DUPLICATE"
+        : mathPassed
+        ? "MATH_VALIDATED"
+        : "INVALIDATED";
+
+      db.insertSignalLedger({
+        signal_id: sig.signal_id,
+        underlying,
+        instrument: report.instrument,
+        asset_class: report.asset_class,
+        direction: sig.direction,
+        timeframe: report.timeframe,
+        signal_time: sig.timestamp,
+        methodology_version: report.engine_version || "v2.7.4",
+        state: stage,
+        target_prices_json: JSON.stringify(
+          report.validated_trade_plan?.targets.map((t) => t.target_price) ??
+            sig.target_reference_levels_if_supported ??
+            []
+        ),
+        stop_loss: report.validated_trade_plan?.stop_loss ?? sig.invalidation_reference ?? null,
+        risk_points: report.validated_trade_plan?.actual_risk ?? null,
+        quantity: report.validated_trade_plan?.quantity ?? null,
+        payload_json: JSON.stringify({
+          duplicate_identity: dup,
+          validated_trade_plan: report.validated_trade_plan ?? null,
+          updated_at: report.generated_at,
+        }),
+      });
+    }
+  }
+
+  transitionSignalLifecycle(
+    signalId: string,
+    nextStage: SignalLifecycleStage
+  ): { ok: boolean; from_stage: string | null; to_stage: SignalLifecycleStage; reason: string } {
+    const existing = db.loadSignalLedger(250).find((r) => r.signal_id === signalId);
+    if (!existing) {
+      return { ok: false, from_stage: null, to_stage: nextStage, reason: "SIGNAL_NOT_FOUND" };
+    }
+    const curStage = (existing.lifecycle_stage || existing.state || "GENERATED") as SignalLifecycleStage;
+    if (!isValidSignalLifecycleTransition(curStage, nextStage)) {
+      return {
+        ok: false,
+        from_stage: curStage,
+        to_stage: nextStage,
+        reason: `INVALID_TRANSITION (${curStage} -> ${nextStage})`,
+      };
+    }
+    db.updateSignalLedgerState(signalId, nextStage, { updated_at: new Date().toISOString() });
+    return { ok: true, from_stage: curStage, to_stage: nextStage, reason: "TRANSITION_APPLIED" };
+  }
+
+  getCandidateSelectionReport(
+    tf: TimeframeKey = "5m",
+    maxPositions = 3,
+    maxSectorExposure = 2
+  ): CandidateSelectionReport {
+    const entries: CandidateEvaluationEntry[] = [];
+    const existingSignals = db.loadSignalLedger(200);
+    const existingHashes = new Set(
+      existingSignals
+        .filter((s) => (s.lifecycle_stage || s.state) !== "SUPPRESSED_DUPLICATE" && s.dedupe_hash)
+        .map((s) => String(s.dedupe_hash))
+    );
+    const cfg = loadConfig();
+    const seenInstruments = new Set<string>();
+
+    // 1. Core Indices (Spot / Futures isolated per resolved near-month contract)
+    for (const sym of ["BANKNIFTY", "NIFTY"] as UnderlyingSymbol[]) {
+      const report = this.getAdaptiveDecision(sym, tf);
+      if (seenInstruments.has(report.instrument)) continue;
+      seenInstruments.add(report.instrument);
+      const nearFut = this.resolveNearFuturesContract(sym);
+      const assetPath = validateAssetResearchPath({
+        instrument: report.instrument,
+        assetClass: report.asset_class,
+        isExpired: report.asset_class === "FUTURES" ? nearFut.expired : false,
+        hasPriceBars: this.getBarsForTimeframe(sym, report.asset_class === "FUTURES" ? "FUTURES" : "SPOT", tf).length > 0,
+        lotSize: this.instrumentMap[report.instrument]?.lot_size ?? (sym === "BANKNIFTY" ? 15 : 75),
+        tickSize: 0.05,
+        hasOi: report.evidence_modules.some((m) => m.id === "P5" && m.status !== "UNKNOWN" && m.status !== "NOT_SUPPORTED"),
+        hasGreeks: Array.isArray(this.greeksSnapshot?.contracts) && (this.greeksSnapshot.contracts as unknown[]).length > 0,
+      });
+      entries.push({
+        report,
+        sector: "INDEX_FINANCIALS",
+        spreadPct: 0.05,
+        assetPath,
+      });
+    }
+
+    // 2. Full Registered Cash Equity Universe (all loaded NIFTY 500 + starter equities without artificial slice(0,5) cap)
+    const sectorBySymbol = new Map<string, string>();
+    for (const m of this.nifty500Members) {
+      sectorBySymbol.set(m.nse_symbol.toUpperCase(), m.sector || "BROAD_MARKET");
+    }
+    const equityCandidates = new Set<string>();
+    for (const eq of STARTER_CONSTITUENT_STOCKS) {
+      equityCandidates.add(eq.instrument);
+    }
+    for (const m of this.nifty500Members) {
+      const inst = `${m.nse_symbol}-EQ`;
+      if (this.mtfHistory[inst]?.[tf]?.length || this.mtfHistory[inst]?.["5m"]?.length || this.mtfHistory[inst]?.["1D"]?.length) {
+        equityCandidates.add(inst);
+      }
+    }
+    for (const inst of Object.keys(this.instrumentMap)) {
+      const meta = this.instrumentMap[inst];
+      if (meta?.asset_class === "EQUITY" && meta.instrument) {
+        equityCandidates.add(meta.instrument);
+      }
+    }
+
+    for (const inst of equityCandidates) {
+      if (seenInstruments.has(inst)) continue;
+      const eqBars = this.getBarsForTimeframe("BANKNIFTY", "EQUITY", tf, inst);
+      if (eqBars.length < 10) continue;
+      seenInstruments.add(inst);
+      const baseSym = inst.replace(/-EQ$/i, "").toUpperCase();
+      const sector = sectorBySymbol.get(baseSym) || "BANKING";
+      const an = this.getIndexAnalytics("BANKNIFTY", tf, "EQUITY", inst, { researchFallback: true });
+      const report = runAdaptiveDecisionEngine({
+        underlying: "BANKNIFTY",
+        instrument: inst,
+        assetClass: "EQUITY",
+        timeframe: tf,
+        bars: eqBars,
+        mtfRows: [],
+        dataContract: an.data_contract,
+        marketState: "CLOSED",
+        configVersion: cfg.version,
+        lotSize: 1,
+        capital: this.riskSettings.capital ?? 500000,
+        riskPercent: this.riskSettings.risk_percent ?? 0.5,
+      });
+      const assetPath = validateAssetResearchPath({
+        instrument: inst,
+        assetClass: "EQUITY",
+        hasPriceBars: eqBars.length > 0,
+        lotSize: 1,
+        tickSize: 0.05,
+      });
+      entries.push({
+        report,
+        sector,
+        spreadPct: 0.08,
+        assetPath,
+      });
+    }
+
+    // 3. Active Options Contracts (ATM/loaded CE/PE contracts verified on Options path)
+    const optionCandidates = Object.values(this.instrumentMap)
+      .filter((m) => m.asset_class === "OPTIONS" && m.instrument)
+      .slice(0, 20);
+    for (const opt of optionCandidates) {
+      if (seenInstruments.has(opt.instrument)) continue;
+      const optUnderlying: UnderlyingSymbol = opt.underlying === "NIFTY" ? "NIFTY" : "BANKNIFTY";
+      const optBars = this.getBarsForTimeframe(optUnderlying, "OPTIONS", tf, opt.instrument);
+      if (optBars.length < 10) continue;
+      seenInstruments.add(opt.instrument);
+      const optAn = this.getIndexAnalytics(optUnderlying, tf, "OPTIONS", opt.instrument, { researchFallback: true });
+      const hasGreeks = Array.isArray(this.greeksSnapshot?.contracts) && (this.greeksSnapshot.contracts as unknown[]).length > 0;
+      const report = runAdaptiveDecisionEngine({
+        underlying: optUnderlying,
+        instrument: opt.instrument,
+        assetClass: "OPTIONS",
+        timeframe: tf,
+        bars: optBars,
+        mtfRows: [],
+        dataContract: optAn.data_contract,
+        marketState: "CLOSED",
+        configVersion: cfg.version,
+        lotSize: opt.lot_size ?? (optUnderlying === "BANKNIFTY" ? 15 : 75),
+        tickSize: 0.05,
+        capital: this.riskSettings.capital ?? 500000,
+        riskPercent: this.riskSettings.risk_percent ?? 0.5,
+      });
+      const assetPath = validateAssetResearchPath({
+        instrument: opt.instrument,
+        assetClass: "OPTIONS",
+        isExpired: opt.expiry ? Date.parse(`${opt.expiry}T15:30:00+05:30`) < Date.now() : false,
+        hasPriceBars: optBars.length > 0,
+        lotSize: opt.lot_size ?? (optUnderlying === "BANKNIFTY" ? 15 : 75),
+        tickSize: 0.05,
+        hasGreeks,
+      });
+      entries.push({
+        report,
+        sector: `${optUnderlying}_OPTIONS`,
+        spreadPct: 0.2,
+        assetPath,
+      });
+    }
+
+    // 4. MCX Commodity Contracts (isolated MCX cohort with session & expiry validation)
+    const mcxReport = this.getMcxMarketReport();
+    const mcxSessionValid =
+      mcxReport.calendar_status === "CONFIGURED" &&
+      mcxReport.session_phase !== "HOLIDAY" &&
+      mcxReport.session_phase !== "CLOSED";
+    for (const mcxSnap of mcxReport.contracts) {
+      if (seenInstruments.has(mcxSnap.instrument)) continue;
+      const mcxBars = this.getBarsForTimeframe("BANKNIFTY", "COMMODITY", tf, mcxSnap.instrument);
+      if (mcxBars.length < 10) continue;
+      seenInstruments.add(mcxSnap.instrument);
+      const mcxContractMeta = this.mcxContracts.find((c) => c.instrument === mcxSnap.instrument);
+      const mcxAn = this.getIndexAnalytics("BANKNIFTY", tf, "COMMODITY", mcxSnap.instrument, { researchFallback: true });
+      const report = runAdaptiveDecisionEngine({
+        underlying: "BANKNIFTY",
+        instrument: mcxSnap.instrument,
+        assetClass: "COMMODITY",
+        timeframe: tf,
+        bars: mcxBars,
+        mtfRows: [],
+        dataContract: mcxAn.data_contract,
+        marketState: mcxSessionValid ? "OPEN" : "CLOSED",
+        configVersion: cfg.version,
+        isExpired: mcxSnap.contract_status === "EXPIRED",
+        lotSize: mcxContractMeta?.lot_size ?? 1,
+        tickSize: mcxContractMeta?.tick_size ?? 1,
+        capital: this.riskSettings.capital ?? 500000,
+        riskPercent: this.riskSettings.risk_percent ?? 0.5,
+      });
+      const assetPath = validateAssetResearchPath({
+        instrument: mcxSnap.instrument,
+        assetClass: "COMMODITY",
+        isExpired: mcxSnap.contract_status === "EXPIRED",
+        hasPriceBars: mcxBars.length > 0,
+        lotSize: mcxContractMeta?.lot_size ?? 1,
+        tickSize: mcxContractMeta?.tick_size ?? 1,
+        mcxSessionValid,
+      });
+      entries.push({
+        report,
+        sector: `MCX_${mcxSnap.category}`,
+        spreadPct: 0.1,
+        assetPath,
+      });
+    }
+
+    const totalRegisteredUniverse = Math.max(
+      entries.length,
+      2 + this.nifty500Members.length + this.mcxContracts.length
+    );
+    return runCandidateSelectionLayer({
+      entries,
+      universeSize: totalRegisteredUniverse,
+      existingDedupeHashes: existingHashes,
+      maxPositions,
+      maxSectorExposure,
+    });
+  }
+
+  getSupervisorStatus(underlying: UnderlyingSymbol = "BANKNIFTY"): SupervisorStatusReport {
+    const res = this.getSystemResources();
+    const health = db.ping();
+    const dec = this.getAdaptiveDecision(underlying, "5m");
+    const cands = this.getCandidateSelectionReport("5m");
+    const engineCount = this.engineReport?.engines.length ?? 37;
+    const ctx = {
+      underlying,
+      dataHealthy: dec.data_contract.overall_status === "AVAILABLE",
+      expiredContractsCount: this.resolveNearFuturesContract(underlying).expired ? 1 : 0,
+      enginesActiveCount: engineCount,
+      sqliteOk: res.sqlite_integrity.ok,
+      rssMb: res.memory_mb.rss,
+      ramBudgetMb: res.watermarks.windows_host_ram_budget_mb ?? 8192,
+      quarantinedCount: this.quarantinedRecords.length,
+      dbWriteErrors: health.write_error_count ?? 0,
+      decisionReport: dec,
+      candidateSelectedCount: cands.selected_count,
+      candidateDuplicateCount: cands.duplicate_count,
+      calibratedScenariosCount: dec.ranked_scenarios.filter((s) => s.calibration_status === "CALIBRATED").length,
+    };
+    const { agents } = centralSupervisor.evaluateAgents(ctx);
+    return centralSupervisor.getStatusReport(agents);
+  }
+
+  async diagnoseSupervisor(underlying: UnderlyingSymbol = "BANKNIFTY"): Promise<SupervisorStatusReport> {
+    const res = this.getSystemResources();
+    const health = db.ping();
+    const dec = this.getAdaptiveDecision(underlying, "5m");
+    const cands = this.getCandidateSelectionReport("5m");
+    const engineCount = this.engineReport?.engines.length ?? 37;
+    return centralSupervisor.runDiagnose({
+      underlying,
+      dataHealthy: dec.data_contract.overall_status === "AVAILABLE",
+      expiredContractsCount: this.resolveNearFuturesContract(underlying).expired ? 1 : 0,
+      enginesActiveCount: engineCount,
+      sqliteOk: res.sqlite_integrity.ok,
+      rssMb: res.memory_mb.rss,
+      ramBudgetMb: res.watermarks.windows_host_ram_budget_mb ?? 8192,
+      quarantinedCount: this.quarantinedRecords.length,
+      dbWriteErrors: health.write_error_count ?? 0,
+      decisionReport: dec,
+      candidateSelectedCount: cands.selected_count,
+      candidateDuplicateCount: cands.duplicate_count,
+      calibratedScenariosCount: dec.ranked_scenarios.filter((s) => s.calibration_status === "CALIBRATED").length,
+    });
+  }
+
+  selfHealSupervisor(
+    action:
+      | "REBUILD_DERIVED_CACHE"
+      | "RUN_RETENTION_POLICY"
+      | "VERIFY_BACKUP_INTEGRITY"
+      | "SAFE_RETRY_ALERTS"
+      | "SAFE_RECONNECT_STREAM"
+      | "ALL" = "ALL",
+    onSafeReconnect?: () => { triggered: boolean; status: string }
+  ) {
+    return centralSupervisor.runSelfHeal(action, {
+      onCacheRebuild: () => this.invalidateEngineCaches(true),
+      onSafeRetryAlerts: () => {
+        const retryable = db
+          .loadAlertLedger(50)
+          .filter((a) => a.state === "RETRYING" || a.state === "FAILED");
+        if (!retryable.length) {
+          return { attempted: 0, retried: 0, skipped_reason: "NO_RETRYABLE_ALERTS" };
+        }
+        if (!this.telegramConfigured()) {
+          return { attempted: retryable.length, retried: 0, skipped_reason: "NOT_CONFIGURED" };
+        }
+        if (this.alertsPaused) {
+          return { attempted: retryable.length, retried: 0, skipped_reason: "ALERTS_PAUSED" };
+        }
+        return { attempted: retryable.length, retried: 0, skipped_reason: "QUEUED_FOR_NEXT_VERIFIED_SIGNAL" };
+      },
+      onSafeReconnectStream: () => {
+        if (onSafeReconnect) return onSafeReconnect();
+        if (!this.credentialsConfigured()) {
+          return { triggered: false, status: "SKIPPED_NOT_CONFIGURED" };
+        }
+        if (this.userStopped) {
+          return { triggered: false, status: "SKIPPED_USER_STOPPED" };
+        }
+        if (this.streamRunning) {
+          return { triggered: false, status: "ALREADY_CONNECTED" };
+        }
+        return { triggered: false, status: "RECONNECT_READY_VIA_SERVER" };
+      },
+    });
+  }
+
+  verifySupervisorProposalSandbox(proposalId: string, underlying: UnderlyingSymbol = "BANKNIFTY"): SupervisorProposalRecord | null {
+    const dec = this.getAdaptiveDecision(underlying, "5m");
+    return centralSupervisor.verifyProposalInSandbox(proposalId, { decisionReport: dec });
+  }
+
+  approveSupervisorProposal(proposalId: string, reviewer?: string, note?: string): SupervisorProposalRecord | null {
+    return centralSupervisor.approveProposal(proposalId, reviewer, note);
+  }
+
+  rejectSupervisorProposal(proposalId: string, reviewer?: string, note?: string): SupervisorProposalRecord | null {
+    return centralSupervisor.rejectProposal(proposalId, reviewer, note);
   }
 }
 
