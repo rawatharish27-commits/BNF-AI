@@ -137,11 +137,16 @@ export function renderMainChart(canvasId, emptyId, tooltipId, hudId, options = {
     }
   }
 
+  const cursorMs = visibleBars.length ? Date.parse(visibleBars[visibleBars.length - 1].timestamp) : Infinity;
+
   // Separated FVG zones
   if (state.overlays.fvg && Array.isArray(struct.fvg_zones)) {
     for (const z of struct.fvg_zones) {
       if (z.status === "INVALIDATED") continue;
-      const idx = tsIndex.get(z.created_at) ?? 0;
+      const zMs = Date.parse(z.created_at || "");
+      if (state.replayMode && Number.isFinite(zMs) && zMs > cursorMs) continue;
+      const idx = tsIndex.get(z.created_at);
+      if (idx === undefined) continue;
       const x1 = padL + idx * stepX;
       const yTop = yOf(Math.min(maxP, z.high));
       const yBot = yOf(Math.max(minP, z.low));
@@ -167,7 +172,10 @@ export function renderMainChart(canvasId, emptyId, tooltipId, hudId, options = {
   if (state.overlays.ob && Array.isArray(struct.ob_zones)) {
     for (const z of struct.ob_zones) {
       if (z.status === "INVALIDATED") continue;
-      const idx = tsIndex.get(z.created_at) ?? 0;
+      const zMs = Date.parse(z.created_at || "");
+      if (state.replayMode && Number.isFinite(zMs) && zMs > cursorMs) continue;
+      const idx = tsIndex.get(z.created_at);
+      if (idx === undefined) continue;
       const x1 = padL + idx * stepX;
       const yTop = yOf(Math.min(maxP, z.high));
       const yBot = yOf(Math.max(minP, z.low));

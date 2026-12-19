@@ -543,7 +543,11 @@ export function runAdaptiveDecisionEngine(input: AdaptiveDecisionCompileInput): 
     if (validatedTradePlan) {
       const recheck = validateTradePlanMath(validatedTradePlan);
       validatedTradePlan.validation = recheck;
-      validatedTradePlan.status = recheck.passed ? "VALIDATED" : "MATH_REJECTED";
+      validatedTradePlan.status = !recheck.passed
+        ? "MATH_REJECTED"
+        : validatedTradePlan.quantity > 0
+        ? "VALIDATED"
+        : "NO_SIZE";
     }
   }
 

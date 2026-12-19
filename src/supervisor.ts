@@ -101,8 +101,7 @@ export class CentralAiSupervisor {
       target: string,
       title: string,
       rationale: string,
-      diffSummary: string,
-      sandboxOk: boolean
+      diffSummary: string
     ): SupervisorProposalRecord => {
       const id = `PROP_${crypto
         .createHash("sha1")
@@ -118,10 +117,8 @@ export class CentralAiSupervisor {
         rationale,
         target_component: target,
         proposed_diff_summary: diffSummary,
-        sandbox_test_status: sandboxOk ? "PASSED" : "FAILED",
-        sandbox_test_output: sandboxOk
-          ? "Deterministic contract & trade-plan invariant check passed in sandbox."
-          : "Sandbox precheck flagged invariant violation — requires human review.",
+        sandbox_test_status: "NOT_RUN",
+        sandbox_test_output: "Sandbox verification has not been executed for this proposal.",
         status: "PENDING_APPROVAL",
         human_approval_required: true,
         reviewed_by: null,
@@ -264,8 +261,7 @@ export class CentralAiSupervisor {
                 "src/trade_plan.ts",
                 "Adjust ATR invalidation buffer for tight-tick instruments",
                 lastFinding,
-                "Ensure minimum 2-tick stop separation before emitting trade plan.",
-                true
+                "Ensure minimum 2-tick stop separation before emitting trade plan."
               )
             );
           } else if (plan) {
@@ -309,8 +305,7 @@ export class CentralAiSupervisor {
                 "src/replay_harness.ts",
                 "Run expanded multi-session OOS walk-forward calibration sweep",
                 "Calibrated scenario count is 0 (<10 resolved samples).",
-                "Queue 200-bar historical OOS sweep across NIFTY & BANKNIFTY to populate calibration_store.",
-                true
+                "Queue 200-bar historical OOS sweep across NIFTY & BANKNIFTY to populate calibration_store."
               )
             );
           }
@@ -586,9 +581,14 @@ export class CentralAiSupervisor {
       detail: "production_mutation_blocked=true, human_approval_required=true",
     });
 
+    const proposalDigest = crypto
+      .createHash("sha256")
+      .update(`${target.proposal_id}|${target.target_component}|${target.proposed_diff_summary}`)
+      .digest("hex")
+      .slice(0, 12);
     const passedCount = checks.filter((c) => c.ok).length;
     const allOk = passedCount === checks.length;
-    const outputSummary = `Sandbox verified ${passedCount}/${checks.length} deterministic invariants: ${checks
+    const outputSummary = `Sandbox verified ${passedCount}/${checks.length} deterministic invariants [digest=${proposalDigest}]: ${checks
       .map((c) => `${c.name}=${c.ok ? "PASS" : "FAIL"}(${c.detail})`)
       .join(" | ")}`;
 
@@ -613,14 +613,26 @@ export class CentralAiSupervisor {
     const all = db.loadSupervisorProposals(100);
     const target = all.find((p) => p.proposal_id === proposalId);
     if (!target) return null;
-    if (target.sandbox_test_status === "FAILED") {
+    const expectedDigest = crypto
+      .createHash("sha256")
+      .update(`${target.proposal_id}|${target.target_component}|${target.proposed_diff_summary}`)
+      .digest("hex")
+      .slice(0, 12);
+    const hasCurrentEvidence =
+      target.sandbox_test_status === "PASSED" &&
+      String(target.sandbox_test_output || "").includes(`[digest=${expectedDigest}]`);
+    if (!hasCurrentEvidence) {
+      const blockedReason =
+        target.sandbox_test_status === "PASSED"
+          ? "Proposal sandbox evidence is missing or stale (digest mismatch). Re-run sandbox verification."
+          : `Cannot approve proposal with sandbox_test_status=${target.sandbox_test_status}.`;
       this.logAudit({
         actor: reviewer,
         action: "PROPOSAL_APPROVAL_BLOCKED",
         permission_level: "LEVEL_3_PROPOSE_ONLY",
         target: proposalId,
         result: "BLOCKED",
-        detail: "Cannot approve proposal whose sandbox verification failed.",
+        detail: blockedReason,
       });
       return target;
     }

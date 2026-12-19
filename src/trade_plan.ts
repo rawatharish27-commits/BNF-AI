@@ -158,20 +158,51 @@ export function validateTradePlanMath(plan: ValidatedTradePlan): TradePlanMathVa
     );
   }
 
-  const lotSize = Math.max(1, Math.round(plan.lot_size || 1));
-  const quantityLotOk = Number.isInteger(plan.quantity) && plan.quantity >= 0 && plan.quantity % lotSize === 0;
+  const lotSize = Number.isInteger(plan.lot_size) && plan.lot_size > 0 ? plan.lot_size : 0;
+  const quantityLotOk =
+    lotSize > 0 && Number.isInteger(plan.quantity) && plan.quantity >= 0 && plan.quantity % lotSize === 0;
   if (!quantityLotOk) {
-    reasons.push(`QUANTITY_NOT_LOT_ALIGNED (qty=${plan.quantity}, lot=${lotSize})`);
+    reasons.push(`QUANTITY_NOT_LOT_ALIGNED (qty=${plan.quantity}, lot=${plan.lot_size})`);
   }
 
-  const riskBudgetTolerance = Math.max(plan.actual_risk * lotSize, plan.allowed_risk_amount * 0.05) + 1;
-  const riskBudgetOk =
-    plan.quantity * recomputedActualRisk <= plan.allowed_risk_amount + riskBudgetTolerance ||
-    plan.quantity === 0;
-  if (!riskBudgetOk) {
-    reasons.push(
-      `MAX_RISK_BUDGET_EXCEEDED (pos_risk=${round2(plan.quantity * recomputedActualRisk)}, allowed=${plan.allowed_risk_amount})`
-    );
+  const finitenessOk =
+    Number.isFinite(plan.capital) &&
+    plan.capital >= 0 &&
+    Number.isFinite(plan.risk_percent) &&
+    plan.risk_percent >= 0 &&
+    Number.isFinite(plan.allowed_risk_amount) &&
+    plan.allowed_risk_amount >= 0 &&
+    Number.isFinite(plan.estimated_charges) &&
+    plan.estimated_charges >= 0 &&
+    Number.isFinite(plan.max_loss_amount) &&
+    plan.max_loss_amount >= 0;
+
+  let riskBudgetOk = finitenessOk;
+  if (!finitenessOk) {
+    reasons.push("INVALID_NON_FINITE_OR_NEGATIVE_SIZING_INPUT");
+  } else if (plan.quantity === 0) {
+    if (plan.estimated_charges > 0) {
+      riskBudgetOk = false;
+      reasons.push(`CHARGES_ON_ZERO_QUANTITY (charges=${plan.estimated_charges})`);
+    }
+    if (plan.max_loss_amount > 0) {
+      riskBudgetOk = false;
+      reasons.push(`NONZERO_LOSS_ON_ZERO_QUANTITY (max_loss=${plan.max_loss_amount})`);
+    }
+  } else {
+    const recomputedTotalRisk = round2(plan.quantity * recomputedActualRisk + plan.estimated_charges);
+    if (recomputedTotalRisk > round2(plan.allowed_risk_amount + 0.01)) {
+      riskBudgetOk = false;
+      reasons.push(
+        `MAX_RISK_BUDGET_EXCEEDED (total_risk=${recomputedTotalRisk}, allowed=${plan.allowed_risk_amount})`
+      );
+    }
+    if (Math.abs(recomputedTotalRisk - plan.max_loss_amount) > 0.05) {
+      riskBudgetOk = false;
+      reasons.push(
+        `MAX_LOSS_MISMATCH (expected=${recomputedTotalRisk}, got=${plan.max_loss_amount})`
+      );
+    }
   }
 
   return {
@@ -289,25 +320,45 @@ export function buildValidatedTradePlan(input: BuildTradePlanInput): ValidatedTr
     });
   }
 
-  const capital = Math.max(0, Number(input.capital ?? 500000));
-  const riskPercent = Math.max(0.05, Number(input.riskPercent ?? 0.5));
-  const estimatedCostPerLot = Math.max(0, Number(input.estimatedCostPerLot ?? 40));
-  const lotSize = Math.max(1, Math.round(Number(input.lotSize ?? 1)));
-  const allowedRiskAmount = round2(capital * (riskPercent / 100));
+  const rawCapital = input.capital ?? 500000;
+  const rawRiskPct = input.riskPercent ?? 0.5;
+  const rawCostPerLot = input.estimatedCostPerLot ?? 40;
+  const rawLotSize = input.lotSize ?? 1;
 
-  let rawUnits = actualRisk > 0 ? Math.floor(allowedRiskAmount / actualRisk) : 0;
-  if (input.maxNotionalAmount != null && input.maxNotionalAmount > 0 && plannedEntry > 0) {
-    rawUnits = Math.min(rawUnits, Math.floor(input.maxNotionalAmount / plannedEntry));
-  }
-  if (input.maxLiquidityUnits != null && input.maxLiquidityUnits >= 0) {
-    rawUnits = Math.min(rawUnits, Math.floor(input.maxLiquidityUnits));
+  const validSizingInputs =
+    Number.isFinite(rawCapital) &&
+    rawCapital >= 0 &&
+    Number.isFinite(rawRiskPct) &&
+    rawRiskPct >= 0 &&
+    Number.isFinite(rawCostPerLot) &&
+    rawCostPerLot >= 0 &&
+    Number.isFinite(rawLotSize) &&
+    rawLotSize >= 1 &&
+    Number.isInteger(rawLotSize);
+
+  const capital = Number.isFinite(rawCapital) ? Math.max(0, rawCapital) : 0;
+  const riskPercent = Number.isFinite(rawRiskPct) ? Math.max(0, rawRiskPct) : 0;
+  const estimatedCostPerLot = Number.isFinite(rawCostPerLot) ? Math.max(0, rawCostPerLot) : 0;
+  const lotSize = Number.isFinite(rawLotSize) && rawLotSize >= 1 ? Math.round(rawLotSize) : 1;
+  const allowedRiskAmount = validSizingInputs ? round2(capital * (riskPercent / 100)) : 0;
+
+  let lots = 0;
+  if (validSizingInputs && riskPercent > 0 && allowedRiskAmount > 0 && actualRisk > 0) {
+    const lossPerLot = actualRisk * lotSize + estimatedCostPerLot;
+    lots = lossPerLot > 0 ? Math.floor((allowedRiskAmount + 1e-9) / lossPerLot) : 0;
+    if (input.maxNotionalAmount != null && Number.isFinite(input.maxNotionalAmount) && input.maxNotionalAmount >= 0 && plannedEntry > 0) {
+      lots = Math.min(lots, Math.floor(input.maxNotionalAmount / (plannedEntry * lotSize)));
+    }
+    if (input.maxLiquidityUnits != null && Number.isFinite(input.maxLiquidityUnits) && input.maxLiquidityUnits >= 0) {
+      lots = Math.min(lots, Math.floor(input.maxLiquidityUnits / lotSize));
+    }
+    lots = Math.max(0, lots);
   }
 
-  const lots = Math.max(0, Math.floor(rawUnits / lotSize));
   const quantity = lots * lotSize;
   const notionalValue = round2(quantity * plannedEntry);
-  const estimatedCharges = round2(Math.max(1, lots) * estimatedCostPerLot);
-  const maxLossAmount = round2(quantity * actualRisk + (quantity > 0 ? estimatedCharges : 0));
+  const estimatedCharges = lots > 0 ? round2(lots * estimatedCostPerLot) : 0;
+  const maxLossAmount = lots > 0 ? round2(quantity * actualRisk + estimatedCharges) : 0;
 
   const draft: ValidatedTradePlan = {
     instrument: input.instrument,
@@ -353,7 +404,14 @@ export function buildValidatedTradePlan(input: BuildTradePlanInput): ValidatedTr
   };
 
   const validation = validateTradePlanMath(draft);
+  if (!validSizingInputs) {
+    validation.passed = false;
+    validation.checks.risk_budget_ok = false;
+    if (!validation.rejection_reasons.includes("INVALID_NON_FINITE_OR_NEGATIVE_SIZING_INPUT")) {
+      validation.rejection_reasons.push("INVALID_NON_FINITE_OR_NEGATIVE_SIZING_INPUT");
+    }
+  }
   draft.validation = validation;
-  draft.status = validation.passed ? "VALIDATED" : "MATH_REJECTED";
+  draft.status = !validation.passed ? "MATH_REJECTED" : draft.quantity > 0 ? "VALIDATED" : "NO_SIZE";
   return draft;
 }

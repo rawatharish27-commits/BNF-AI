@@ -398,7 +398,9 @@ function resolveSimulatedTradeExit(params: {
   targetRef: number;
   halfSpread: number;
   slippage: number;
+  barErrorByIndex?: Array<string | null>;
 }): {
+  rawExitPrice: number;
   exitPrice: number;
   exitTime: string;
   exitIdx: number;
@@ -408,9 +410,26 @@ function resolveSimulatedTradeExit(params: {
   gapEventsIncrement: number;
   ambiguousBarsIncrement: number;
   intrabarAmbiguous: boolean;
+  unscorable: boolean;
+  unscorableReason: string | null;
 } {
-  const { sorted, fillIdx, endIdx, direction, invalidationRef, targetRef, halfSpread, slippage } = params;
-  let exitPrice = sorted[endIdx].close;
+  const {
+    sorted,
+    fillIdx,
+    endIdx,
+    direction,
+    invalidationRef,
+    targetRef,
+    halfSpread,
+    slippage,
+    barErrorByIndex,
+  } = params;
+  let rawExitPrice = sorted[endIdx].close;
+  let exitPrice = round2(
+    direction === "BULLISH"
+      ? rawExitPrice - halfSpread - slippage
+      : rawExitPrice + halfSpread + slippage
+  );
   let exitTime = sorted[endIdx].timestamp;
   let exitIdx = endIdx;
   let outcome: PaperSimulationTrade["outcome"] = "HORIZON_CLOSE";
@@ -421,6 +440,23 @@ function resolveSimulatedTradeExit(params: {
   let intrabarAmbiguous = false;
 
   for (let k = fillIdx; k <= endIdx; k++) {
+    const barErr = barErrorByIndex?.[k];
+    if (barErr) {
+      return {
+        rawExitPrice: NaN,
+        exitPrice: NaN,
+        exitTime: sorted[k].timestamp,
+        exitIdx: k,
+        outcome: "HORIZON_CLOSE",
+        exitReason: "HORIZON_CLOSE",
+        gapExit: false,
+        gapEventsIncrement,
+        ambiguousBarsIncrement,
+        intrabarAmbiguous,
+        unscorable: true,
+        unscorableReason: barErr,
+      };
+    }
     const b = sorted[k];
     const bHi = b.high ?? b.close;
     const bLo = b.low ?? b.close;
@@ -429,6 +465,7 @@ function resolveSimulatedTradeExit(params: {
       if (bOp <= invalidationRef) {
         gapEventsIncrement++;
         gapExit = true;
+        rawExitPrice = bOp;
         exitPrice = round2(bOp - halfSpread - slippage);
         exitTime = b.timestamp;
         exitIdx = k;
@@ -439,6 +476,7 @@ function resolveSimulatedTradeExit(params: {
       if (bOp >= targetRef) {
         gapEventsIncrement++;
         gapExit = true;
+        rawExitPrice = bOp;
         exitPrice = round2(bOp - halfSpread);
         exitTime = b.timestamp;
         exitIdx = k;
@@ -453,6 +491,7 @@ function resolveSimulatedTradeExit(params: {
         intrabarAmbiguous = true;
       }
       if (hitSl) {
+        rawExitPrice = invalidationRef;
         exitPrice = round2(invalidationRef - halfSpread - slippage);
         exitTime = b.timestamp;
         exitIdx = k;
@@ -461,6 +500,7 @@ function resolveSimulatedTradeExit(params: {
         break;
       }
       if (hitTarget) {
+        rawExitPrice = targetRef;
         exitPrice = round2(targetRef - halfSpread);
         exitTime = b.timestamp;
         exitIdx = k;
@@ -472,6 +512,7 @@ function resolveSimulatedTradeExit(params: {
       if (bOp >= invalidationRef) {
         gapEventsIncrement++;
         gapExit = true;
+        rawExitPrice = bOp;
         exitPrice = round2(bOp + halfSpread + slippage);
         exitTime = b.timestamp;
         exitIdx = k;
@@ -482,6 +523,7 @@ function resolveSimulatedTradeExit(params: {
       if (bOp <= targetRef) {
         gapEventsIncrement++;
         gapExit = true;
+        rawExitPrice = bOp;
         exitPrice = round2(bOp + halfSpread);
         exitTime = b.timestamp;
         exitIdx = k;
@@ -496,6 +538,7 @@ function resolveSimulatedTradeExit(params: {
         intrabarAmbiguous = true;
       }
       if (hitSl) {
+        rawExitPrice = invalidationRef;
         exitPrice = round2(invalidationRef + halfSpread + slippage);
         exitTime = b.timestamp;
         exitIdx = k;
@@ -504,6 +547,7 @@ function resolveSimulatedTradeExit(params: {
         break;
       }
       if (hitTarget) {
+        rawExitPrice = targetRef;
         exitPrice = round2(targetRef + halfSpread);
         exitTime = b.timestamp;
         exitIdx = k;
@@ -515,6 +559,7 @@ function resolveSimulatedTradeExit(params: {
   }
 
   return {
+    rawExitPrice,
     exitPrice,
     exitTime,
     exitIdx,
@@ -524,6 +569,8 @@ function resolveSimulatedTradeExit(params: {
     gapEventsIncrement,
     ambiguousBarsIncrement,
     intrabarAmbiguous,
+    unscorable: false,
+    unscorableReason: null,
   };
 }
 
@@ -697,11 +744,15 @@ export function runChronologicalPaperSimulation(
     }
 
     const exitPrice = exitRes.exitPrice;
-    const gross = round2(direction === "BULLISH" ? exitPrice - rawFill : rawFill - exitPrice);
+    const gross = round2(direction === "BULLISH" ? exitRes.rawExitPrice - rawFill : rawFill - exitRes.rawExitPrice);
+    const entryImpact = Math.abs(simFill - rawFill);
+    const exitImpact = Math.abs(exitRes.rawExitPrice - exitPrice);
+    const spreadCost = round2(spread);
+    const slippageCost = round2(Math.max(0, entryImpact + exitImpact - spread));
     const net = round2(
       (direction === "BULLISH" ? exitPrice - simFill : simFill - exitPrice) - feePts
     );
-    const totalCostPts = round2(spread + slippage * 2 + feePts);
+    const totalCostPts = round2(spreadCost + slippageCost + feePts);
 
     trades.push({
       trade_id: `SIM_${opts.underlying}_${i}_${cur.timestamp.slice(11, 16)}`,
@@ -725,9 +776,9 @@ export function runChronologicalPaperSimulation(
       rejected_targets: targetDecision.rejected,
       expiry_context: cur.expiry || expiryContext,
       exit_price: round2(exitPrice),
-      spread_cost: spread,
+      spread_cost: spreadCost,
       fee_cost: feePts,
-      slippage_cost: slippage * 2,
+      slippage_cost: slippageCost,
       cost_pct_of_entry: simFill > 0 ? round4((totalCostPts / simFill) * 100) : null,
       gross_points: gross,
       net_points: net,
@@ -1125,16 +1176,26 @@ export function runAdaptiveSignalsPaperSimulation(params: {
       targetRef: targetDecision.targetRef,
       halfSpread,
       slippage,
+      barErrorByIndex,
     });
+    if (exitRes.unscorable) {
+      rejectSnapshot(`QUARANTINED_HOLDING_BAR:${exitRes.unscorableReason || "INVALID"}`);
+      cooldownUntil = exitRes.exitIdx + 1;
+      continue;
+    }
     gapEventsCount += exitRes.gapEventsIncrement;
     ambiguousBarsCount += exitRes.ambiguousBarsIncrement;
     for (let bIdx = fillIdx; bIdx <= exitRes.exitIdx; bIdx++) {
       coveredBarIndices.add(bIdx);
     }
 
-    const gross = round2(dir === "BULLISH" ? exitRes.exitPrice - rawFill : rawFill - exitRes.exitPrice);
+    const gross = round2(dir === "BULLISH" ? exitRes.rawExitPrice - rawFill : rawFill - exitRes.rawExitPrice);
+    const entryImpact = Math.abs(simFill - rawFill);
+    const exitImpact = Math.abs(exitRes.rawExitPrice - exitRes.exitPrice);
+    const spreadCost = round2(spread);
+    const slippageCost = round2(Math.max(0, entryImpact + exitImpact - spread));
     const net = round2((dir === "BULLISH" ? exitRes.exitPrice - simFill : simFill - exitRes.exitPrice) - feePts);
-    const totalCostPts = round2(spread + slippage * 2 + feePts);
+    const totalCostPts = round2(spreadCost + slippageCost + feePts);
 
     scenariosTradedSet.add(sid);
     trades.push({
@@ -1159,9 +1220,9 @@ export function runAdaptiveSignalsPaperSimulation(params: {
       rejected_targets: targetDecision.rejected,
       expiry_context: curBar.expiry || expiryContext,
       exit_price: round2(exitRes.exitPrice),
-      spread_cost: spread,
+      spread_cost: spreadCost,
       fee_cost: feePts,
-      slippage_cost: slippage * 2,
+      slippage_cost: slippageCost,
       cost_pct_of_entry: simFill > 0 ? round4((totalCostPts / simFill) * 100) : null,
       gross_points: gross,
       net_points: net,

@@ -316,11 +316,27 @@ export function savePrefs() {
   }
 }
 
-async function safeAssign(key, promise) {
+async function safeAssign(key, promise, epoch = state._requestEpoch) {
+  const attemptedAt = new Date().toISOString();
+  if (!state.pollStatus) state.pollStatus = {};
   try {
-    state.data[key] = await promise;
+    const val = await promise;
+    if (epoch != null && state._requestEpoch != null && epoch !== state._requestEpoch) {
+      return false;
+    }
+    state.data[key] = val;
+    state.pollStatus[key] = { ok: true, attemptedAt, lastSuccessAt: attemptedAt, error: null };
     return true;
-  } catch {
+  } catch (err) {
+    if (epoch != null && state._requestEpoch != null && epoch !== state._requestEpoch) {
+      return false;
+    }
+    state.pollStatus[key] = {
+      ok: false,
+      attemptedAt,
+      lastSuccessAt: state.pollStatus[key]?.lastSuccessAt || null,
+      error: err instanceof Error ? err.message : String(err),
+    };
     return false;
   }
 }
@@ -329,13 +345,16 @@ export async function fetchCoreSnapshot(forceHeavy = false) {
   if (state.coreLoading) return;
   state.coreLoading = true;
   state.coreError = null;
+  const epoch = (state._requestEpoch = (state._requestEpoch || 0) + 1);
+  const attemptedAt = new Date().toISOString();
+  state.lastPollAttemptAt = attemptedAt;
   const u = encodeURIComponent(state.underlying);
   const tf = encodeURIComponent(state.tf);
   const assetQ = state.asset && state.asset !== "AUTO" ? `&asset=${encodeURIComponent(state.asset)}` : "";
   const instQ = state.customInstrument ? `&instrument=${encodeURIComponent(state.customInstrument)}` : "";
   const candleAsset = state.asset === "SPOT" ? "SPOT" : "FUTURES";
   const now = Date.now();
-  const sKey = `${state.underlying}|${state.tf}`;
+  const sKey = `${state.underlying}|${state.tf}|${state.asset || "AUTO"}|${state.customInstrument || ""}`;
   const needsScenarios =
     forceHeavy ||
     !state.data.scenarios ||
@@ -345,32 +364,32 @@ export async function fetchCoreSnapshot(forceHeavy = false) {
 
   try {
     // Wave 1: lightweight real-time telemetry & market overview
-    await Promise.all([
-      safeAssign("health", apiGet("/health")),
-      safeAssign("market", apiGet("/market")),
-      safeAssign("connection", apiGet("/connection")),
-      safeAssign("setupStatus", apiGet("/setup/status")),
-      safeAssign("marketData", apiGet("/market-data")),
-      safeAssign("externalFeeds", apiGet("/external-feeds")),
-      safeAssign("services", apiGet("/system/services")),
-      safeAssign("engines", apiGet("/engines")),
+    const wave1Results = await Promise.all([
+      safeAssign("health", apiGet("/health"), epoch),
+      safeAssign("market", apiGet("/market"), epoch),
+      safeAssign("connection", apiGet("/connection"), epoch),
+      safeAssign("setupStatus", apiGet("/setup/status"), epoch),
+      safeAssign("marketData", apiGet("/market-data"), epoch),
+      safeAssign("externalFeeds", apiGet("/external-feeds"), epoch),
+      safeAssign("services", apiGet("/system/services"), epoch),
+      safeAssign("engines", apiGet("/engines"), epoch),
     ]);
 
     // Wave 2: main chart, analytics, decisions, psychology & events
     const wave2 = [
-      safeAssign("analytics", apiGet(`/analytics?underlying=${u}&tf=${tf}${assetQ}${instQ}`)),
-      safeAssign("candles", apiGet(`/candles?underlying=${u}&asset=${candleAsset}&tf=${tf}${instQ}`)),
-      safeAssign("historyCatalog", apiGet("/history/catalog")),
-      safeAssign("adaptiveDecision", apiGet(`/adaptive-decision?underlying=${u}&tf=${tf}`)),
-      safeAssign("psychology", apiGet(`/psychology?underlying=${u}&tf=${tf}${instQ}`)),
-      safeAssign("stocks", apiGet("/stocks?scope=starter")),
-      safeAssign("logs", apiGet("/system/logs")),
-      safeAssign("alertsLedger", apiGet("/alerts/ledger")),
+      safeAssign("analytics", apiGet(`/analytics?underlying=${u}&tf=${tf}${assetQ}${instQ}`), epoch),
+      safeAssign("candles", apiGet(`/candles?underlying=${u}&asset=${candleAsset}&tf=${tf}${instQ}`), epoch),
+      safeAssign("historyCatalog", apiGet("/history/catalog"), epoch),
+      safeAssign("adaptiveDecision", apiGet(`/adaptive-decision?underlying=${u}&tf=${tf}${assetQ}${instQ}`), epoch),
+      safeAssign("psychology", apiGet(`/psychology?underlying=${u}&tf=${tf}${assetQ}${instQ}`), epoch),
+      safeAssign("stocks", apiGet("/stocks?scope=starter"), epoch),
+      safeAssign("logs", apiGet("/system/logs"), epoch),
+      safeAssign("alertsLedger", apiGet("/alerts/ledger"), epoch),
     ];
     if (needsScenarios) {
       wave2.push(
-        safeAssign("scenarios", apiGet(`/scenarios?underlying=${u}&tf=${tf}`, 25000)).then((ok) => {
-          if (ok) {
+        safeAssign("scenarios", apiGet(`/scenarios?underlying=${u}&tf=${tf}${assetQ}${instQ}`, 25000), epoch).then((ok) => {
+          if (ok && state._requestEpoch === epoch) {
             state._heavyCache.scenariosKey = sKey;
             state._heavyCache.scenariosAt = Date.now();
           }
@@ -378,9 +397,22 @@ export async function fetchCoreSnapshot(forceHeavy = false) {
         })
       );
     }
-    await Promise.all(wave2);
+    const wave2Results = await Promise.all(wave2);
 
-    state.lastPollAt = new Date().toISOString();
+    if (state._requestEpoch !== epoch) return;
+    const allResults = [...wave1Results, ...wave2Results];
+    const okCount = allResults.filter(Boolean).length;
+    const failCount = allResults.length - okCount;
+    if (okCount === 0) {
+      state.coreError = `All ${allResults.length} core requests failed — showing cached data (stale).`;
+    } else {
+      state.lastPollAt = new Date().toISOString();
+      if (failCount > 0) {
+        state.coreError = `${failCount}/${allResults.length} endpoints failed — affected panels marked stale.`;
+      } else {
+        state.coreError = null;
+      }
+    }
   } catch (err) {
     state.coreError = err instanceof Error ? err.message : String(err);
   } finally {

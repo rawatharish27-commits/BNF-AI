@@ -3445,7 +3445,7 @@ export interface ValidatedTradePlan {
   max_loss_amount: number;
   notional_value: number;
   estimated_charges: number;
-  status: "VALIDATED" | "MATH_REJECTED";
+  status: "VALIDATED" | "NO_SIZE" | "MATH_REJECTED";
   validation: TradePlanMathValidation;
 }
 
@@ -3616,7 +3616,7 @@ export interface SupervisorProposalRecord {
   rationale: string;
   target_component: string;
   proposed_diff_summary: string;
-  sandbox_test_status: "PASSED" | "FAILED";
+  sandbox_test_status: "NOT_RUN" | "RUNNING" | "PASSED" | "FAILED" | "STALE";
   sandbox_test_output: string;
   status: "PENDING_APPROVAL" | "APPROVED" | "REJECTED";
   human_approval_required: true;

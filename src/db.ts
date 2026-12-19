@@ -127,6 +127,13 @@ export class ResearchDatabase {
           low REAL NOT NULL,
           close REAL NOT NULL,
           volume REAL,
+          oi REAL,
+          bid REAL,
+          ask REAL,
+          receive_time TEXT,
+          asset_class TEXT,
+          underlying TEXT,
+          finality TEXT,
           source TEXT,
           fetched_at TEXT,
           UNIQUE(instrument, interval, timestamp)
@@ -773,6 +780,13 @@ export class ResearchDatabase {
       }
     };
     safeAlter("ALTER TABLE history_candles ADD COLUMN interval TEXT NOT NULL DEFAULT 'FIVE_MINUTE'");
+    safeAlter("ALTER TABLE history_candles ADD COLUMN oi REAL");
+    safeAlter("ALTER TABLE history_candles ADD COLUMN bid REAL");
+    safeAlter("ALTER TABLE history_candles ADD COLUMN ask REAL");
+    safeAlter("ALTER TABLE history_candles ADD COLUMN receive_time TEXT");
+    safeAlter("ALTER TABLE history_candles ADD COLUMN asset_class TEXT");
+    safeAlter("ALTER TABLE history_candles ADD COLUMN underlying TEXT");
+    safeAlter("ALTER TABLE history_candles ADD COLUMN finality TEXT");
     safeAlter("ALTER TABLE active_signals ADD COLUMN underlying TEXT NOT NULL DEFAULT 'BANKNIFTY'");
     safeAlter("ALTER TABLE active_signals ADD COLUMN asset_class TEXT NOT NULL DEFAULT 'FUTURES'");
     safeAlter("ALTER TABLE active_signals ADD COLUMN expiry TEXT");
@@ -1166,8 +1180,8 @@ export class ResearchDatabase {
     try {
       const stmt = this.db.prepare(`
         INSERT OR REPLACE INTO history_candles (
-          instrument, interval, timestamp, open, high, low, close, volume, source, fetched_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          instrument, interval, timestamp, open, high, low, close, volume, oi, bid, ask, receive_time, asset_class, underlying, finality, source, fetched_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       let persistedCount = 0;
       this.db.exec("BEGIN");
@@ -1175,6 +1189,8 @@ export class ResearchDatabase {
         for (const c of candles) {
           const parsedMs = Date.parse(c.timestamp);
           const normTs = Number.isFinite(parsedMs) ? new Date(parsedMs).toISOString() : c.timestamp;
+          const ac = c.asset_class ? String(c.asset_class).toUpperCase() : null;
+          const isSpot = ac === "SPOT";
           const info = stmt.run(
             instrument,
             interval,
@@ -1183,7 +1199,14 @@ export class ResearchDatabase {
             c.high ?? c.close,
             c.low ?? c.close,
             c.close,
-            c.volume ?? null,
+            isSpot ? null : c.volume ?? null,
+            isSpot ? null : c.oi ?? null,
+            isSpot ? null : c.bid ?? null,
+            isSpot ? null : c.ask ?? null,
+            c.receive_time ?? null,
+            ac,
+            c.underlying ?? null,
+            (c as { finality?: string | null }).finality ?? null,
             source,
             fetchedAt
           );
@@ -1232,14 +1255,14 @@ export class ResearchDatabase {
       }>(`history_meta:${instrument}:${interval}`);
       const rows = this.db
         .prepare(
-          `SELECT instrument, timestamp, open, high, low, close, volume, source, fetched_at
+          `SELECT instrument, timestamp, open, high, low, close, volume, oi, bid, ask, receive_time, asset_class, underlying, finality, source, fetched_at
            FROM history_candles WHERE instrument = ? AND interval = ? ORDER BY timestamp ASC`
         )
         .all(instrument, interval) as Array<Record<string, unknown>>;
       if (!rows.length) return null;
       const instUpper = instrument.toUpperCase();
-      const underlying = instUpper.split("-")[0] || (instUpper.startsWith("NIFTY") ? "NIFTY" : "BANKNIFTY");
-      const assetClass: RawRow["asset_class"] = instUpper.startsWith("MCX-")
+      const inferredUnderlying = instUpper.split("-")[0] || (instUpper.startsWith("NIFTY") ? "NIFTY" : "BANKNIFTY");
+      const inferredAssetClass: RawRow["asset_class"] = instUpper.startsWith("MCX-")
         ? "COMMODITY"
         : instUpper.includes("-FUT")
         ? "FUTURES"
@@ -1254,19 +1277,27 @@ export class ResearchDatabase {
         const rawTs = String(r.timestamp);
         const ms = Date.parse(rawTs);
         const normTs = Number.isFinite(ms) ? new Date(ms).toISOString() : rawTs;
+        const rowAsset = (r.asset_class ? String(r.asset_class).toUpperCase() : inferredAssetClass) as RawRow["asset_class"];
+        const isSpot = rowAsset === "SPOT";
         const candle: RawRow = {
           timestamp: normTs,
           instrument: String(r.instrument),
-          asset_class: assetClass,
-          underlying,
+          asset_class: rowAsset,
+          underlying: r.underlying ? String(r.underlying) : inferredUnderlying,
           open: Number(r.open),
           high: Number(r.high),
           low: Number(r.low),
           close: Number(r.close),
-          volume: r.volume != null ? Number(r.volume) : null,
+          volume: isSpot ? null : r.volume != null ? Number(r.volume) : null,
           source: r.source ? String(r.source) : "ANGEL_ONE_HISTORICAL",
           evidence: "BROKER_HISTORICAL_CANDLE",
         };
+        if (!isSpot) {
+          if (r.oi != null) candle.oi = Number(r.oi);
+          if (r.bid != null) candle.bid = Number(r.bid);
+          if (r.ask != null) candle.ask = Number(r.ask);
+        }
+        if (r.receive_time != null) candle.receive_time = String(r.receive_time);
         if (Number.isFinite(ms)) dedupeByEpoch.set(ms, candle);
         else fallbackRows.push(candle);
       }
@@ -4507,9 +4538,11 @@ export class ResearchDatabase {
         const appRaw = String(r.approval_status || "PENDING_APPROVAL");
         const appStatus: SupervisorProposalRecord["status"] =
           appRaw === "APPROVED" || appRaw === "REJECTED" ? appRaw : "PENDING_APPROVAL";
-        const sbRaw = String(r.sandbox_test_status || "PASSED");
+        const sbRaw = String(r.sandbox_test_status || "NOT_RUN").toUpperCase();
         const sbStatus: SupervisorProposalRecord["sandbox_test_status"] =
-          sbRaw === "FAILED" ? "FAILED" : "PASSED";
+          sbRaw === "PASSED" || sbRaw === "FAILED" || sbRaw === "RUNNING" || sbRaw === "STALE"
+            ? sbRaw
+            : "NOT_RUN";
         return {
           proposal_id: String(r.proposal_id || ""),
           created_at: String(r.created_at || ""),

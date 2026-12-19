@@ -503,30 +503,55 @@ export function updateResearchConfig(input: Record<string, unknown>): ResearchCo
   return updated;
 }
 
-export function loadHolidays(cfg?: Partial<ResearchConfig>): { configured: boolean; holidays: string[]; invalid?: string } {
+export function loadHolidays(cfg?: Partial<ResearchConfig>): {
+  configured: boolean;
+  holidays: string[];
+  coveredYears: number[];
+  invalid?: string;
+} {
   const inlineHolidays = Array.isArray(cfg?.session_holidays) ? cfg!.session_holidays.filter((d) => typeof d === "string") : [];
   const candidatePaths = [
     cfg?.session_holidays_file ? path.resolve(ROOT, cfg.session_holidays_file) : null,
     path.join(ROOT, "config/nse_fo_holidays_2026.json"),
   ].filter((p): p is string => Boolean(p));
 
+  const extractYears = (dates: string[]): number[] => {
+    const yrs = new Set<number>();
+    for (const d of dates) {
+      const m = /^(\d{4})-\d{2}-\d{2}$/.exec(d.trim());
+      if (m) yrs.add(Number(m[1]));
+    }
+    return Array.from(yrs).sort((a, b) => a - b);
+  };
+
   for (const holidaysFile of candidatePaths) {
     if (!fs.existsSync(holidaysFile)) continue;
     try {
       const parsed = JSON.parse(fs.readFileSync(holidaysFile, "utf-8"));
       if (!Array.isArray(parsed) || parsed.some((d) => typeof d !== "string")) {
-        return { configured: true, holidays: inlineHolidays, invalid: "NSE holiday calendar has an invalid format." };
+        return {
+          configured: true,
+          holidays: inlineHolidays,
+          coveredYears: extractYears(inlineHolidays),
+          invalid: "NSE holiday calendar has an invalid format.",
+        };
       }
       const merged = Array.from(new Set([...parsed, ...inlineHolidays])).sort();
-      return { configured: true, holidays: merged };
+      return { configured: true, holidays: merged, coveredYears: extractYears(merged) };
     } catch {
-      return { configured: true, holidays: inlineHolidays, invalid: "Unable to read the configured NSE holiday calendar." };
+      return {
+        configured: true,
+        holidays: inlineHolidays,
+        coveredYears: extractYears(inlineHolidays),
+        invalid: "Unable to read the configured NSE holiday calendar.",
+      };
     }
   }
   if (inlineHolidays.length) {
-    return { configured: true, holidays: Array.from(new Set(inlineHolidays)).sort() };
+    const merged = Array.from(new Set(inlineHolidays)).sort();
+    return { configured: true, holidays: merged, coveredYears: extractYears(merged) };
   }
-  return { configured: false, holidays: [] };
+  return { configured: false, holidays: [], coveredYears: [] };
 }
 
 function loadOptionalJsonConfig(filePath: string | null | undefined, label: string): {
@@ -569,7 +594,11 @@ export function loadUnderlyingMapFile(cfg: Partial<ResearchConfig> = {}) {
   return loadOptionalJsonConfig(cfg.underlying_map_file, "underlying_map_file");
 }
 
-export function marketState(now = new Date(), holidays: string[] = []): string {
+export function marketState(
+  now = new Date(),
+  holidays: string[] = [],
+  options?: { coveredYears?: number[] }
+): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata",
     year: "numeric",
@@ -590,8 +619,22 @@ export function marketState(now = new Date(), holidays: string[] = []): string {
     return "CLOSED_WEEKEND";
   }
   const isoDate = `${map.year}-${map.month}-${map.day}`;
+  const currentYear = Number(map.year);
+  const coveredYears =
+    options?.coveredYears ??
+    Array.from(
+      new Set(
+        holidays
+          .map((d) => /^(\d{4})-\d{2}-\d{2}$/.exec(String(d).trim()))
+          .filter((m): m is RegExpExecArray => Boolean(m))
+          .map((m) => Number(m[1]))
+      )
+    );
   if (holidays.includes(isoDate)) {
     return "CLOSED_HOLIDAY";
+  }
+  if (coveredYears.length > 0 && Number.isFinite(currentYear) && !coveredYears.includes(currentYear)) {
+    return "UNKNOWN";
   }
   const hhmm = `${map.hour}:${map.minute}`;
   if (hhmm < "09:15") return "PRE_OPEN";
@@ -1477,6 +1520,17 @@ export function resampleBars(rows: RawRow[], minutes: number): RawRow[] {
       const d = new Date(istMs);
       d.setUTCHours(0, 0, 0, 0);
       b = d.getTime() - 19_800_000;
+    } else if (minutes >= 30) {
+      // Intraday 30m/60m/4h buckets aligned to NSE session anchor 09:15 IST when >= 09:15 IST
+      const istMs = t + 19_800_000;
+      const d = new Date(istMs);
+      d.setUTCHours(9, 15, 0, 0);
+      const sessionOpenUtc = d.getTime() - 19_800_000;
+      if (t >= sessionOpenUtc) {
+        b = sessionOpenUtc + Math.floor((t - sessionOpenUtc) / msStep) * msStep;
+      } else {
+        b = Math.floor(t / msStep) * msStep;
+      }
     } else {
       b = Math.floor(t / msStep) * msStep;
     }
@@ -4446,19 +4500,28 @@ class MemoryStore {
         const d1 = db.loadHistoryCandles(targetInst, "ONE_DAY")?.candles || [];
         if (d1.length) histBars = tf === "1M" ? resampleBars(d1, 43200) : tf === "1W" ? resampleBars(d1, 7 * 24 * 60) : d1;
       }
-      if (!histBars.length) {
-        const matchingFuturesHistory =
-          underlying === "BANKNIFTY" && assetClass === "FUTURES" && !targetInst.includes("-FUT-NEXT-")
-            ? this.futuresHistoryCandles.filter((c) => !c.instrument || c.instrument === targetInst)
-            : [];
-        const base5 =
-          this.mtfHistory[targetInst]?.["5m"] ||
-          db.loadHistoryCandles(targetInst, "FIVE_MINUTE")?.candles ||
-          (underlying === "BANKNIFTY" && assetClass === "SPOT" ? this.historyPayload?.candles : undefined) ||
-          (matchingFuturesHistory.length ? matchingFuturesHistory : undefined) ||
+      if (!histBars.length && tf !== "1m") {
+        // Only aggregate from strictly finer verified observations (never down-resample 5m -> 3m)
+        const base1 =
+          this.mtfHistory[targetInst]?.["1m"] ||
+          db.loadHistoryCandles(targetInst, "ONE_MINUTE")?.candles ||
           [];
-        if (base5.length && tf !== "1m") {
-          histBars = tf === "5m" ? base5 : resampleBars(base5, tfMinutes[tf]);
+        if (base1.length && (tf === "3m" || tf === "5m" || tf === "15m" || tf === "30m" || tf === "1h" || tf === "4h")) {
+          histBars = resampleBars(base1, tfMinutes[tf]);
+        } else if (tf === "5m" || tf === "15m" || tf === "30m" || tf === "1h" || tf === "4h") {
+          const matchingFuturesHistory =
+            underlying === "BANKNIFTY" && assetClass === "FUTURES" && !targetInst.includes("-FUT-NEXT-")
+              ? this.futuresHistoryCandles.filter((c) => !c.instrument || c.instrument === targetInst)
+              : [];
+          const base5 =
+            this.mtfHistory[targetInst]?.["5m"] ||
+            db.loadHistoryCandles(targetInst, "FIVE_MINUTE")?.candles ||
+            (underlying === "BANKNIFTY" && assetClass === "SPOT" ? this.historyPayload?.candles : undefined) ||
+            (matchingFuturesHistory.length ? matchingFuturesHistory : undefined) ||
+            [];
+          if (base5.length) {
+            histBars = tf === "5m" ? base5 : resampleBars(base5, tfMinutes[tf]);
+          }
         }
       }
     }
@@ -4556,14 +4619,16 @@ class MemoryStore {
             : t.asset === "OPTIONS"
             ? "ANGEL_ONE_HISTORICAL_OPTIONS"
             : "ANGEL_ONE_HISTORICAL_EQUITY";
-        db.saveHistoryCandles(resolved, intervalName, sourceName, nowIso, merged.slice(-600));
+        const saveRes = db.saveHistoryCandles(resolved, intervalName, sourceName, nowIso, merged.slice(-600));
         this.setMtfHistory(resolved, tf, merged);
         if (tf === "5m") {
           this.setMtfHistory(resolved, "15m", resampleBars(merged, 15));
           this.setMtfHistory(resolved, "30m", resampleBars(merged, 30));
           this.setMtfHistory(resolved, "1h", resampleBars(merged, 60));
         }
-        flushed++;
+        if (saveRes.failed === 0 && saveRes.persisted > 0) {
+          flushed++;
+        }
       }
     }
     return flushed;
@@ -9836,7 +9901,7 @@ class MemoryStore {
       deterministic: replay.deterministic,
       audit_passed: audit.passed,
     });
-    const replayInst = futBars.length >= 10 ? nearFut.instrument : `${underlying}-SPOT`;
+    const replayInst = useFut ? nearFut.instrument : `${underlying}-SPOT`;
     const adaptiveReplay = runAdaptiveHistoricalReplay({
       underlying,
       instrument: replayInst,

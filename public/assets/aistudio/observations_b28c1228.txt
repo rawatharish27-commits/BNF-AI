@@ -1,0 +1,30 @@
+risk 1 VALIDATED 100 140 10 40
+risk 0 VALIDATED 5 0 0 40
+clean HORIZON_CLOSE -2 -5 4.5 {}
+foreign INVALIDATED -55.5 -58.5 4.5 { MIXED_INSTRUMENT: 1 }
+bad TARGET 185.5 182.5 4.5 { INVALID_OHLC_GEOMETRY: 1 }
+30 2026-12-01T03:45:00.000Z 2026-12-01T03:30:00.000Z
+60 2026-12-01T03:45:00.000Z 2026-12-01T03:00:00.000Z
+{
+  timestamp: '2026-12-01T03:45:00.000Z',
+  instrument: 'NIFTY-FUT-TEST',
+  asset_class: 'FUTURES',
+  underlying: 'NIFTY',
+  open: 52000,
+  high: 52032,
+  low: 51982,
+  close: 52014,
+  volume: 3000,
+  source: 'fixture',
+  evidence: 'BROKER_HISTORICAL_CANDLE'
+}
+OPEN
+3m fallback [
+  [ '2026-12-01T03:45:00.000Z', 52014 ],
+  [ '2026-12-01T03:48:00.000Z', 52004 ],
+  [ '2026-12-01T03:54:00.000Z', 52018 ],
+  [ '2026-12-01T04:00:00.000Z', 52008 ],
+  [ '2026-12-01T04:03:00.000Z', 52022 ],
+  [ '2026-12-01T04:09:00.000Z', 52012 ]
+]
+offline 17 true null { instrument: 'OLD' }
